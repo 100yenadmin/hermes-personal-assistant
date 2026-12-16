@@ -1,4 +1,5 @@
 import datetime as dt
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -23,7 +24,10 @@ def fixed_trip(root):
 def test_base_environment(tmp_path):
     from icalendar import Calendar
 
-    pytest.importorskip("ruamel.yaml", reason="the Hermes base fallback needs ruamel.yaml")
+    if os.environ.get("CI"):
+        import ruamel.yaml  # noqa: F401  CI installs it (requirements.txt); this test must never skip there.
+    else:
+        pytest.importorskip("ruamel.yaml", reason="the Hermes base fallback needs ruamel.yaml")
     result = subprocess.run([sys.executable, "-c", """
 import json, sys
 from importlib.abc import MetaPathFinder
@@ -48,6 +52,7 @@ sys.modules["hermes_constants"] = SimpleNamespace(get_hermes_home=lambda: root)
 ctx = Context()
 load_plugin_entrypoint().register(ctx)
 assert safe_load("enabled: true") == {"enabled": True}
+assert safe_load("a: yes\\nb: on\\nc: 010\\nd: 1:30") == {"a": True, "b": True, "c": 8, "d": 90}
 sys.stdout.buffer.write(Path(export_trip(fixed_trip(root), "fixture", root / "export")["calendar"]).read_bytes())
 pa = ctx.tools["pa"]["handler"]
 assert json.loads(pa({"operation": "contacts", "data": {"action": "dedupe",

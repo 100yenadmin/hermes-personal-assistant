@@ -17,4 +17,6 @@ if yaml is None and YAML is None:
 def safe_load(text):
     if yaml is not None:
         return yaml.safe_load(text)
-    return YAML(typ="safe", pure=True).load(text)
+    loader = YAML(typ="safe", pure=True)
+    loader.version = (1, 1)  # Read like PyYAML and Hermes core: `yes`/`on` are booleans, `010` is octal.
+    return loader.load(text)

@@ -4,6 +4,8 @@ Source: PyPI wheel icalendar 6.3.2 (BSD-2-Clause). Wheel tests were excluded.
 
 - `timezone/pytz.py` and `timezone/equivalent_timezone_ids.py` are
   pytz-only, never imported by PA; icalendar's default zoneinfo backend is used.
+  They are byte-identical to the wheel, so `timezone/pytz.py:10` keeps its absolute
+  `from icalendar import prop`; it runs only through `use_pytz()`, which PA never calls.
   Both files are unchanged.
 - `backports.zoneinfo` is the upstream optional fallback when the standard
   library's `zoneinfo` cannot be imported (`timezone/zoneinfo.py:8–10`).
