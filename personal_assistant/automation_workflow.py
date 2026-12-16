@@ -274,6 +274,14 @@ def _health_failure(ledger, kind, reason, current):
 
 
 
+
+def owner_paused(prefs, current):
+    """Whether the owner has paused or snoozed PA's routines; read only, for probes."""
+    snooze = prefs.get("snooze_until")
+    until = auto._value_time(snooze, prefs.get("timezone") or "UTC") if snooze else None
+    return (prefs.get("paused") is True or prefs.get("status") == "paused" or prefs.get("disabled") is True
+            or prefs.get("enabled") is False or bool(until and current < until))
+
 def _chase_marker(item):
     """A chase step's receipt. A loop with an owner's chase_at keys it by time too, since an
     owner's extra chase can reuse a step label (#215); other loops keep their existing receipts."""

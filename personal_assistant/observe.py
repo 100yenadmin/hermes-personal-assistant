@@ -295,7 +295,7 @@ def probe(ledger, watch_id, watch, settings, deadline, started):
 
 
 def due_probe(ledger, *, titles):
-    from .automation_workflow import due_items
+    from .automation_workflow import due_items, owner_paused, preferences
 
     fixed = os.environ.get("PA_OBSERVE_NOW")
     current = instant(fixed).astimezone(UTC) if fixed is not None else dt.datetime.now(UTC)
@@ -313,11 +313,12 @@ def due_probe(ledger, *, titles):
             items.append({**item, "step": loop["chase"]["step"]})
         if identity in due_ids:
             items.append({**item, "step": "due_at"})
+    paused = owner_paused(preferences(ledger), current)  # preferences() writes only when given changes.
     pairs = sorted((item["id"], item["step"]) for item in items)
     digest = hashlib.sha256(json.dumps(pairs, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     return {"v": 1, "at": current.isoformat(), "open": open_count, "due_count": len(items),
             "by_kind": dict(Counter(item["kind"] for item in items)), "due": items[:50],
-            "truncated": truncated or len(items) > 50, "digest": digest}
+            "truncated": truncated or len(items) > 50, "digest": digest, "owner_paused": paused}
 
 
 def main(argv):

@@ -182,6 +182,12 @@ The probe uses no network and is read-only: never writes rows; SQLite may
 create -wal/-shm coordination files beside WAL databases. It skips already
 claimed chase steps and times out after 20 seconds.
 
+`owner_paused` is true while the owner has paused or snoozed PA's routines
+(`pa:preferences` `paused` or a future `snooze_until`); a gated role should
+not wake then. Gate on a change of `digest`, not on `due_count > 0`: if PA's
+own due-check routine also runs, an item whose `due_at` has passed stays
+listed after that routine has delivered it, until the loop changes.
+
 ## Generic state loop
 
 The state loop keeps management state synchronized with operational events:

@@ -104,7 +104,7 @@ def test_due_matches_cron_and_preserves_databases(profile, linked, monkeypatch):
     pairs = [(item["id"], item["step"]) for item in items]
     assert payload == {"v": 1, "at": "2026-12-16T12:00:00+00:00", "open": 6 + linked,
                        "due_count": len(items), "by_kind": {"our_promise": 1, "waiting_on_them": 1 + linked},
-                       "due": items, "truncated": False, "digest": digest(pairs)}
+                       "due": items, "truncated": False, "digest": digest(pairs), "owner_paused": False}
 
     titled = run_due(root, "--titles")
     assert titled == {**payload, "due": [{**item, "title": TITLE[:120] if item["id"] == "chase" else item["id"]}
@@ -174,3 +174,12 @@ def test_due_watchdog(monkeypatch, capfd):
         observe.main(["due"])
     assert stopped.value.code == 0
     assert capfd.readouterr().out == '{"available":false,"timeout":true,"v":1}\n'
+
+
+def test_due_reports_owner_pause(profile):
+    root = profile.root
+    assert run_due(root)["owner_paused"] is False
+    preferences(profile, {"paused": True})
+    assert run_due(root)["owner_paused"] is True
+    preferences(profile, {"paused": False, "snooze_until": FUTURE})
+    assert run_due(root)["owner_paused"] is True
