@@ -334,8 +334,11 @@ def open_probe(ledger, *, titles):
     _, _, _, loops, open_count, truncated = due_items(ledger, actions, current, zone, loop_limit=500)
     rows = []
     for identity, loop in loops.items():
+        if loop.get("loop_state") == "closed":  # Kept by next_actions only for an in-flight transaction.
+            continue
         chase = loop["chase"]
-        row = {"id": identity, "kind": loop["loop_kind"], "next_actor": loop.get("next_actor"),
+        row = {"id": identity, "kind": loop["loop_kind"], "state": loop.get("loop_state"),
+               "next_actor": loop.get("next_actor"),
                "step": chase.get("step"), "next_chase_at": chase.get("next_chase_at"), "due_at": loop.get("due_at"),
                "chase_at_set": bool(loop.get("chase_at")), "escalated": chase.get("escalated") is True,
                "age_days": chase.get("age_days")}

@@ -183,12 +183,15 @@ create -wal/-shm coordination files beside WAL databases. It skips already
 claimed chase steps and times out after 20 seconds.
 
 `pa_observe.py open [--titles]` lists every open loop, due or not, for an index:
-`id`, `kind`, `next_actor`, ladder `step`, `next_chase_at`, `due_at`,
-`chase_at_set`, `escalated` and `age_days`, in `next_action` order (up to 200
-of the first 500 scanned), with `open`, `truncated` and `owner_paused`. It has
-the same read-only guarantees and the same `--titles` rule as `due`. A loop
-past escalation shows `escalated: true` with no `next_chase_at`: it has no
-clock left, so an index should flag it.
+`id`, `kind`, `state` (`open` or `done_unconfirmed`, when a linked Kanban task
+or the row is done but the owner has not confirmed), `next_actor`, ladder
+`step`, `next_chase_at`, `due_at`, `chase_at_set`, `escalated` and `age_days`,
+in `next_action` order (up to 200 of the first 500 scanned), with `open`,
+`truncated` and `owner_paused`. Closed loops are left out. It has the same
+read-only guarantees and the same `--titles` rule as `due`. `escalated` means
+the escalation chase was logged; such a loop has no `next_chase_at` unless an
+owner `chase_at` is still unanswered, so an index should flag an escalated loop
+with no `next_chase_at` as having no clock left. Snoozes are not flagged.
 
 `owner_paused` is true while the owner has paused or snoozed PA's routines
 (`pa:preferences` `paused` or a future `snooze_until`); a gated role should

@@ -202,6 +202,13 @@ def test_open_lists_every_open_loop_read_only(profile):
     _loop(profile, "old", 30, opened_at="2026-11-10T08:00:00+00:00",
           chase_log=[{"step": "escalate", "at": "2026-11-21T08:00:00+00:00"}])
     _loop(profile, "closed", 2, opened_at=OPENED, confirmation={"by": "fixture", "at": NOW, "evidence": "reply"})
+    # next_actions keeps a closed loop while its transaction is in flight; open must still leave it out.
+    profile.put("action", "inflight", {"title": "Book", "loop_kind": "our_promise", "next_actor": "us",
+                                       "opened_at": OPENED, "confirmation": {"by": "fixture", "at": NOW, "evidence": "reply"}},
+                action_type="commitment")
+    profile.prepare("inflight", {"provider": "restaurant", "final_action": "reserve"})
+    with profile.connect() as conn:
+        conn.execute("update actions set status='prepared' where action_id='inflight'")
     original = profile.path.read_bytes()
     result = invoke(root, "open")
     assert (result.returncode, result.stderr) == (0, "")
@@ -215,8 +222,13 @@ def test_open_lists_every_open_loop_read_only(profile):
     assert rows["deadline"]["due_at"] == DEADLINE
     assert rows["old"]["escalated"] is True and rows["old"]["next_chase_at"] is None
     assert rows["old"]["age_days"] == 36
-    assert set(rows["chase"]) == {"id", "kind", "next_actor", "step", "next_chase_at", "due_at",
+    assert set(rows["chase"]) == {"id", "kind", "state", "next_actor", "step", "next_chase_at", "due_at",
                                   "chase_at_set", "escalated", "age_days"}  # no titles, notes or steps' text
-    titled = json.loads(invoke(root, "open", "--titles").stdout)
+    assert {row["state"] for row in rows.values()} == {"open"}
+    assert set(payload) == {"v", "at", "open", "loops", "truncated", "owner_paused"}
+    assert result.stdout == json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+    titled_run = invoke(root, "open", "--titles")
+    assert titled_run.returncode == 0
+    titled = json.loads(titled_run.stdout)
     assert {row["id"]: row["title"] for row in titled["loops"]}["chase"] == TITLE[:120]
     assert invoke(root, "open", "--bogus").returncode == 2
