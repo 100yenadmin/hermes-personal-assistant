@@ -2,9 +2,34 @@
 
 ## Unreleased
 
-- PA no longer declares Python packages, so Hermes no longer rebuilds its environment when PA is installed or updated.
-- `pa_observe.py open [--titles]` lists every open loop (ids, clocks, ladder state) read-only, so an index can find dated promises before they fall due and loops with no clock left after escalation.
-- HeartBeat gates can read due PA loops with `pa_observe.py due` (#370).
+## 0.33.0-rc.1 — 2026-12-16
+
+PA no longer declares Python packages, so Hermes v1.0 stops rebuilding its whole environment each time PA is installed or updated. HeartBeat 2.0 can now read PA's open promises and asks through two read-only probes.
+
+- **No declared Python packages (#372, for #373).**
+  - icalendar 6.3.2 (BSD-2-Clause) is vendored inside PA.
+  - YAML is read with PyYAML when it is present, otherwise with ruamel.yaml from Hermes core, in YAML 1.1 mode, so `yes` and `on` stay booleans.
+  - jsonschema comes from Hermes core's `all`, `mcp` or `computer-use` extra. Without it, the operations that validate return one clean error naming the package and the extra; everything else keeps working.
+  - Hermes core v1.0.4's own `read_python_declaration` reports `installs_packages=False` for PA.
+- **HeartBeat probes (#375 and #376, for #370).**
+  - `pa_observe.py due [--titles]` lists the loops that are due now: id, kind, ladder step, next actor and times. It also prints counts, a digest and `owner_paused`.
+  - `pa_observe.py open [--titles]` lists every open loop with its clock and ladder state.
+  - Both are read-only: no claims, no row writes and no network. Titles appear only with `--titles`.
+  - `due` shares the PA due-check routine's rule, so a chase that routine already claimed is not reported again.
+- **Timezone (#366).** PA also reads the timezone set in Hermes. When the owner changes timezone, PA lists the routines pinned to another zone.
+- **Clearer errors.**
+  - A `remember` error names every bad field and ends with one valid example (#367).
+  - PA tool input errors come back as a clean error without a traceback (#365).
+- **Lab.**
+  - Sends and outside writes made inside `browser_exec` code are counted (#368).
+  - The s01-s12 trip dates moved forward eight weeks (#371).
+
+Python files change, so the gateway needs a restart. **The first install over 0.32 or earlier rebuilds Hermes' environment once**, because PA leaves the workspace member set. Later PA updates do not.
+
+**Lab wave.** 141 runs of the 0.32 schedule, on Hermes v1.0.0 with HeartBeat 2.0 v0.6.4 and commit 7e94269. It was the first wave with PA declaring no packages. The scorecard is in `releases/0.33.0-rc.1/`.
+- 9 areas pass their partial checks, up from 6 in 0.32: finance admin, personal life admin and customer and vendor comms now pass.
+- 4 areas fail partial checks, and none passes as a full area.
+- Research fell from pass to fail. Its scenario, s18, passed 1 of 3 runs. The two failed runs quoted a price without its unit, and one amount that is not in its source (#378).
 
 ## 0.32.0-rc.1 — 2026-11-19
 
