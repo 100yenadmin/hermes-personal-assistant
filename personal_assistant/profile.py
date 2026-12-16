@@ -270,7 +270,7 @@ def remember(ledger, data):
             }])[-10:]
         if changed:
             fields["state"] = "draft"
-    from jsonschema import Draft7Validator, FormatChecker
+    from .schema_compat import Draft7Validator, FormatChecker
     validator = Draft7Validator(SCHEMA, format_checker=FormatChecker())
     errors = sorted(validator.iter_errors(fields), key=lambda error: tuple(error.path))
     states = {"preference": {"active", "proposed", "filed", "retired"}, "person": {"active", "filed", "retired"},

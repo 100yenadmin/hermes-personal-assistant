@@ -91,13 +91,9 @@ def _mutate(ledger, identity, fn):
 
 def _probe_allowlist(root):
     try:
-        from yaml import YAMLError, safe_load
+        from .yaml_compat import YAMLError, safe_load
     except ImportError:
-        try:
-            from ruamel.yaml import YAML, YAMLError
-        except ImportError:
-            return None
-        safe_load = YAML(typ="safe").load
+        return None
     try:
         config = safe_load((root / "config.yaml").read_text(encoding="utf-8"))
         entry = config["plugins"]["entries"]["heartbeat2"]
@@ -108,7 +104,7 @@ def _probe_allowlist(root):
             if isinstance(settings, dict) and "probe_commands" in settings:
                 value = settings["probe_commands"]
                 return value if isinstance(value, str) else None
-    except (OSError, ValueError, TypeError, KeyError, YAMLError):
+    except (OSError, ValueError, TypeError, KeyError) + YAMLError:
         return None
     return None
 

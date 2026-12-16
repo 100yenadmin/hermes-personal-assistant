@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- PA no longer declares Python packages, so Hermes no longer rebuilds its environment when PA is installed or updated.
+
 ## 0.32.0-rc.1 — 2026-11-19
 
 PA now works with Hermes v0.23's single browser tool, `browser_exec`, and its capability lab runs real-site booking scenarios on Hermes v0.23.2. That lab blocks recognized final actions on reachable page controls.

@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/d6ebc14a-2532-4791-ac11-2998da7e3896
 hermes plugins install 100yenadmin/hermes-personal-assistant --ref 57f701e83ebb807be4d1429d7e35f02bdf5dd5d8 --enable --yes-deps
 ```
 
-This installs the stable release v0.11.0, and `--enable` turns the plugin on; leave `--enable` off to install it disabled and inspect it first (see [Installation details](#installation-details)). `--yes-deps` (Hermes 0.22 or newer) lets Hermes install the plugin's Python dependencies (listed in `plugin.yaml`) into your Hermes environment without asking again; leave it off to review them first. On Hermes 0.21, leave `--yes-deps` off: Hermes lists the dependencies and how to install them. No API key is needed to start. A cloud browser (Browserbase) and the optional phone and Daily Ops features need their own keys, described below. Restart your gateway (`hermes gateway restart`) and start a new chat.
+This installs the stable release v0.11.0 and enables the plugin. To inspect it first, use [Installation details](#installation-details). The v0.11.0 pin predates the removal of Python dependencies and uses `--yes-deps` on Hermes 0.22 or newer. On Hermes 0.21, omit that flag to see the pin's dependency instructions. No API key is needed to start. A cloud browser (Browserbase) and the optional phone and Daily Ops features need their own keys, described below. Restart your gateway (`hermes gateway restart`) and start a new chat.
 
 ## Try it
 
@@ -294,14 +294,14 @@ Read the manifest and [`after-install.md`](after-install.md). When you are ready
 hermes plugins enable personal-assistant
 ```
 
-Without `--yes-deps`, Hermes 0.22 and newer ask before installing the declared Python dependencies; Hermes 0.21 lists them and how to install them. Restart or reload at a quiet moment, then check that the `pa` tool and the `personal-assistant:personal-assistant` skill are listed.
+The current PA source has no Python packages to install. Schema-validated actions use `jsonschema` from Hermes' `mcp` or `all` extra. Restart or reload at a quiet moment, then check that the `pa` tool and the `personal-assistant:personal-assistant` skill are listed.
 
 Pinned installs do not update on their own. To move to another release, run `hermes plugins install … --force --ref <full commit>`. Some Hermes versions replace the plugin folder, so copy PA's local configuration files out first and put them back afterwards (see `docs/release-process.md`). For an isolated loader check without touching a profile or provider, use `scripts/check_pa_native.py`.
 
 ## Troubleshooting
 
 - **`pa` is not listed after install.** Run `hermes plugins list`. If PA shows as disabled, run `hermes plugins enable personal-assistant`, then restart the gateway and start a new chat.
-- **The install stops at a dependency question.** Add `--yes-deps` (Hermes 0.22 or newer), or answer yes, so Hermes can install the Python dependencies in `plugin.yaml`.
+- **PA says an action needs `jsonschema`.** Ask the person who runs Hermes to enable its `mcp` or `all` extra.
 - **A site blocks the local browser or needs a sign-in.** PA uses its Browserbase live view for owner handoffs when available. Set `BROWSERBASE_API_KEY` and `BROWSERBASE_PROJECT_ID` in the profile's secrets and put `agent-browser` on PATH (#39). Hermes v0.23 and later require a separate CLI install. In a `browser_exec` session without the PA lane, PA can use a private one-time-code prompt when available or guide you through checkout on your own device. [Owner Handoff](skills/browserbase-checkout-lane/SKILL.md#owner-handoff)
 - **`hermes plugins validate` warns about `pa_delivery_ack`.** That tool registers only when conversation delivery is turned on, so the warning is expected.
 

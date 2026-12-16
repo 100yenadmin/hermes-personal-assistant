@@ -9,11 +9,11 @@ def cos_enabled(getter):
 
 def config_getter(root):
     """Mirror PluginContext.get_config: settings wins, then legacy config."""
-    import yaml
+    from . import yaml_compat as yaml
     try:
         config = yaml.safe_load((Path(root) / "config.yaml").read_text()) or {}
         entry = config["plugins"]["entries"]["personal-assistant"]
-    except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError):
+    except (OSError, ValueError, TypeError, KeyError) + yaml.YAMLError:
         entry = {}
 
     def get(key, default=None):
