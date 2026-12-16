@@ -77,7 +77,8 @@ def observer_import_errors(path):
     """Inspect imports at every AST depth, including optional certifi guards."""
     tree = ast.parse(path.read_text())
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
-    allowed = {"personal_assistant.state", "personal_assistant.privacy", "personal_assistant.observe_sources", "personal_assistant.trip_math"}
+    allowed = {"personal_assistant.state", "personal_assistant.privacy", "personal_assistant.observe_sources",
+               "personal_assistant.trip_math", "personal_assistant.automation_workflow"}
     errors = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):

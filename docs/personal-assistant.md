@@ -166,6 +166,28 @@ and `source_ref`; each surfaces at its date minus `lead_days`, and yearly dates
 roll to the next year. The view also lists trip offers still `offered` after
 three days and Chief of Staff notes still `unknown` past `review_at`.
 
+### HeartBeat due-loop probe
+
+From the Hermes profile root, run `python /path/to/scripts/pa_observe.py due`
+or use `{python}` as the interpreter in a HeartBeat command. The probe emits
+one JSON line with `v`, UTC `at`, the `open` loop count, `due_count`,
+`by_kind`, `due`, `truncated` and a SHA-256 `digest` of the sorted due
+`(id, step)` pairs. It scans up to 500 loop candidates and returns up to 50
+items in `next_action` order. Due counts and the digest cover all matches
+in the scan, including those beyond the first 50.
+
+The default items contain only the loop ID, kind, step, next actor, chase
+time and due time. Add `--titles` to include titles up to 120 characters.
+The probe uses no network and is read-only: never writes rows; SQLite may
+create -wal/-shm coordination files beside WAL databases. It skips already
+claimed chase steps and times out after 20 seconds.
+
+`owner_paused` is true while the owner has paused or snoozed PA's routines
+(`pa:preferences` `paused` or a future `snooze_until`); a gated role should
+not wake then. Gate on a change of `digest`, not on `due_count > 0`: if PA's
+own due-check routine also runs, an item whose `due_at` has passed stays
+listed after that routine has delivered it, until the loop changes.
+
 ## Generic state loop
 
 The state loop keeps management state synchronized with operational events:

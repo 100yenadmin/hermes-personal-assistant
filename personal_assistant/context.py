@@ -577,6 +577,7 @@ def next_actions(ledger, data: dict[str, Any] | None = None,
             "excluded_terminal_unlinked": excluded_terminal_unlinked,
             "excluded_closed_loops": excluded_closed_loops,
             "excluded_radar_upcoming": excluded_radar_upcoming, **page,
+            **({"open_loop_count": sum(row["loop_state"] != "closed" for row in candidates)} if loops_only else {}),
             "owner_timezone": str(zone),
             **({"load": load} if load else {}),
             "commitment_authority": "native Hermes Kanban; unknown when readback is unavailable"}
