@@ -7,8 +7,7 @@ import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from icalendar import Calendar, Event, Timezone
-
+from ._vendor.icalendar import Calendar, Event, Timezone
 from .privacy import safe_text, safe_url
 from .state import legacy, now, stable_id
 

@@ -9,8 +9,7 @@ import uuid
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from jsonschema import Draft7Validator, FormatChecker
-from jsonschema.exceptions import best_match
+from .schema_compat import Draft7Validator, FormatChecker, MissingDependency, best_match
 
 from .context import owner_zone
 from .privacy import clean
@@ -351,6 +350,8 @@ def dispatch(ledger, data):
         return {"paths": {k: str(p) for k, p in paths.items()}, "action_items": len(data["action_items"]),
                 "decisions": len(data["decisions"]), "open_questions": len(data.get("open_questions", [])),
                 "loop_ids": sorted(loops), "sent": False}
+    except MissingDependency:
+        raise
     except (ValueError, OSError, RuntimeError) as exc:
         return {"error": str(exc)}
 

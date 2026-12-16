@@ -1,12 +1,12 @@
 # Personal Assistant installed
 
-Hermes installed the source tree but did not install its Python dependencies,
-enable the plugin, start a job, or reload a running gateway.
+Hermes installed the source tree and left activation, jobs, and gateway reload
+to the operator.
 
 1. Confirm the displayed source and full pinned revision are the approved ones.
-2. Install the `python_dependencies` listed in `plugin.yaml` into this Hermes
-   environment. Do not copy credentials or profile configuration into the
-   plugin tree.
+2. PA has no Python packages to install. Schema-validated actions use
+   `jsonschema` from Hermes' `mcp` or `all` extra. Keep credentials and profile
+   configuration outside the plugin tree.
 3. Run `scripts/probe_installed_version.py --json` and review the distinct
    installed, enabled, loaded, and exercised fields.
 4. When the profile owner has approved activation, run

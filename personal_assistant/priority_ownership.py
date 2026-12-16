@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 try:
-    import yaml
-except ImportError:  # pragma: no cover - host Hermes supplies PyYAML
+    from . import yaml_compat as yaml
+except ImportError:  # pragma: no cover - Hermes supplies a YAML loader
     yaml = None
 
 
@@ -72,7 +72,7 @@ def conversation_priority_setting(home: Path) -> bool | None:
     if stat.S_IMODE(info.st_mode) & 0o077:
         raise PriorityOwnershipError("Hermes config.yaml must not be group/world accessible")
     if yaml is None:
-        raise PriorityOwnershipError("PyYAML is required to read Hermes config.yaml")
+        raise PriorityOwnershipError("PyYAML or ruamel.yaml is required to read Hermes config.yaml")
     try:
         config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     except Exception as exc:
