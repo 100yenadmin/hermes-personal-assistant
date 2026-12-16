@@ -275,10 +275,18 @@ def _health_failure(ledger, kind, reason, current):
 
 
 
-def owner_paused(prefs, current):
-    """Whether the owner has paused or snoozed PA's routines; read only, for probes."""
+def probe_zone(ledger, actions):
+    """The due routine's effective zone, else the owner's, else UTC; read only."""
+    owner_zone = preferences(ledger).get("timezone")
+    zones = {auto._timezone(r, owner_zone)[0] for r in _accepted_rules(actions) if r.get("kind") == "due_source_check"}
+    return (zones.pop() if len(zones) == 1 else None) or auto._timezone({}, owner_zone)[0] or "UTC"
+
+
+def owner_paused(prefs, current, zone):
+    """Whether the owner has paused or snoozed PA's routines; read only, for probes. A snooze
+    without an offset reads in *zone*, the due routine's zone, as script_precheck reads it."""
     snooze = prefs.get("snooze_until")
-    until = auto._value_time(snooze, prefs.get("timezone") or "UTC") if snooze else None
+    until = auto._value_time(snooze, zone) if snooze else None
     return (prefs.get("paused") is True or prefs.get("status") == "paused" or prefs.get("disabled") is True
             or prefs.get("enabled") is False or bool(until and current < until))
 
@@ -298,9 +306,7 @@ def due_items(ledger, actions, current, zone=None, *, include_loops=True, loop_l
     """Select due work without claiming it. A page-aligned limit scopes selection to loops."""
     if zone is None:
         # Match the due routine's effective zone for action-level holds when it has one.
-        owner_zone = preferences(ledger).get("timezone")
-        zones = {auto._timezone(r, owner_zone)[0] for r in _accepted_rules(actions) if r.get("kind") == "due_source_check"}
-        zone = (zones.pop() if len(zones) == 1 else None) or auto._timezone({}, owner_zone)[0] or "UTC"
+        zone = probe_zone(ledger, actions)
     # Read the canonical loop guidance, including holds, rather than re-derive it.
     from .context import next_actions, nudges_in_flight
     chases, loops, offset, open_count = [], {}, 0, 0

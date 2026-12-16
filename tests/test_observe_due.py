@@ -183,3 +183,11 @@ def test_due_reports_owner_pause(profile):
     assert run_due(root)["owner_paused"] is True
     preferences(profile, {"paused": False, "snooze_until": FUTURE})
     assert run_due(root)["owner_paused"] is True
+
+    # A snooze without an offset reads in the due routine's zone, as cron reads it. NOW is 12:00 UTC.
+    preferences(profile, {"timezone": "Asia/Bangkok", "snooze_until": "2026-12-16T18:00"})
+    assert run_due(root)["owner_paused"] is False  # 18:00 Bangkok = 11:00 UTC, past
+    rule(profile, "due_source_check", timezone="America/New_York", timezone_pinned=True)
+    assert run_due(root)["owner_paused"] is True  # 18:00 New York = 23:00 UTC, ahead
+    preferences(profile, {"snooze_until": "2026-12-16T11:00:00+00:00"})
+    assert run_due(root)["owner_paused"] is False  # a past snooze

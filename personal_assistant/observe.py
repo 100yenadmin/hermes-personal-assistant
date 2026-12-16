@@ -295,11 +295,13 @@ def probe(ledger, watch_id, watch, settings, deadline, started):
 
 
 def due_probe(ledger, *, titles):
-    from .automation_workflow import due_items, owner_paused, preferences
+    from .automation_workflow import due_items, owner_paused, preferences, probe_zone
 
     fixed = os.environ.get("PA_OBSERVE_NOW")
     current = instant(fixed).astimezone(UTC) if fixed is not None else dt.datetime.now(UTC)
-    chases, due, _, loops, open_count, truncated = due_items(ledger, ledger.list("action"), current, loop_limit=500)
+    actions = ledger.list("action")
+    zone = probe_zone(ledger, actions)
+    chases, due, _, loops, open_count, truncated = due_items(ledger, actions, current, zone, loop_limit=500)
     chase_ids = {item["action_id"] for item in chases}
     due_ids = {row["action_id"] for row in due}
     items = []
@@ -313,7 +315,7 @@ def due_probe(ledger, *, titles):
             items.append({**item, "step": loop["chase"]["step"]})
         if identity in due_ids:
             items.append({**item, "step": "due_at"})
-    paused = owner_paused(preferences(ledger), current)  # preferences() writes only when given changes.
+    paused = owner_paused(preferences(ledger), current, zone)  # preferences() writes only when given changes.
     pairs = sorted((item["id"], item["step"]) for item in items)
     digest = hashlib.sha256(json.dumps(pairs, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     return {"v": 1, "at": current.isoformat(), "open": open_count, "due_count": len(items),
