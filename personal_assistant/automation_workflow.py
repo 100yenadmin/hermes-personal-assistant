@@ -281,6 +281,68 @@ def _chase_marker(item):
     revision = f"{step}@{item['chase'].get('next_chase_at')}" if item.get("chase_at") else step
     return auto.notification_occurrence_id("chase-step", item["action_id"], revision)
 
+def _accepted_rules(actions):
+    return [r for r in (auto._rule_data(a) for a in actions if a["action_type"] == "automation_rule")
+            if r.get("accepted") and r.get("destination_verified") and not r.get("paused")]
+
+
+def due_items(ledger, actions, current, zone=None, *, include_loops=True, loop_limit=None):
+    """Select due work without claiming it. A page-aligned limit scopes selection to loops."""
+    if zone is None:
+        # Match the due routine's effective zone for action-level holds when it has one.
+        owner_zone = preferences(ledger).get("timezone")
+        zones = {auto._timezone(r, owner_zone)[0] for r in _accepted_rules(actions) if r.get("kind") == "due_source_check"}
+        zone = (zones.pop() if len(zones) == 1 else None) or auto._timezone({}, owner_zone)[0] or "UTC"
+    # Read the canonical loop guidance, including holds, rather than re-derive it.
+    from .context import next_actions, nudges_in_flight
+    chases, loops, offset, open_count = [], {}, 0, 0
+    # An action-level snooze holds a loop's chase as it holds its due work below.
+    snoozed = {r["action_id"] for r in actions if r["fields"].get("snooze_until")
+               and (auto._value_time(r["fields"]["snooze_until"], zone) or current) > current}
+    if include_loops:
+        while True:
+            page = next_actions(ledger, {"loops_only": True, "at": current.isoformat(), "limit": 20, "offset": offset})
+            loops.update((item["action_id"], item) for item in page["candidates"])
+            open_count = page["open_loop_count"]
+            # A due chase step wakes for a chase or, on a loop done without the other side's confirmation, to ask for it.
+            # Escalation surfaces through the brief or radar, never as its own wake.
+            chases.extend(item for item in page["candidates"] if item["chase"]["step"] not in {"none", "escalate"}
+                          and item["next_step"].startswith(("Chase", "Kanban or status shows done"))
+                          and item["action_id"] not in snoozed
+                          and not auto.notification_receipt(ledger, _chase_marker(item)))
+            offset = page["next_offset"]
+            if offset is None or (loop_limit is not None and offset >= loop_limit):
+                break
+    trips = ledger.list("trip")
+    nudging = nudges_in_flight(actions)
+    due = []
+    for row in actions:
+        fields = row["fields"]
+        if loop_limit is not None and row["action_id"] not in loops:
+            continue
+        if fields.get("loop_kind"):
+            # The canonical guidance above decides loop holds; an open, unheld loop with its own due_at still wakes for it.
+            held = (fields.get("waiting_for") or fields.get("stale") is True or fields.get("freshness") in {"stale", "unknown"}
+                    or row["action_id"] in nudging
+                    or fields.get("snoozed_until") and (auto._value_time(fields["snoozed_until"], zone) or current) > current)
+            if row["action_id"] not in loops or not fields.get("due_at") or held:
+                continue
+        if fields.get("kanban_task_id"):
+            from .context import read_kanban_task
+            task = read_kanban_task(fields["kanban_task_id"], fields.get("kanban_board"))
+            if task.get("status") in {"done", "archived"}:
+                continue
+        if fields.get("snooze_until") and (auto._value_time(fields["snooze_until"], zone) or current) > current:
+            continue
+        trip = next((t for t in trips if t["trip_id"] == row.get("trip_id")), None)
+        if trip and not auto._trip_active([trip], current) and row["action_type"] not in {"refund", "return"}:
+            continue
+        if auto._due_actions([row], current):
+            due.append(row)
+    active = auto._trip_active(trips, current)
+    return chases, due, active, loops, open_count, bool(offset)
+
+
 def cron_precheck(ledger, kind, *, enabled, moment=None):
     """Return Hermes wakeAgent JSON; no network or LLM on an empty tick."""
     prefs = preferences(ledger)
@@ -293,8 +355,7 @@ def cron_precheck(ledger, kind, *, enabled, moment=None):
     if cos and not cos_enabled(config_getter(ledger.root)):
         return {"wakeAgent": False, "reason": "chief_of_staff_off"}
     actions = ledger.list("action")
-    accepted = [r for r in (auto._rule_data(a) for a in actions if a["action_type"] == "automation_rule")
-                if r.get("accepted") and r.get("destination_verified") and not r.get("paused")]
+    accepted = _accepted_rules(actions)
     rules = [r for r in accepted if r.get("kind") == kind]
     if not rules:
         return {"wakeAgent": False, "reason": "no_accepted_routine"}
@@ -325,49 +386,7 @@ def cron_precheck(ledger, kind, *, enabled, moment=None):
                 auto.routine_time(prefs.get(key, auto.DEFAULTS[key]))
             except (ValueError, TypeError):
                 return _health_failure(ledger, kind, "invalid_" + key, current)
-    # Read the canonical loop guidance, including holds, rather than re-derive it.
-    from .context import next_actions, nudges_in_flight
-    chases, open_loops, offset = [], set(), 0
-    # An action-level snooze holds a loop's chase as it holds its due work below.
-    snoozed = {r["action_id"] for r in actions if r["fields"].get("snooze_until")
-               and (auto._value_time(r["fields"]["snooze_until"], zone) or current) > current}
-    if kind == "due_source_check":
-        while True:
-            page = next_actions(ledger, {"loops_only": True, "at": current.isoformat(), "limit": 20, "offset": offset})
-            open_loops.update(item["action_id"] for item in page["candidates"])
-            # A due chase step wakes for a chase or, on a loop done without the other side's confirmation, to ask for it.
-            # Escalation surfaces through the brief or radar, never as its own wake.
-            chases.extend(item for item in page["candidates"] if item["chase"]["step"] not in {"none", "escalate"}
-                          and item["next_step"].startswith(("Chase", "Kanban or status shows done"))
-                          and item["action_id"] not in snoozed
-                          and not auto.notification_receipt(ledger, _chase_marker(item)))
-            offset = page["next_offset"]
-            if offset is None: break
-    trips = ledger.list("trip")
-    nudging = nudges_in_flight(actions)
-    due = []
-    for row in actions:
-        fields = row["fields"]
-        if fields.get("loop_kind"):
-            # The canonical guidance above decides loop holds; an open, unheld loop with its own due_at still wakes for it.
-            held = (fields.get("waiting_for") or fields.get("stale") is True or fields.get("freshness") in {"stale", "unknown"}
-                    or row["action_id"] in nudging
-                    or fields.get("snoozed_until") and (auto._value_time(fields["snoozed_until"], zone) or current) > current)
-            if row["action_id"] not in open_loops or not fields.get("due_at") or held:
-                continue
-        if fields.get("kanban_task_id"):
-            from .context import read_kanban_task
-            task = read_kanban_task(fields["kanban_task_id"], fields.get("kanban_board"))
-            if task.get("status") in {"done", "archived"}:
-                continue
-        if fields.get("snooze_until") and (auto._value_time(fields["snooze_until"], zone) or current) > current:
-            continue
-        trip = next((t for t in trips if t["trip_id"] == row.get("trip_id")), None)
-        if trip and not auto._trip_active([trip], current) and row["action_type"] not in {"refund", "return"}:
-            continue
-        if auto._due_actions([row], current):
-            due.append(row)
-    active = auto._trip_active(trips, current)
+    chases, due, active, _, _, _ = due_items(ledger, actions, current, zone, include_loops=kind == "due_source_check")
     state = {**prefs, "timezone": zone, "actions": due, "accepted_sources": rules, "active_travel": active}
     if not cos:
         for finding in auto.routine_health(ledger, now=current)["findings"]:

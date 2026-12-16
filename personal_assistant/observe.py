@@ -1,5 +1,12 @@
-"""Isolated HeartBeat probe with ledger-owned baselines and bounded notices."""
+"""HeartBeat probes for trip notices and due loops.
+
+The due probe is read-only: never writes rows; SQLite may create -wal/-shm
+coordination files beside WAL databases. For tests, set PA_OBSERVE_NOW to
+an ISO timestamp with an offset to fix the due probe's evaluation time.
+"""
+from collections import Counter
 import datetime as dt
+import hashlib
 import io
 import json
 import os
@@ -287,35 +294,67 @@ def probe(ledger, watch_id, watch, settings, deadline, started):
     return payload
 
 
+def due_probe(ledger, *, titles):
+    from .automation_workflow import due_items
+
+    fixed = os.environ.get("PA_OBSERVE_NOW")
+    current = instant(fixed).astimezone(UTC) if fixed is not None else dt.datetime.now(UTC)
+    chases, due, _, loops, open_count, truncated = due_items(ledger, ledger.list("action"), current, loop_limit=500)
+    chase_ids = {item["action_id"] for item in chases}
+    due_ids = {row["action_id"] for row in due}
+    items = []
+    for identity, loop in loops.items():
+        item = {"id": identity, "kind": loop["loop_kind"], "next_actor": loop.get("next_actor"),
+                "next_chase_at": loop["chase"].get("next_chase_at"), "due_at": loop.get("due_at")}
+        if titles:
+            title = loop.get("title")
+            item["title"] = str(title)[:120] if title is not None else None
+        if identity in chase_ids:
+            items.append({**item, "step": loop["chase"]["step"]})
+        if identity in due_ids:
+            items.append({**item, "step": "due_at"})
+    pairs = sorted((item["id"], item["step"]) for item in items)
+    digest = hashlib.sha256(json.dumps(pairs, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    return {"v": 1, "at": current.isoformat(), "open": open_count, "due_count": len(items),
+            "by_kind": dict(Counter(item["kind"] for item in items)), "due": items[:50],
+            "truncated": truncated or len(items) > 50, "digest": digest}
+
+
 def main(argv):
     original = sys.stdout
     sys.stdout = io.StringIO()
     timer = None
     lock, written = threading.Lock(), False
     started = time.monotonic()
+    due = tuple(argv) in (("due",), ("due", "--titles"))
 
     def emit(payload):
         nonlocal written
         with lock:
             if not written:
-                os.write(1, json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+                output = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=due)
+                os.write(1, (output + ("\n" if due else "")).encode())
                 written = True
 
     try:
-        if len(argv) != 2 or argv[0] != "trip" or not argv[1] or len(argv[1].encode()) > 80:
+        if not due and (len(argv) != 2 or argv[0] != "trip" or not argv[1] or len(argv[1].encode()) > 80):
             return 2
-        watch_id = argv[1]
+        watch_id = None if due else argv[1]
 
         def timeout():
-            emit({"fire": False, "message": "", "state": {"watch": watch_id, "timeout": True}})
+            emit({"v": 1, "available": False, "timeout": True} if due else
+                 {"fire": False, "message": "", "state": {"watch": watch_id, "timeout": True}})
             os._exit(0)
 
-        timer = threading.Timer(22, timeout)
+        timer = threading.Timer(20 if due else 22, timeout)
         timer.daemon = True
         timer.start()
         root = Path.cwd().resolve(strict=True)
         if not (root / "config.yaml").is_file() or not (root / "state/travel-ledger/travel.sqlite").is_file():
             return 3
+        if due:
+            emit(due_probe(Ledger(root, timeout=5, read_only=True), titles=len(argv) == 2))
+            return 0
         ledger = Ledger(root, timeout=5)
         watch = fields(ledger, "pa:observe-watch:" + watch_id)
         if not watch:
