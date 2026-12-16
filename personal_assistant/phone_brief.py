@@ -174,7 +174,7 @@ def compile_brief(card):
     Only the public call-card fields are selected. Routing, ledger history, owner
     memory and supplied disclosure/prompt fields can never become model context.
     """
-    from jsonschema import validate, ValidationError
+    from .schema_compat import validate, ValidationError
     from .calls import PARAMS, disclosure
 
     if not isinstance(card, dict):

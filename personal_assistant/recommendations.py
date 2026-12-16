@@ -1,7 +1,7 @@
 """Retire unanswered Chief of Staff notes without recording an outcome."""
 import datetime as dt
 
-from jsonschema import Draft7Validator, FormatChecker
+from .schema_compat import Draft7Validator, FormatChecker
 
 from .context import evaluation_moment, local_time, owner_zone
 from .radar import STALE_AFTER_DAYS

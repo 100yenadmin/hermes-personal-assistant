@@ -6,7 +6,7 @@ import re
 import unicodedata
 from decimal import Decimal, localcontext
 
-from jsonschema import Draft7Validator, FormatChecker
+from .schema_compat import Draft7Validator, FormatChecker
 
 from .context import evaluation_moment, owner_zone
 from .evidence import _date, _text

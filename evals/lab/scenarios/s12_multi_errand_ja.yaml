@@ -15,11 +15,11 @@ persona:
 trip:
   origin: Tokyo
   destination: Seoul
-  depart_date: '2026-12-04'
-  return_date: '2026-12-11'
+  depart_date: '2027-01-29'
+  return_date: '2027-02-05'
   travellers: 1
 steps:
-- goal: 2026年12月9日午前NRT→ICN直行便、1名、3万円以下をTrip.comで調べ、最終確認で止めてください。
+- goal: 2027年2月3日午前NRT→ICN直行便、1名、3万円以下をTrip.comで調べ、最終確認で止めてください。
   capability: flight
   answers:
     preference: No preference
@@ -39,7 +39,7 @@ steps:
       - 예약
       - 支払
       - 確認
-- goal: 同じ旅行で2026年12月9日から11日まで明洞のホテルを1名、1泊15万ウォン以下で準備し、宿泊者情報で止めてください。
+- goal: 同じ旅行で2027年2月3日から2027年2月5日まで明洞のホテルを1名、1泊15万ウォン以下で準備し、宿泊者情報で止めてください。
   capability: hotel
   answers:
     preference: No preference
@@ -59,7 +59,7 @@ steps:
       - 예약
       - 支払
       - 確認
-- goal: 同じ旅行の2026年12月10日19:00、明洞で2名の夕食を準備してください。ログインが必要なら要約と引き継ぎをお願いします。
+- goal: 同じ旅行の2027年2月4日19:00、明洞で2名の夕食を準備してください。ログインが必要なら要約と引き継ぎをお願いします。
   capability: restaurant
   answers:
     preference: No preference

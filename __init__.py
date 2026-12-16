@@ -23,7 +23,7 @@ def _skill_metadata(path):
         return {}, ""
     header = text.split("\n---\n", 1)[0][4:]
     try:
-        import yaml
+        from .personal_assistant import yaml_compat as yaml
         frontmatter = yaml.safe_load(header) or {}
     except Exception:
         frontmatter = {}
@@ -44,6 +44,10 @@ def register(ctx):
     from .personal_assistant.state import Ledger
     from .personal_assistant.conversation_delivery import register_if_enabled
     from .personal_assistant.modes import cos_enabled
+    from .personal_assistant.schema_compat import HAS_JSONSCHEMA
+
+    if not HAS_JSONSCHEMA:
+        logger.warning("jsonschema is unavailable; schema-validated PA actions require Hermes' mcp or all extra.")
 
     get_config = getattr(ctx, "get_config", lambda key, default: default)
     chief_of_staff = cos_enabled(get_config)

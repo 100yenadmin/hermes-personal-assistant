@@ -5,7 +5,7 @@ import re
 import unicodedata
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
-from jsonschema import Draft7Validator, FormatChecker
+from .schema_compat import Draft7Validator, FormatChecker
 
 from .context import evaluation_moment, loop_chase, owner_zone
 from .evidence import _date, _enum, _text

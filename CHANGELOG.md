@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- PA no longer declares Python packages, so Hermes no longer rebuilds its environment when PA is installed or updated.
 - HeartBeat gates can read due PA loops with `pa_observe.py due` (#370).
 
 ## 0.32.0-rc.1 — 2026-11-19
