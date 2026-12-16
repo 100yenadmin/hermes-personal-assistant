@@ -560,7 +560,7 @@ def script_main(kind):
     import json
     ledger = None
     try:
-        import yaml
+        from . import yaml_compat as yaml
         from .state import Ledger
         root = Path(os.environ["HERMES_HOME"]).resolve()
         ledger = Ledger(root)

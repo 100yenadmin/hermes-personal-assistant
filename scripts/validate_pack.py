@@ -3,6 +3,7 @@ import ast
 import json
 from pathlib import Path
 import sys
+import tomllib
 
 import yaml
 
@@ -50,6 +51,26 @@ REQUIRED_SKILLS = {
 
 def fail(errors, msg):
     errors.append(msg)
+
+
+def non_member_import_errors(path):
+    pending = [ast.parse(path.read_text(encoding="utf-8"))]
+    errors = []
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Try, ast.TryStar)):
+            continue
+        if isinstance(node, ast.Import):
+            names = [item.name for item in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            names = [node.module]
+        else:
+            pending.extend(ast.iter_child_nodes(node))
+            continue
+        for name in names:
+            if name.split(".")[0] in {"yaml", "jsonschema", "icalendar"}:
+                errors.append(f"{path.relative_to(ROOT)}:{node.lineno}: unguarded module-scope import {name}")
+    return errors
 
 
 def observer_import_errors(path):
@@ -182,10 +203,6 @@ def main():
         fail(errors, f"VERSION is {version_text!r}, expected {VERSION!r}")
 
     native_manifest = yaml.safe_load((ROOT / "plugin.yaml").read_text()) or {}
-    requirements = {
-        line.strip() for line in (ROOT / "requirements.txt").read_text().splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    }
     if native_manifest.get("name") != "personal-assistant":
         fail(errors, "plugin.yaml must keep native ID personal-assistant")
     if str(native_manifest.get("version")) != VERSION:
@@ -200,8 +217,19 @@ def main():
             fail(errors, f"{path.parent.name} must declare the chief_of_staff mode marker")
     if set(native_manifest.get("provides_tools") or []) != {"pa", "pa_delivery_ack", "pa_call"}:
         fail(errors, "plugin.yaml must declare pa, pa_call and conditional pa_delivery_ack tools")
-    if set(native_manifest.get("python_dependencies") or []) != requirements:
-        fail(errors, "plugin.yaml python_dependencies must exactly match requirements.txt")
+    if {"python_dependencies", "pip_dependencies"} & native_manifest.keys():
+        fail(errors, "plugin.yaml must not declare Python dependencies")
+    pyproject = ROOT / "pyproject.toml"
+    if pyproject.exists() and isinstance(tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project"), dict):
+        fail(errors, "pyproject.toml must not contain a [project] table")
+    package = ROOT / "personal_assistant"
+    vendor = package / "_vendor"
+    for name in ("__init__.py", "LICENSE.rst"):
+        if not (vendor / "icalendar" / name).is_file():
+            fail(errors, f"missing vendored icalendar/{name}")
+    for path in [ROOT / "__init__.py", *sorted(package.rglob("*.py"))]:
+        if not path.is_relative_to(vendor):
+            errors.extend(non_member_import_errors(path))
 
     release_manifest = json.loads((ROOT / "releases" / VERSION / "manifest.json").read_text())
     if release_manifest.get("native_id") != "personal-assistant":

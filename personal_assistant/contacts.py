@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import unicodedata
 
-from jsonschema import Draft7Validator
+from .schema_compat import Draft7Validator, MissingDependency
 from .state import legacy
 
 OP_SCHEMA = {"type": "object", "additionalProperties": False,
@@ -284,5 +284,7 @@ def dispatch(ledger, data):
                 handle.write(texts[kind])
         return {"counts": counts, "paths": {k: str(p) for k, p in paths.items()},
                 "possible_duplicates": possible[:20], "name_conflicts": conflicts[:20], "source_unchanged": True}
+    except MissingDependency:
+        raise
     except (ValueError, OSError, RuntimeError, csv.Error) as exc:
         return {"error": str(exc)}

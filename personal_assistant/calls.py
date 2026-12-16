@@ -158,7 +158,7 @@ def _script(brief):
 
 def dispatch(profile_root, args, *, config=None, session_id=None):
     """Reject unknown keys, validate before state, and never expose transport exceptions."""
-    from jsonschema import validate, ValidationError
+    from .schema_compat import validate, ValidationError
     try:
         validate(args, SCHEMA['parameters'])
     except ValidationError:

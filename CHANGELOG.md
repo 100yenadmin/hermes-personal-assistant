@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- PA no longer declares Python packages, so Hermes no longer rebuilds its environment when PA is installed or updated.
 - `pa_observe.py open [--titles]` lists every open loop (ids, clocks, ladder state) read-only, so an index can find dated promises before they fall due and loops with no clock left after escalation.
 - HeartBeat gates can read due PA loops with `pa_observe.py due` (#370).
 

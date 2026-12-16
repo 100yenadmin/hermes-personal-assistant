@@ -9,7 +9,7 @@ import unicodedata
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-from jsonschema import Draft7Validator
+from .schema_compat import Draft7Validator
 
 from .evidence import _date, _enum, _text
 from .profile import _private

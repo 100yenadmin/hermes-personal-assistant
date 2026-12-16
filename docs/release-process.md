@@ -57,10 +57,9 @@ hermes plugins install 100yenadmin/hermes-personal-assistant \
   --ref <40-character-approved-commit> --no-enable
 ```
 
-After reviewing the install output and `after-install.md`, install the declared
-Python dependencies into the intended Hermes environment yourself. Hermes only
-surfaces `python_dependencies`; it does not install them. Enable and reload at an
-authorized idle point:
+After reviewing the install output and `after-install.md`, enable and reload at
+an authorized idle point. PA has no Python packages to install. Schema-validated
+actions use `jsonschema` from Hermes' `mcp` or `all` extra.
 
 ```bash
 hermes plugins enable personal-assistant
