@@ -191,3 +191,32 @@ def test_due_reports_owner_pause(profile):
     assert run_due(root)["owner_paused"] is True  # 18:00 New York = 23:00 UTC, ahead
     preferences(profile, {"snooze_until": "2026-12-16T11:00:00+00:00"})
     assert run_due(root)["owner_paused"] is False  # a past snooze
+
+
+def test_open_lists_every_open_loop_read_only(profile):
+    root = profile.root
+    preferences(profile, {"timezone": "UTC"})
+    _loop(profile, "chase", 2, opened_at=OPENED, title=TITLE, next_step="Private step", notes="Private notes")
+    _loop(profile, "future", 2, opened_at=OPENED, chase_at=FUTURE)
+    _loop(profile, "deadline", 0, opened_at=NOW, due_at=DEADLINE, loop_kind="our_promise", next_actor="us")
+    _loop(profile, "old", 30, opened_at="2026-11-10T08:00:00+00:00",
+          chase_log=[{"step": "escalate", "at": "2026-11-21T08:00:00+00:00"}])
+    _loop(profile, "closed", 2, opened_at=OPENED, confirmation={"by": "fixture", "at": NOW, "evidence": "reply"})
+    original = profile.path.read_bytes()
+    result = invoke(root, "open")
+    assert (result.returncode, result.stderr) == (0, "")
+    payload = json.loads(result.stdout)
+    assert profile.path.read_bytes() == original
+    rows = {row["id"]: row for row in payload["loops"]}
+    assert set(rows) == {"chase", "future", "deadline", "old"}  # closed loops are not open
+    assert payload["open"] == 4 and payload["truncated"] is False and payload["owner_paused"] is False
+    assert rows["future"]["chase_at_set"] is True and rows["future"]["step"] == "none"
+    assert rows["chase"]["chase_at_set"] is False and rows["chase"]["step"] == "day2"
+    assert rows["deadline"]["due_at"] == DEADLINE
+    assert rows["old"]["escalated"] is True and rows["old"]["next_chase_at"] is None
+    assert rows["old"]["age_days"] == 36
+    assert set(rows["chase"]) == {"id", "kind", "next_actor", "step", "next_chase_at", "due_at",
+                                  "chase_at_set", "escalated", "age_days"}  # no titles, notes or steps' text
+    titled = json.loads(invoke(root, "open", "--titles").stdout)
+    assert {row["id"]: row["title"] for row in titled["loops"]}["chase"] == TITLE[:120]
+    assert invoke(root, "open", "--bogus").returncode == 2

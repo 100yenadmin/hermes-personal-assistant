@@ -1,8 +1,8 @@
-"""HeartBeat probes for trip notices and due loops.
+"""HeartBeat probes for trip notices, due loops and open loops.
 
-The due probe is read-only: never writes rows; SQLite may create -wal/-shm
-coordination files beside WAL databases. For tests, set PA_OBSERVE_NOW to
-an ISO timestamp with an offset to fix the due probe's evaluation time.
+The due and open probes are read-only: they never write rows; SQLite may
+create -wal/-shm coordination files beside WAL databases. For tests, set
+PA_OBSERVE_NOW to an ISO timestamp with an offset to fix their evaluation time.
 """
 from collections import Counter
 import datetime as dt
@@ -323,13 +323,39 @@ def due_probe(ledger, *, titles):
             "truncated": truncated or len(items) > 50, "digest": digest, "owner_paused": paused}
 
 
+def open_probe(ledger, *, titles):
+    """Every open loop, due or not, for an index: ids, clocks and ladder state, read only."""
+    from .automation_workflow import due_items, owner_paused, preferences, probe_zone
+
+    fixed = os.environ.get("PA_OBSERVE_NOW")
+    current = instant(fixed).astimezone(UTC) if fixed is not None else dt.datetime.now(UTC)
+    actions = ledger.list("action")
+    zone = probe_zone(ledger, actions)
+    _, _, _, loops, open_count, truncated = due_items(ledger, actions, current, zone, loop_limit=500)
+    rows = []
+    for identity, loop in loops.items():
+        chase = loop["chase"]
+        row = {"id": identity, "kind": loop["loop_kind"], "next_actor": loop.get("next_actor"),
+               "step": chase.get("step"), "next_chase_at": chase.get("next_chase_at"), "due_at": loop.get("due_at"),
+               "chase_at_set": bool(loop.get("chase_at")), "escalated": chase.get("escalated") is True,
+               "age_days": chase.get("age_days")}
+        if titles:
+            title = loop.get("title")
+            row["title"] = str(title)[:120] if title is not None else None
+        rows.append(row)
+    return {"v": 1, "at": current.isoformat(), "open": open_count, "loops": rows[:200],
+            "truncated": truncated or len(rows) > 200,
+            "owner_paused": owner_paused(preferences(ledger), current, zone)}
+
+
 def main(argv):
     original = sys.stdout
     sys.stdout = io.StringIO()
     timer = None
     lock, written = threading.Lock(), False
     started = time.monotonic()
-    due = tuple(argv) in (("due",), ("due", "--titles"))
+    probes = {"due": due_probe, "open": open_probe}
+    due = tuple(argv) in {(name,) for name in probes} | {(name, "--titles") for name in probes}
 
     def emit(payload):
         nonlocal written
@@ -356,7 +382,7 @@ def main(argv):
         if not (root / "config.yaml").is_file() or not (root / "state/travel-ledger/travel.sqlite").is_file():
             return 3
         if due:
-            emit(due_probe(Ledger(root, timeout=5, read_only=True), titles=len(argv) == 2))
+            emit(probes[argv[0]](Ledger(root, timeout=5, read_only=True), titles=len(argv) == 2))
             return 0
         ledger = Ledger(root, timeout=5)
         watch = fields(ledger, "pa:observe-watch:" + watch_id)
