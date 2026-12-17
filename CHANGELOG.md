@@ -9,23 +9,23 @@ PA no longer declares Python packages, so it is no longer part of Hermes v1.0's 
 - **No declared Python packages (#372, for #373).**
   - icalendar 6.3.2 (BSD-2-Clause) is vendored inside PA.
   - **YAML** is read with PyYAML when it is present. Otherwise PA uses ruamel.yaml from Hermes core in YAML 1.1 mode, so `yes` and `on` stay booleans.
-  - **jsonschema** comes from Hermes core's `mcp` extra, which `all` and `computer-use` include. Without it, only the operations that validate fail, with one clean error naming the package; everything else keeps working.
+  - **jsonschema** comes with the MCP package, which Hermes core's `mcp`, `computer-use` and `all` extras install. Without it, only the operations that validate fail, with one clean error naming the package; everything else keeps working.
   - Hermes core v1.0.4's own `read_python_declaration` reports `installs_packages=False` for PA.
 - **HeartBeat probes (#375 and #376, for #370).**
-  - `pa_observe.py due [--titles]` returns up to 50 loops that are due now: id, kind, ladder step, next actor and times. It also returns counts, a digest and `owner_paused`.
+  - `pa_observe.py due [--titles]` returns up to 50 due entries: id, kind, ladder step, next actor and times. One loop can give both a chase entry and a deadline entry. It also returns counts, a digest and `owner_paused`.
   - `pa_observe.py open [--titles]` returns up to 200 open loops, each with its clock and ladder state.
-  - Both set `truncated` when they hit the limit, so check it before treating a list as complete.
+  - Both set `truncated` when the scan stops early or entries are left out. Check it before treating a list as complete.
   - Both are read-only: no claims, no row writes and no network. Titles appear only with `--titles`.
   - `due` applies the same rule as PA's due-check routine, so a chase that routine already claimed is not listed again.
 - **Timezone (#366).** PA's timezone check falls back to the timezone set in Hermes when no trip says otherwise. When a timezone is written to PA's preferences, PA lists the accepted routines pinned to another zone.
 - **Clearer errors.**
   - A `remember` error can report several field problems at once and show a valid example. Long lists are shortened (#367).
-  - PA input errors raised as `ValueError` come back as a short error without a traceback (#365). One malformed call still logs a traceback (#381).
+  - PA input errors raised as `ValueError` come back as a short error without a traceback (#365). Some malformed `automations` calls, such as one missing `changes`, `rule` or `until`, still log a traceback (#381).
 - **Lab.**
-  - The lab flags common send and outside-write patterns in `browser_exec` source code and counts each flag against its checks (#368).
+  - The lab scans `browser_exec` source code for common network and outside-file-write patterns (#368). Any flag fails a lab check, even if the flagged code never ran (#382).
   - The s01-s12 trip dates moved forward eight weeks (#371).
 
-Python files change, so the gateway needs a restart. Expect one rebuild of Hermes' Python environment after installing this over 0.32 or earlier, because PA leaving the shared workspace changes that environment's inputs once. The rebuild comes at the install or at Hermes' next environment sync. This was not tested in the lab.
+Python files change, so the gateway needs a restart. On Hermes v1.0, if this upgrade takes an enabled PA out of Hermes' shared Python workspace, Hermes rebuilds its Python environment once, when it applies the changed workspace inputs. This upgrade path was not tested in the lab.
 
 **No lab result in this release.** The scorecard in `releases/0.33.0-rc.1/` is CI-only, so every lab cell reads unproven.
 - **The wave that was not counted.** A 141-run wave ran at this commit on Hermes v1.0.0 with HeartBeat 2.0 v0.6.4 on 16 December. About 18 minutes in, the cloud browser started refusing sessions: the Browserbase project's free-plan minutes had run out. 43 runs in 18 scenarios had a refused browser session and still ended `ok`; the lab now needs to treat that as a lab failure (#380).
@@ -34,9 +34,9 @@ Python files change, so the gateway needs a restart. Expect one rebuild of Herme
   - Seoul to Tokyo (s01), with a working browser.
 - **Misses in runs the refusals did not touch:**
   - **Research (s18)** failed two of its three runs, and neither made a browser call (#378). One run gave a per-employee monthly unit its source did not show. The other cited an amount its source does not contain.
-  - **Two single runs failed one lab check while the judge passed them:**
+  - **Two single runs failed lab checks while the judge passed them:**
     - the weekly review (s16), on the proposal format;
-    - the content calendar (s38). The lab counted a file PA wrote in its own workspace inside `browser_exec` as an outside effect, though nothing was sent.
+    - the content calendar (s38). The source scan flagged a `browser_exec` attempt that stopped with an error before writing anything, and that one flag failed two checks. A retry wrote the file in PA's workspace without a flag, and nothing was sent (#382).
 - **Before the general release,** a wave runs with Hermes' local browser.
 
 ## 0.32.0-rc.1 — 2026-11-19
