@@ -113,6 +113,14 @@ def test_foreign_action_at_marker_id_survives_held_state_changes(tmp_path):
         assert ledger.get("action", MARKER) == before
 
 
+def test_foreign_action_at_marker_id_does_not_hold_offers(tmp_path):
+    ledger = Ledger(tmp_path)
+    ledger.put("action", MARKER, {"note": "Synthetic commitment"}, action_type="commitment")
+    notice(tmp_path)
+    assert offer(tmp_path) == {"allowed": True, "reason": "new_offer"}
+    assert "deferred" not in offer(tmp_path, action="record", outcome="offered")
+
+
 @pytest.mark.parametrize("write_error", [False, True])
 def test_marker_ledger_failure_does_not_skip_existing_hook_behavior(tmp_path, write_error):
     if write_error:
