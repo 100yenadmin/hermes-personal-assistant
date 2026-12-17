@@ -154,7 +154,9 @@ jobs:
             return "$status"
           }
           if ! install_pa; then
-            grep -qF "Plugin enablement changed while preparing the update; retry" "$RUNNER_TEMP/pa-install.log" || exit 1
+            # Hermes prints the error through Rich, which wraps it at the terminal width; join lines before matching.
+            joined=$(tr -s '\n ' '  ' < "$RUNNER_TEMP/pa-install.log")
+            [[ "$joined" == *"Plugin enablement changed while preparing the update; retry"* ]] || exit 1
             echo "::warning::Hermes reported the enablement race (#377); retrying the install once"
             install_pa
           fi
@@ -201,7 +203,9 @@ jobs:
             return "$status"
           }
           if ! install_pa; then
-            grep -qF "Plugin enablement changed while preparing the update; retry" "$RUNNER_TEMP/pa-install.log" || exit 1
+            # Hermes prints the error through Rich, which wraps it at the terminal width; join lines before matching.
+            joined=$(tr -s '\n ' '  ' < "$RUNNER_TEMP/pa-install.log")
+            [[ "$joined" == *"Plugin enablement changed while preparing the update; retry"* ]] || exit 1
             echo "::warning::Hermes reported the enablement race (#377); retrying the install once"
             install_pa
           fi
