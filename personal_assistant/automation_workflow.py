@@ -505,16 +505,28 @@ def cron_precheck(ledger, kind, *, enabled, moment=None):
     return result
 
 
+def _call_control(handler, ledger, data):
+    try:
+        return handler(ledger, **data)
+    except TypeError as exc:
+        _, separator, key = str(exc).partition(" got an unexpected keyword argument ")
+        if exc.__traceback__.tb_next is None and separator:
+            raise ValueError(f"unknown automation field {key}") from None
+        raise
+
+
 def dispatch(ledger, data, *, get_config=None):
     action = data.pop("action", "status")
     if action == "status":
         return {"preferences": preferences(ledger), "rules": [a for a in ledger.list("action") if a["action_type"] == "automation_rule"], "install_enabled_jobs": 0}
     if action == "health":
-        return auto.routine_health(ledger, **data)
+        return _call_control(auto.routine_health, ledger, data)
     if action == "suggest":
         data.pop("get_config", None)
         return prepare_suggestions(ledger, get_config=get_config, **data)
     if action == "rule":
+        if not isinstance(data.get("rule"), dict):
+            raise ValueError('rule must be an object, e.g. {"kind": "daily_brief"}')
         # Flatten a full status row too, so a nested copy cannot bring a dropped zone back.
         rule = {k: v for k, v in auto._rule_data(data["rule"]).items() if k not in ("fields", "automation_rule")}
         # A routine keeps its own zone only when the owner pinned it. A bare zone is
@@ -529,7 +541,9 @@ def dispatch(ledger, data, *, get_config=None):
         data["rule"] = rule
         return auto.upsert_automation_rule(ledger, **data)
     if action == "preferences":
-        changes = data["changes"]
+        changes = data.get("changes")
+        if not isinstance(changes, dict):
+            raise ValueError('changes must be an object, e.g. {"timezone": "UTC"}')
         prefs = preferences(ledger, changes)
         if not changes or "timezone" not in changes:
             return prefs
@@ -547,12 +561,17 @@ def dispatch(ledger, data, *, get_config=None):
         if pinned:
             return {**prefs, "routines_pinned_elsewhere": sorted(pinned, key=lambda rule: rule["rule_id"])}
         return prefs
-    if action in {"pause", "resume", "snooze"}:
-        return preferences(ledger, {"snooze_until": data["until"]} if action == "snooze" else {"paused": action == "pause"})
+    if action == "snooze":
+        until = data.get("until")
+        if not isinstance(until, str):
+            raise ValueError('until must be a string, e.g. "2026-12-18T09:00:00+00:00"')
+        return preferences(ledger, {"snooze_until": until})
+    if action in {"pause", "resume"}:
+        return preferences(ledger, {"paused": action == "pause"})
     if action == "claim":
-        return auto.claim_notification(ledger, **data)
+        return _call_control(auto.claim_notification, ledger, data)
     if action == "receipt":
-        return auto.record_notification(ledger, **data)
+        return _call_control(auto.record_notification, ledger, data)
     raise ValueError("unknown automation control")
 
 

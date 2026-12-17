@@ -26,6 +26,11 @@ def now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
+def ledger_path(root):
+    """Return the configured ledger path before validation."""
+    return root / os.environ.get("TRAVEL_LEDGER_DB", "state/travel-ledger/travel.sqlite")
+
+
 def stable_id(*parts):
     if any(p is None or str(p) == "" for p in parts):
         raise ValueError("stable identity requires every component")
@@ -45,9 +50,7 @@ class Ledger:
         legacy._validate_root_components(raw, "profile")
         self.root = raw.resolve(strict=True)
         legacy._validate_directory(self.root, "profile", owned=False)
-        candidate = Path(os.environ.get("TRAVEL_LEDGER_DB", "state/travel-ledger/travel.sqlite"))
-        if not candidate.is_absolute():
-            candidate = self.root / candidate
+        candidate = ledger_path(self.root)
         try:
             candidate.relative_to(self.root)
             resolved = candidate.resolve()

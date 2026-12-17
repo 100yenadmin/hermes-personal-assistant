@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Return clean input errors for malformed automation controls (#381).
+- Delete only the held-turn marker and preserve other actions that use its ID (#386).
+- Honor `TRAVEL_LEDGER_DB` in the `pa_observe` preflight (#387).
+
 ## 0.33.0-rc.1 — 2026-12-17
 
 PA no longer declares Python packages, so it is no longer part of Hermes v1.0's shared Python workspace, and installing or updating PA no longer syncs Hermes' Python environment for PA's packages. HeartBeat 2.0 can now read PA's open promises and asks through two read-only probes.

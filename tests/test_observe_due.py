@@ -156,6 +156,30 @@ def test_due_exit_codes(profile, tmp_path):
         assert (result.returncode, result.stdout, result.stderr) == (code, "", "")
 
 
+@pytest.mark.parametrize("probe", ["due", "open"])
+def test_observe_preflight_uses_profile_ledger_override(profile, tmp_path, monkeypatch, probe):
+    root = profile.root
+    _loop(profile, "fixture", 2, opened_at=OPENED)
+    default = invoke(root, probe)
+    assert (default.returncode, default.stderr) == (0, "")
+    assert json.loads(default.stdout)["open"] == 1
+
+    outside = tmp_path / "outside.sqlite"
+    shutil.copy2(profile.path, outside)
+    missing = root / "state" / "missing.sqlite"
+    for invalid in (outside, root, missing):
+        monkeypatch.setenv("TRAVEL_LEDGER_DB", str(invalid))
+        rejected = invoke(root, probe)
+        assert (rejected.returncode, rejected.stdout, rejected.stderr) == (3, "", "")
+    assert not missing.exists()
+
+    relocated = profile.path.rename(profile.path.with_name("relocated.sqlite"))
+    monkeypatch.setenv("TRAVEL_LEDGER_DB", str(relocated.relative_to(root)))
+    result = invoke(root, probe)
+    assert (result.returncode, result.stdout, result.stderr) == (0, default.stdout, "")
+    assert not profile.path.exists()
+
+
 def test_due_watchdog(monkeypatch, capfd):
     class Timer:
         def __init__(self, budget, callback):
