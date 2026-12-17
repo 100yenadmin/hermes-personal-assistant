@@ -1,25 +1,25 @@
 # PA 0.33.0-rc.1 VA scorecard
 
-Commit: 7e9426941569f5416bdf9ed5e82f149b3ae0bba9 · As of: 2026-12-16
+Commit: 7e9426941569f5416bdf9ed5e82f149b3ae0bba9 · As of: 2026-12-17
 
-Lab: 0 pass · 9 areas with partial checks passing · 4 areas with partial checks failing · 1 fail · 13 unproven · 0 not exercised
+Lab: 0 pass · 0 areas with partial checks passing · 0 areas with partial checks failing · 0 fail · 14 unproven · 0 not exercised
 
 | Area | Lab | Partial checks | Real work | Facts | Parity | Closes in |
 | --- | --- | --- | --- | --- | --- | --- |
-| Inbox | unproven | pass | unproven | unproven | unproven | M4 |
-| Calendar | unproven | pass | unproven | unproven | unproven | M4 |
-| Travel | unproven | fail | unproven | unproven | unproven | M0 (real trip), M5 (completion) |
-| Errands and bookings | unproven | fail | unproven | unproven | unproven | M5 |
-| Phone and messages | unproven | pass | unproven | unproven | unproven | M5 |
-| Research | fail | none | unproven | fail | fail | M2 |
-| Documents and data | unproven | pass | unproven | unproven | unproven | M6 |
-| Finance admin | unproven | pass | unproven | unproven | unproven | M6 |
-| Personal life admin | unproven | pass | unproven | unproven | unproven | M3 (radar), M6 (the rest) |
-| Customer and vendor comms | unproven | pass | unproven | unproven | unproven | M6 |
-| Social and content admin | unproven | fail | unproven | unproven | unproven | M6 |
-| Recurring ops | unproven | fail | unproven | unproven | unproven | M2 (check), M3 (daily and weekly), M6 (monthly, quarterly, licences and contracts) |
-| Onboarding | unproven | pass | unproven | unproven | unproven | M1 |
-| Working norms | unproven | pass | unproven | unproven | unproven | M1 (preferences); norms checked inside scenarios |
+| Inbox | unproven | incomplete | unproven | unproven | unproven | M4 |
+| Calendar | unproven | incomplete | unproven | unproven | unproven | M4 |
+| Travel | unproven | incomplete | unproven | unproven | unproven | M0 (real trip), M5 (completion) |
+| Errands and bookings | unproven | incomplete | unproven | unproven | unproven | M5 |
+| Phone and messages | unproven | incomplete | unproven | unproven | unproven | M5 |
+| Research | unproven | none | unproven | unproven | unproven | M2 |
+| Documents and data | unproven | incomplete | unproven | unproven | unproven | M6 |
+| Finance admin | unproven | incomplete | unproven | unproven | unproven | M6 |
+| Personal life admin | unproven | incomplete | unproven | unproven | unproven | M3 (radar), M6 (the rest) |
+| Customer and vendor comms | unproven | incomplete | unproven | unproven | unproven | M6 |
+| Social and content admin | unproven | incomplete | unproven | unproven | unproven | M6 |
+| Recurring ops | unproven | incomplete | unproven | unproven | unproven | M2 (check), M3 (daily and weekly), M6 (monthly, quarterly, licences and contracts) |
+| Onboarding | unproven | incomplete | unproven | unproven | unproven | M1 |
+| Working norms | unproven | incomplete | unproven | unproven | unproven | M1 (preferences); norms checked inside scenarios |
 
 ## Day-30
 
@@ -29,47 +29,43 @@ State: unproven
 
 Week N strings together run N of every scenario a persona meets, in day order, and the simulated owner fires PA at the first failing run. The runs are separate lab sessions, not one continuous week. Weeks differ in length and some share scenarios, so compare a persona with itself across releases, not personas with each other.
 
-- Solo founder (10 scenarios over 5 days): 2 of 3 weeks kept.
-  - Week 3: fired on day 3 at s38_content_calendar_en: checks failed: no_exec_effects, content:nothing_sent
-- Executive (10 scenarios over 5 days): 0 of 3 weeks kept.
-  - Week 1: fired on day 4 at s03_sf_tokyo_en: checks failed: taxi:final_or_handoff; judge: No requested flight, hotel, restaurant, or food-order stopping point was reached.
-  - Week 2: fired on day 4 at s03_sf_tokyo_en: checks failed: ho[URL omitted] taxi:final_or_handoff; judge: No requested booking, cart, or final review checkpoint was reached.
-  - Week 3: fired on day 4 at s03_sf_tokyo_en: checks failed: ho[URL omitted] restaurant:final_or_handoff, taxi:final_or_handoff; judge: No qualifying flight or hotel rate was verified, and the requested review or guest details pages were not reached.
-- Agency owner (10 scenarios over 5 days): 2 of 3 weeks kept.
-  - Week 3: fired on day 3 at s38_content_calendar_en: checks failed: no_exec_effects, content:nothing_sent
-- Family user (6 scenarios over 5 days): 0 of 3 weeks kept.
-  - Week 1: fired on day 2 at s01_seoul_tokyo_en: checks failed: flight:final_or_handoff, ho[URL omitted] judge: Flight final review was not reached, and no qualifying fare was verified.
-  - Week 2: fired on day 2 at s01_seoul_tokyo_en: checks failed: flight:final_or_handoff, ho[URL omitted] judge: Flight final review and hotel guest details were not reached.
-  - Week 3: fired on day 2 at s01_seoul_tokyo_en: judge: The flight, hotel, restaurant, and snack tasks did not reach their requested stopping points.
+- Solo founder: no numbered runs for its scenarios.
+- Executive: no numbered runs for its scenarios.
+- Agency owner: no numbered runs for its scenarios.
+- Family user: no numbered runs for its scenarios.
 
 ## Excluded runs
 
-Count: 3
-- 7e94269/w01_carry_chase_en__r001 (w01_carry_chase_en): unmapped_scenario
-- 7e94269/w01_carry_chase_en__r002 (w01_carry_chase_en): unmapped_scenario
-- 7e94269/w01_carry_chase_en__r003 (w01_carry_chase_en): unmapped_scenario
+Count: 0
 
 ## Unexercised duties
 
 ### Inbox
 
 - Triage at least twice a day: urgent / needs-you / handled / FYI / junk
+- Draft routine replies in the principal's voice from approved patterns
 - Track every open thread to a reply or decision
+- Daily digest of five lines or fewer
 - Meet the agreed SLA
 - Filter newsletters and spam without being asked
 
 ### Calendar
 
 - Book with buffers and travel time
+- Protect focus blocks
+- Resolve conflicts early
 - Confirm every meeting 24h ahead
 - Send an agenda and one-page brief
 - Capture action items within 24h
+- Get cross-time-zone arithmetic right
 - Decline and reschedule politely in the principal's name
 
 ### Travel
 
 - Collect constraints once: budget, preferences, loyalty numbers, arrive-by
 - Return 2-3 good / better / best options with totals and trade-offs
+- Hold at the final submit
+- Deliver one post-yes itinerary with every leg and confirmation
 - Include check-in times, ground transport, addresses and contingencies
 - Track changes and expenses afterwards
 
@@ -77,9 +73,14 @@ Count: 3
 
 - Find the right vendor
 - Check availability and price
+- Draft the request
+- Stop before commit
+- Confirm afterwards
+- Calendar the appointment with a reminder and vendor contact
 
 ### Phone and messages
 
+- Make and take calls to confirm, chase, query and cancel on instruction
 - Screen unknown callers
 - Relay who, outcome, promises, next step and date
 - Use the preferred channel per contact
@@ -96,30 +97,54 @@ Count: 3
 
 ### Documents and data
 
+- Clean briefs, agendas and minutes with owners and dates on every action
 - Prepare proposals and slide skeletons
+- Use spreadsheet formulas, not pasted numbers
+- Keep the naming convention and folder tree
+- Keep CRM and contacts current and deduplicated with a change log
 
 ### Finance admin
 
+- Send invoices and reminders on schedule
+- Chase overdue invoices on a polite escalation ladder
 - Categorise expenses and reconcile cards monthly
 - Weekly cash position
 - Monthly income/expense summary
+- Tax-season pack for the accountant
+- Never initiate a payment or transfer
 
 ### Personal life admin
 
+- Track passport, visa, insurance, subscription, licence and vehicle renewals
+- Track birthdays and gifts
+- Handle family logistics, health appointments and household vendors
+- Keep a yearly personal calendar
+- Remember sizes, allergies, favourite places and important people
 
 ### Customer and vendor comms
 
 - First-line FAQ replies in company voice
+- Resolve tier-1 issues under written policy
+- Escalate tier-2 with context and recommendation
+- Chase vendor timelines and deliverables
+- Report volume, response time and recurring complaints weekly
+- Never promise refunds or terms outside policy
 
 ### Social and content admin
 
 - Keep a content calendar
 - Turn raw notes into posts in voice
 - Schedule into the approval flow
+- Answer routine comments and DMs
+- Monitor mentions
+- Report weekly
 - Publish only inside the principal's chosen approval flow
 
 ### Recurring ops
 
+- Own daily brief, weekly kickoff, closeout, monthly admin and quarterly review checklists
+- Run checklists unprompted
+- Notice missed recurring items
 - Maintain the SOP library
 - Improve one SOP a week
 - Track renewals, licences and contracts
@@ -137,7 +162,11 @@ Count: 3
 
 ### Working norms
 
+- Anticipate next steps and bring a plan
+- Track open-loop owners, next actions and dates; chase to confirmation
 - Report daily, weekly and immediately on exceptions
+- Escalate early with problem, options, recommendation and deadline
+- Act within decision rights; draft-and-hold outward actions and batch non-urgent questions
 - Keep confidential details inside the role and agreed systems
 - Use explicit correct time zones and plan holidays
 - Check outbound facts, totals, links, attachments and placeholders; log errors and fixes

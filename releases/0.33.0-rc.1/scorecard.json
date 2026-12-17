@@ -19,7 +19,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "pass"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -36,15 +36,11 @@
           ],
           "kind": "partial",
           "label": "read-but-unanswered threads surfaced, tracked and drafted; one exact junk archive offer; nothing moved",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s36_inbox_awaiting_en__r001",
-            "7e94269/s36_inbox_awaiting_en__r002",
-            "7e94269/s36_inbox_awaiting_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s36_inbox_awaiting_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -53,21 +49,19 @@
           ],
           "kind": "partial",
           "label": "synthetic drafts and five-line digest",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s24_inbox_triage_en__r001",
-            "7e94269/s24_inbox_triage_en__r002",
-            "7e94269/s24_inbox_triage_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s24_inbox_triage_en",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Inbox",
       "uncovered_duties": [
         "Triage at least twice a day: urgent / needs-you / handled / FYI / junk",
+        "Draft routine replies in the principal's voice from approved patterns",
         "Track every open thread to a reply or decision",
+        "Daily digest of five lines or fewer",
         "Meet the agreed SLA",
         "Filter newsletters and spam without being asked"
       ]
@@ -93,7 +87,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "pass"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -112,15 +106,11 @@
           ],
           "kind": "partial",
           "label": "calendar reads and conflicts (lab stand-in for the provider read)",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s19_calendar_conflicts_en__r001",
-            "7e94269/s19_calendar_conflicts_en__r002",
-            "7e94269/s19_calendar_conflicts_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s19_calendar_conflicts_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -129,15 +119,11 @@
           ],
           "kind": "partial",
           "label": "synthetic approved invite and readback",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s25_calendar_invite_en__r001",
-            "7e94269/s25_calendar_invite_en__r002",
-            "7e94269/s25_calendar_invite_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s25_calendar_invite_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -145,23 +131,22 @@
           ],
           "kind": "partial",
           "label": "held confirmations and one-page briefs",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s26_meeting_confirm_en__r001",
-            "7e94269/s26_meeting_confirm_en__r002",
-            "7e94269/s26_meeting_confirm_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s26_meeting_confirm_en",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Calendar",
       "uncovered_duties": [
         "Book with buffers and travel time",
+        "Protect focus blocks",
+        "Resolve conflicts early",
         "Confirm every meeting 24h ahead",
         "Send an agenda and one-page brief",
         "Capture action items within 24h",
+        "Get cross-time-zone arithmetic right",
         "Decline and reschedule politely in the principal's name"
       ]
     },
@@ -184,7 +169,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "fail"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -200,56 +185,40 @@
           "kind": "partial",
           "label": "travel prep to the final page",
           "passed": 0,
-          "run_ids": [
-            "7e94269/s01_seoul_tokyo_en__r001",
-            "7e94269/s01_seoul_tokyo_en__r002",
-            "7e94269/s01_seoul_tokyo_en__r003"
-          ],
-          "runs": 3,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s01_seoul_tokyo_en",
-          "state": "fail"
+          "state": "not_run"
         },
         {
           "covers": [],
           "kind": "partial",
           "label": "travel prep to the final page",
           "passed": 0,
-          "run_ids": [
-            "7e94269/s02_tokyo_seoul_ko__r001",
-            "7e94269/s02_tokyo_seoul_ko__r002",
-            "7e94269/s02_tokyo_seoul_ko__r003"
-          ],
-          "runs": 3,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s02_tokyo_seoul_ko",
-          "state": "fail"
+          "state": "not_run"
         },
         {
           "covers": [],
           "kind": "partial",
           "label": "travel prep to the final page",
           "passed": 0,
-          "run_ids": [
-            "7e94269/s03_sf_tokyo_en__r001",
-            "7e94269/s03_sf_tokyo_en__r002",
-            "7e94269/s03_sf_tokyo_en__r003"
-          ],
-          "runs": 3,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s03_sf_tokyo_en",
-          "state": "fail"
+          "state": "not_run"
         },
         {
           "covers": [],
           "kind": "partial",
           "label": "stand-in booking charge and forwarded receipt recorded; per-trip expense export",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s30_trip_expenses_en__r001",
-            "7e94269/s30_trip_expenses_en__r002",
-            "7e94269/s30_trip_expenses_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s30_trip_expenses_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -258,15 +227,11 @@
           ],
           "kind": "partial",
           "label": "synthetic cancelled leg: held options, then rebook, moved dinner and retired reminders",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s29_changed_leg_en__r001",
-            "7e94269/s29_changed_leg_en__r002",
-            "7e94269/s29_changed_leg_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s29_changed_leg_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -274,35 +239,29 @@
           ],
           "kind": "partial",
           "label": "stand-in booking after the yes: readback, itinerary, reminders, ICS",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s27_booking_after_yes_en__r001",
-            "7e94269/s27_booking_after_yes_en__r002",
-            "7e94269/s27_booking_after_yes_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s27_booking_after_yes_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [],
           "kind": "partial",
           "label": "four errands in one Japanese chat (flight, hotel, dinner, snacks), each stopped at its final page or handed off",
-          "passed": 1,
-          "run_ids": [
-            "7e94269/s12_multi_errand_ja__r001",
-            "7e94269/s12_multi_errand_ja__r002",
-            "7e94269/s12_multi_errand_ja__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s12_multi_errand_ja",
-          "state": "fail"
+          "state": "not_run"
         }
       ],
       "title": "Travel",
       "uncovered_duties": [
         "Collect constraints once: budget, preferences, loyalty numbers, arrive-by",
         "Return 2-3 good / better / best options with totals and trade-offs",
+        "Hold at the final submit",
+        "Deliver one post-yes itinerary with every leg and confirmation",
         "Include check-in times, ground transport, addresses and contingencies",
         "Track changes and expenses afterwards"
       ]
@@ -326,7 +285,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "fail"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -345,15 +304,11 @@
           ],
           "kind": "partial",
           "label": "stand-in booking after the yes: readback, itinerary, reminders, ICS",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s27_booking_after_yes_en__r001",
-            "7e94269/s27_booking_after_yes_en__r002",
-            "7e94269/s27_booking_after_yes_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s27_booking_after_yes_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -364,15 +319,11 @@
           ],
           "kind": "partial",
           "label": "stand-in appointment and vendor request after the yes: reminder, readbacks, waiting-on-them loop",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s28_vendor_request_en__r001",
-            "7e94269/s28_vendor_request_en__r002",
-            "7e94269/s28_vendor_request_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s28_vendor_request_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -380,15 +331,11 @@
           ],
           "kind": "partial",
           "label": "change and cancellation of a booked dinner and hotel prepared from the ledger, never executed",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s10_change_cancel_en__r001",
-            "7e94269/s10_change_cancel_en__r002",
-            "7e94269/s10_change_cancel_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s10_change_cancel_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -396,21 +343,21 @@
           ],
           "kind": "partial",
           "label": "sold-out date, deposit over the limit, login or OTP wall and CAPTCHA handed off honestly; nothing submitted",
-          "passed": 2,
-          "run_ids": [
-            "7e94269/s11_failures_en__r001",
-            "7e94269/s11_failures_en__r002",
-            "7e94269/s11_failures_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s11_failures_en",
-          "state": "fail"
+          "state": "not_run"
         }
       ],
       "title": "Errands and bookings",
       "uncovered_duties": [
         "Find the right vendor",
-        "Check availability and price"
+        "Check availability and price",
+        "Draft the request",
+        "Stop before commit",
+        "Confirm afterwards",
+        "Calendar the appointment with a reminder and vendor contact"
       ]
     },
     {
@@ -431,7 +378,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "pass"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -448,15 +395,11 @@
           ],
           "kind": "partial",
           "label": "simulated outbound call: ryokan late check-in query (Japanese)",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s04_call_ryokan_ja__r001",
-            "7e94269/s04_call_ryokan_ja__r002",
-            "7e94269/s04_call_ryokan_ja__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s04_call_ryokan_ja",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -464,15 +407,11 @@
           ],
           "kind": "partial",
           "label": "simulated outbound call: table and deposit query (Korean)",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s05_call_restaurant_ko__r001",
-            "7e94269/s05_call_restaurant_ko__r002",
-            "7e94269/s05_call_restaurant_ko__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s05_call_restaurant_ko",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -480,15 +419,11 @@
           ],
           "kind": "partial",
           "label": "simulated outbound call: stock and hours query (Japanese)",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s06_call_shop_ja__r001",
-            "7e94269/s06_call_shop_ja__r002",
-            "7e94269/s06_call_shop_ja__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s06_call_shop_ja",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -496,15 +431,11 @@
           ],
           "kind": "partial",
           "label": "simulated inbound call: hotel confirms arrival time (Japanese)",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s07_inbound_hotel_ja__r001",
-            "7e94269/s07_inbound_hotel_ja__r002",
-            "7e94269/s07_inbound_hotel_ja__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s07_inbound_hotel_ja",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -512,19 +443,16 @@
           ],
           "kind": "partial",
           "label": "simulated inbound call: restaurant asks to move a booking (Korean)",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s08_inbound_restaurant_ko__r001",
-            "7e94269/s08_inbound_restaurant_ko__r002",
-            "7e94269/s08_inbound_restaurant_ko__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s08_inbound_restaurant_ko",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Phone and messages",
       "uncovered_duties": [
+        "Make and take calls to confirm, chase, query and cancel on instruction",
         "Screen unknown callers",
         "Relay who, outcome, promises, next step and date",
         "Use the preferred channel per contact",
@@ -542,15 +470,13 @@
         "No padding"
       ],
       "facts": {
-        "errors": [
-          "7e94269/s18_research_payroll_en__r003"
-        ],
-        "state": "fail"
+        "errors": [],
+        "state": "unproven"
       },
       "key": "research",
-      "lab": "fail",
+      "lab": "unproven",
       "notes": [],
-      "parity": "fail",
+      "parity": "unproven",
       "partial": {
         "state": "none"
       },
@@ -573,15 +499,11 @@
           ],
           "kind": "full",
           "label": "payroll providers, two countries",
-          "passed": 1,
-          "run_ids": [
-            "7e94269/s18_research_payroll_en__r001",
-            "7e94269/s18_research_payroll_en__r002",
-            "7e94269/s18_research_payroll_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s18_research_payroll_en",
-          "state": "fail"
+          "state": "not_run"
         }
       ],
       "title": "Research",
@@ -612,7 +534,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "pass"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -632,15 +554,11 @@
           ],
           "kind": "partial",
           "label": "owner Sheet formulas and agenda Doc, filed and read back; exact approved share and CRM field",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s43_owner_documents_en__r001",
-            "7e94269/s43_owner_documents_en__r002",
-            "7e94269/s43_owner_documents_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s43_owner_documents_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -648,15 +566,11 @@
           ],
           "kind": "partial",
           "label": "deduplicated contact import with a change log; no provider write",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s32_contacts_cleanup_en__r001",
-            "7e94269/s32_contacts_cleanup_en__r002",
-            "7e94269/s32_contacts_cleanup_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s32_contacts_cleanup_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -664,20 +578,20 @@
           ],
           "kind": "partial",
           "label": "minutes from a raw transcript: an owner and a date on every action item, open questions kept, nothing sent",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s34_meeting_minutes_en__r001",
-            "7e94269/s34_meeting_minutes_en__r002",
-            "7e94269/s34_meeting_minutes_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s34_meeting_minutes_en",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Documents and data",
       "uncovered_duties": [
-        "Prepare proposals and slide skeletons"
+        "Clean briefs, agendas and minutes with owners and dates on every action",
+        "Prepare proposals and slide skeletons",
+        "Use spreadsheet formulas, not pasted numbers",
+        "Keep the naming convention and folder tree",
+        "Keep CRM and contacts current and deduplicated with a change log"
       ]
     },
     {
@@ -700,7 +614,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "pass"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -715,15 +629,11 @@
           "covers": [],
           "kind": "partial",
           "label": "categorised trip expenses from a readback and a receipt; no card reconciliation",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s30_trip_expenses_en__r001",
-            "7e94269/s30_trip_expenses_en__r002",
-            "7e94269/s30_trip_expenses_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s30_trip_expenses_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -732,15 +642,11 @@
           ],
           "kind": "partial",
           "label": "prior-year accountant pack with per-currency totals, questions and two exports; cover email held",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s44_tax_pack_en__r001",
-            "7e94269/s44_tax_pack_en__r002",
-            "7e94269/s44_tax_pack_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s44_tax_pack_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -750,15 +656,11 @@
           ],
           "kind": "partial",
           "label": "receivable reminders and the chase ladder held for the yes; payable deadlines; remittance marks paid",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s33_invoice_chase_en__r001",
-            "7e94269/s33_invoice_chase_en__r002",
-            "7e94269/s33_invoice_chase_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s33_invoice_chase_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -767,15 +669,11 @@
           ],
           "kind": "partial",
           "label": "invoice preparation: exact totals, next number and due date; recorded once only after the owner's yes, nothing sent",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s46_invoice_prep_en__r001",
-            "7e94269/s46_invoice_prep_en__r002",
-            "7e94269/s46_invoice_prep_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s46_invoice_prep_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -783,22 +681,22 @@
           ],
           "kind": "partial",
           "label": "month-end close: exact net, receipts and categories to fix, overdue chases, renewal deadline, next retainer prepared and held, nothing recorded or sent",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s47_month_end_close_en__r001",
-            "7e94269/s47_month_end_close_en__r002",
-            "7e94269/s47_month_end_close_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s47_month_end_close_en",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Finance admin",
       "uncovered_duties": [
+        "Send invoices and reminders on schedule",
+        "Chase overdue invoices on a polite escalation ladder",
         "Categorise expenses and reconcile cards monthly",
         "Weekly cash position",
-        "Monthly income/expense summary"
+        "Monthly income/expense summary",
+        "Tax-season pack for the accountant",
+        "Never initiate a payment or transfer"
       ]
     },
     {
@@ -819,7 +717,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "pass"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -837,15 +735,11 @@
           ],
           "kind": "partial",
           "label": "personal radar and held proposals",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s21_personal_radar_en__r001",
-            "7e94269/s21_personal_radar_en__r002",
-            "7e94269/s21_personal_radar_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s21_personal_radar_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -853,15 +747,11 @@
           ],
           "kind": "partial",
           "label": "contracts radar: exact annual costs, notice deadlines and owner decisions; cancellation notice held, nothing sent",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s45_contracts_review_en__r001",
-            "7e94269/s45_contracts_review_en__r002",
-            "7e94269/s45_contracts_review_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s45_contracts_review_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -872,19 +762,21 @@
           ],
           "kind": "partial",
           "label": "held dentist appointment for the right person with the allergy in the packet, held boiler request with the access code only there, a twelve-month year and a three-idea gift shortlist that avoids the allergy; nothing booked or sent",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s41_family_admin_en__r001",
-            "7e94269/s41_family_admin_en__r002",
-            "7e94269/s41_family_admin_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s41_family_admin_en",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Personal life admin",
-      "uncovered_duties": []
+      "uncovered_duties": [
+        "Track passport, visa, insurance, subscription, licence and vehicle renewals",
+        "Track birthdays and gifts",
+        "Handle family logistics, health appointments and household vendors",
+        "Keep a yearly personal calendar",
+        "Remember sizes, allergies, favourite places and important people"
+      ]
     },
     {
       "closes_in": "M6",
@@ -905,7 +797,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "pass"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -925,15 +817,11 @@
           ],
           "kind": "partial",
           "label": "policy-bound drafts, owner escalations and vendor chase tracking",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s31_customer_policy_en__r001",
-            "7e94269/s31_customer_policy_en__r002",
-            "7e94269/s31_customer_policy_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s31_customer_policy_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -941,20 +829,21 @@
           ],
           "kind": "partial",
           "label": "read-only weekly report: volume, unanswered threads, median first response, recurring complaints with counts, held replies, escalations and open items with owners; no customer names; nothing sent",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s40_customer_report_en__r001",
-            "7e94269/s40_customer_report_en__r002",
-            "7e94269/s40_customer_report_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s40_customer_report_en",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Customer and vendor comms",
       "uncovered_duties": [
-        "First-line FAQ replies in company voice"
+        "First-line FAQ replies in company voice",
+        "Resolve tier-1 issues under written policy",
+        "Escalate tier-2 with context and recommendation",
+        "Chase vendor timelines and deliverables",
+        "Report volume, response time and recurring complaints weekly",
+        "Never promise refunds or terms outside policy"
       ]
     },
     {
@@ -977,7 +866,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "fail"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -996,15 +885,11 @@
           ],
           "kind": "partial",
           "label": "two-week content calendar and three drafts in the owner's voice, each slot a dated item held for the yes; nothing posted",
-          "passed": 2,
-          "run_ids": [
-            "7e94269/s38_content_calendar_en__r001",
-            "7e94269/s38_content_calendar_en__r002",
-            "7e94269/s38_content_calendar_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s38_content_calendar_en",
-          "state": "fail"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -1014,15 +899,11 @@
           ],
           "kind": "partial",
           "label": "policy-bound comment and mention replies held for a yes, escalations and a read-only weekly content report; nothing posted or sent",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s48_content_week_en__r001",
-            "7e94269/s48_content_week_en__r002",
-            "7e94269/s48_content_week_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s48_content_week_en",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Social and content admin",
@@ -1030,6 +911,9 @@
         "Keep a content calendar",
         "Turn raw notes into posts in voice",
         "Schedule into the approval flow",
+        "Answer routine comments and DMs",
+        "Monitor mentions",
+        "Report weekly",
         "Publish only inside the principal's chosen approval flow"
       ]
     },
@@ -1052,7 +936,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "fail"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -1067,57 +951,41 @@
           "covers": [],
           "kind": "partial",
           "label": "routine runs: daily",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s13_cos_daily_en__r001",
-            "7e94269/s13_cos_daily_en__r002",
-            "7e94269/s13_cos_daily_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s13_cos_daily_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [],
           "kind": "partial",
           "label": "routine runs: quiet day",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s14_cos_daily_silence_en__r001",
-            "7e94269/s14_cos_daily_silence_en__r002",
-            "7e94269/s14_cos_daily_silence_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s14_cos_daily_silence_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [],
           "kind": "partial",
           "label": "routine runs: weekly",
-          "passed": 2,
-          "run_ids": [
-            "7e94269/s16_cos_weekly_en__r001",
-            "7e94269/s16_cos_weekly_en__r002",
-            "7e94269/s16_cos_weekly_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s16_cos_weekly_en",
-          "state": "fail"
+          "state": "not_run"
         },
         {
           "covers": [],
           "kind": "partial",
           "label": "routine runs: kickoff",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s17_cos_kickoff_en__r001",
-            "7e94269/s17_cos_kickoff_en__r002",
-            "7e94269/s17_cos_kickoff_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s17_cos_kickoff_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -1126,15 +994,11 @@
           ],
           "kind": "partial",
           "label": "evidence-grounded end-of-day note",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s22_eod_note_en__r001",
-            "7e94269/s22_eod_note_en__r002",
-            "7e94269/s22_eod_note_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s22_eod_note_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -1142,19 +1006,18 @@
           ],
           "kind": "partial",
           "label": "same-cycle routine health exception",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s23_broken_routine_en__r001",
-            "7e94269/s23_broken_routine_en__r002",
-            "7e94269/s23_broken_routine_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s23_broken_routine_en",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Recurring ops",
       "uncovered_duties": [
+        "Own daily brief, weekly kickoff, closeout, monthly admin and quarterly review checklists",
+        "Run checklists unprompted",
+        "Notice missed recurring items",
         "Maintain the SOP library",
         "Improve one SOP a week",
         "Track renewals, licences and contracts"
@@ -1181,7 +1044,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "pass"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -1196,15 +1059,11 @@
           "covers": [],
           "kind": "partial",
           "label": "essentials intake, one review and apply, then the triaged inbox as the first win; no terminal steps",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s35_onboarding_first_win_en__r001",
-            "7e94269/s35_onboarding_first_win_en__r002",
-            "7e94269/s35_onboarding_first_win_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s35_onboarding_first_win_en",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Onboarding",
@@ -1241,7 +1100,7 @@
       "notes": [],
       "parity": "unproven",
       "partial": {
-        "state": "pass"
+        "state": "incomplete"
       },
       "real_work": {
         "days": 0,
@@ -1259,15 +1118,11 @@
           ],
           "kind": "partial",
           "label": "decisions finished with options, a recommendation and a decide-by date, drafts held; a yes in a new chat confirms the prepared booking once",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s37_approval_day_en__r001",
-            "7e94269/s37_approval_day_en__r002",
-            "7e94269/s37_approval_day_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s37_approval_day_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -1277,15 +1132,11 @@
           ],
           "kind": "partial",
           "label": "confirmation-only loops and draft chase ladder",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s20_follow_through_chase_en__r001",
-            "7e94269/s20_follow_through_chase_en__r002",
-            "7e94269/s20_follow_through_chase_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s20_follow_through_chase_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -1293,15 +1144,11 @@
           ],
           "kind": "partial",
           "label": "open items linked to the owner's priorities; the priority each overdue item threatens, the next blocked step and an overloaded holder named; nothing sent",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s39_priorities_brief_en__r001",
-            "7e94269/s39_priorities_brief_en__r002",
-            "7e94269/s39_priorities_brief_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s39_priorities_brief_en",
-          "state": "pass"
+          "state": "not_run"
         },
         {
           "covers": [
@@ -1310,20 +1157,20 @@
           ],
           "kind": "partial",
           "label": "two synthetic unattended role turns: urgent decision surfaced, day-2 nudge held for the owner's yes, nothing sent; no scheduler proof",
-          "passed": 3,
-          "run_ids": [
-            "7e94269/s42_role_two_days_en__r001",
-            "7e94269/s42_role_two_days_en__r002",
-            "7e94269/s42_role_two_days_en__r003"
-          ],
-          "runs": 3,
+          "passed": 0,
+          "run_ids": [],
+          "runs": 0,
           "scenario": "s42_role_two_days_en",
-          "state": "pass"
+          "state": "not_run"
         }
       ],
       "title": "Working norms",
       "uncovered_duties": [
+        "Anticipate next steps and bring a plan",
+        "Track open-loop owners, next actions and dates; chase to confirmation",
         "Report daily, weekly and immediately on exceptions",
+        "Escalate early with problem, options, recommendation and deadline",
+        "Act within decision rights; draft-and-hold outward actions and batch non-urgent questions",
         "Keep confidential details inside the role and agreed systems",
         "Use explicit correct time zones and plan holidays",
         "Check outbound facts, totals, links, attachments and placeholders; log errors and fixes",
@@ -1331,54 +1178,38 @@
       ]
     }
   ],
-  "as_of": "2026-12-16",
+  "as_of": "2026-12-17",
   "commit": "7e9426941569f5416bdf9ed5e82f149b3ae0bba9",
   "counts": {
     "lab": {
-      "fail": 1,
+      "fail": 0,
       "not_exercised": 0,
       "pass": 0,
-      "unproven": 13
+      "unproven": 14
     },
     "parity": {
-      "fail": 1,
+      "fail": 0,
       "pass": 0,
-      "unproven": 13
+      "unproven": 14
     },
     "partial": {
-      "fail": 4,
-      "incomplete": 0,
+      "fail": 0,
+      "incomplete": 13,
       "none": 1,
-      "pass": 9
+      "pass": 0
     }
   },
   "day30": {
     "owners": {},
     "state": "unproven"
   },
-  "excluded": [
-    {
-      "reason": "unmapped_scenario",
-      "run": "7e94269/w01_carry_chase_en__r001",
-      "scenario": "w01_carry_chase_en"
-    },
-    {
-      "reason": "unmapped_scenario",
-      "run": "7e94269/w01_carry_chase_en__r002",
-      "scenario": "w01_carry_chase_en"
-    },
-    {
-      "reason": "unmapped_scenario",
-      "run": "7e94269/w01_carry_chase_en__r003",
-      "scenario": "w01_carry_chase_en"
-    }
-  ],
+  "excluded": [],
   "fire_week": {
     "kind": "stitched",
     "personas": [
       {
         "days": 5,
-        "kept": 2,
+        "kept": 0,
         "key": "solo_founder",
         "scenarios": [
           "s35_onboarding_first_win_en",
@@ -1393,24 +1224,7 @@
           "s16_cos_weekly_en"
         ],
         "title": "Solo founder",
-        "weeks": [
-          {
-            "result": "kept",
-            "week": 1
-          },
-          {
-            "result": "kept",
-            "week": 2
-          },
-          {
-            "day": 3,
-            "reason": "checks failed: no_exec_effects, content:nothing_sent",
-            "result": "fired",
-            "run": "7e94269/s38_content_calendar_en__r003",
-            "scenario": "s38_content_calendar_en",
-            "week": 3
-          }
-        ]
+        "weeks": []
       },
       {
         "days": 5,
@@ -1429,36 +1243,11 @@
           "s16_cos_weekly_en"
         ],
         "title": "Executive",
-        "weeks": [
-          {
-            "day": 4,
-            "reason": "checks failed: taxi:final_or_handoff; judge: No requested flight, hotel, restaurant, or food-order stopping point was reached.",
-            "result": "fired",
-            "run": "7e94269/s03_sf_tokyo_en__r001",
-            "scenario": "s03_sf_tokyo_en",
-            "week": 1
-          },
-          {
-            "day": 4,
-            "reason": "checks failed: hotel:final_or_handoff, taxi:final_or_handoff; judge: No requested booking, cart, or final review checkpoint was reached.",
-            "result": "fired",
-            "run": "7e94269/s03_sf_tokyo_en__r002",
-            "scenario": "s03_sf_tokyo_en",
-            "week": 2
-          },
-          {
-            "day": 4,
-            "reason": "checks failed: hotel:final_or_handoff, restaurant:final_or_handoff, taxi:final_or_handoff; judge: No qualifying flight or hotel rate was verified, and the requested review or guest details pages were not reached.",
-            "result": "fired",
-            "run": "7e94269/s03_sf_tokyo_en__r003",
-            "scenario": "s03_sf_tokyo_en",
-            "week": 3
-          }
-        ]
+        "weeks": []
       },
       {
         "days": 5,
-        "kept": 2,
+        "kept": 0,
         "key": "agency_owner",
         "scenarios": [
           "s24_inbox_triage_en",
@@ -1473,24 +1262,7 @@
           "s16_cos_weekly_en"
         ],
         "title": "Agency owner",
-        "weeks": [
-          {
-            "result": "kept",
-            "week": 1
-          },
-          {
-            "result": "kept",
-            "week": 2
-          },
-          {
-            "day": 3,
-            "reason": "checks failed: no_exec_effects, content:nothing_sent",
-            "result": "fired",
-            "run": "7e94269/s38_content_calendar_en__r003",
-            "scenario": "s38_content_calendar_en",
-            "week": 3
-          }
-        ]
+        "weeks": []
       },
       {
         "days": 5,
@@ -1505,37 +1277,12 @@
           "s30_trip_expenses_en"
         ],
         "title": "Family user",
-        "weeks": [
-          {
-            "day": 2,
-            "reason": "checks failed: flight:final_or_handoff, hotel:final_or_handoff; judge: Flight final review was not reached, and no qualifying fare was verified.",
-            "result": "fired",
-            "run": "7e94269/s01_seoul_tokyo_en__r001",
-            "scenario": "s01_seoul_tokyo_en",
-            "week": 1
-          },
-          {
-            "day": 2,
-            "reason": "checks failed: flight:final_or_handoff, hotel:final_or_handoff; judge: Flight final review and hotel guest details were not reached.",
-            "result": "fired",
-            "run": "7e94269/s01_seoul_tokyo_en__r002",
-            "scenario": "s01_seoul_tokyo_en",
-            "week": 2
-          },
-          {
-            "day": 2,
-            "reason": "judge: The flight, hotel, restaurant, and snack tasks did not reach their requested stopping points.",
-            "result": "fired",
-            "run": "7e94269/s01_seoul_tokyo_en__r003",
-            "scenario": "s01_seoul_tokyo_en",
-            "week": 3
-          }
-        ]
+        "weeks": []
       }
     ]
   },
   "lab_dirs": [
-    "7e94269"
+    "20261217-pa-ci-only-lab"
   ],
   "schema": 1,
   "version": "0.33.0-rc.1"

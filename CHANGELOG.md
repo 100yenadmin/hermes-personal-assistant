@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.33.0-rc.1 — 2026-12-16
+## 0.33.0-rc.1 — 2026-12-17
 
 PA no longer declares Python packages, so Hermes v1.0 stops rebuilding its whole environment each time PA is installed or updated. HeartBeat 2.0 can now read PA's open promises and asks through two read-only probes.
 
@@ -26,10 +26,13 @@ PA no longer declares Python packages, so Hermes v1.0 stops rebuilding its whole
 
 Python files change, so the gateway needs a restart. **The first install over 0.32 or earlier rebuilds Hermes' environment once**, because PA leaves the workspace member set. Later PA updates do not.
 
-**Lab wave.** 141 runs of the 0.32 schedule, on Hermes v1.0.0 with HeartBeat 2.0 v0.6.4 and commit 7e94269. It was the first wave with PA declaring no packages. The scorecard is in `releases/0.33.0-rc.1/`.
-- 9 areas pass their partial checks, up from 6 in 0.32: finance admin, personal life admin and customer and vendor comms now pass.
-- 4 areas fail partial checks, and none passes as a full area.
-- Research fell from pass to fail. Its scenario, s18, passed 1 of 3 runs. The two failed runs quoted a price without its unit, and one amount that is not in its source (#378).
+**No lab result in this release.** The scorecard in `releases/0.33.0-rc.1/` is CI-only, so every lab cell reads unproven.
+- **The wave that was not counted.** A 141-run wave ran at this commit on Hermes v1.0.0 with HeartBeat 2.0 v0.6.4 on 16 December. A few minutes in, the cloud browser started refusing sessions: the Browserbase project's free-plan minutes had run out. 43 runs in 18 scenarios had a refused browser session and still ended `ok`. The lab now needs to treat that as a lab failure (#380).
+- **The smoke runs that passed.** Both ran on the same bench, with the same commit and Hermes v1.0.0, before the wave:
+  - a scheduled-routine run, with PA declaring no packages;
+  - Seoul to Tokyo (s01), with a working browser.
+- **One PA miss from that wave stands.** Research (s18) quoted a price without its unit, and one amount not in its source. This happened in two of its three runs, and neither made a browser call (#378).
+- **Before the general release,** a wave runs with Hermes's local browser.
 
 ## 0.32.0-rc.1 — 2026-11-19
 
