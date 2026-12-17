@@ -92,14 +92,33 @@ def test_excluded_turns_leave_marker_alone(tmp_path, kwargs, already_held):
 def test_marker_is_written_only_when_state_changes(tmp_path):
     turn(tmp_path, pulse())
     row = Ledger(tmp_path).get("action", MARKER)
+    assert row["action_type"] == "trip_held_turn"
     with patch.object(concierge, "Ledger", wraps=Ledger) as constructor:
         turn(tmp_path, pulse())
         assert constructor.call_count == 1 and constructor.call_args.kwargs["read_only"]
     assert Ledger(tmp_path).get("action", MARKER) == row
     turn(tmp_path, "Owner message")
+    assert Ledger(tmp_path).get("action", MARKER) is None
     with patch.object(concierge, "Ledger", wraps=Ledger) as constructor:
         turn(tmp_path, pulse(tail=""))
         assert constructor.call_count == 1 and constructor.call_args.kwargs["read_only"]
+
+
+def test_foreign_action_at_marker_id_survives_held_state_changes(tmp_path):
+    ledger = Ledger(tmp_path)
+    ledger.put("action", MARKER, {"note": "Synthetic commitment"}, action_type="commitment")
+    before = ledger.get("action", MARKER)
+    for held in (False, True):
+        concierge.set_messages_held(tmp_path, held)
+        assert ledger.get("action", MARKER) == before
+
+
+def test_foreign_action_at_marker_id_does_not_hold_offers(tmp_path):
+    ledger = Ledger(tmp_path)
+    ledger.put("action", MARKER, {"note": "Synthetic commitment"}, action_type="commitment")
+    notice(tmp_path)
+    assert offer(tmp_path) == {"allowed": True, "reason": "new_offer"}
+    assert "deferred" not in offer(tmp_path, action="record", outcome="offered")
 
 
 @pytest.mark.parametrize("write_error", [False, True])

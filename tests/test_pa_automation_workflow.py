@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 import tempfile
 import unittest
 import sys
@@ -13,6 +14,28 @@ from personal_assistant import automation as auto
 from personal_assistant.automation import upsert_automation_rule, record_notification
 from personal_assistant.automation_workflow import preferences, cron_precheck, prepare_suggestions, _install_precheck
 from personal_assistant.state import Ledger
+from test_gateway_state_unavailable import Context, load_plugin_entrypoint
+
+
+@pytest.mark.parametrize("data,field", [
+    ({"action": "rule", "rule_id": "fixture"}, "rule"),
+    ({"action": "preferences"}, "changes"),
+    ({"action": "snooze"}, "until"),
+    ({"action": "health", "unexpected_field": True}, "unexpected_field"),
+], ids=["missing-rule", "missing-changes", "missing-until", "health-unknown-key"])
+def test_malformed_control_reports_input_error(tmp_path, monkeypatch, caplog, data, field):
+    from personal_assistant.automation_workflow import dispatch
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    with pytest.raises(ValueError, match=rf"\b{field}\b") as caught:
+        dispatch(Ledger(tmp_path), dict(data))
+
+    ctx = Context()
+    load_plugin_entrypoint().register(ctx)
+    handler = ctx.tools["pa"]["handler"]
+    assert json.loads(handler({"operation": "automations", "data": dict(data)})) == {"error": str(caught.value)}
+    assert caplog.messages[-1] == "PA operation automations rejected: ValueError"
+    assert caplog.records[-1].exc_info is None
 
 
 @pytest.mark.parametrize("pinned", [False, True])

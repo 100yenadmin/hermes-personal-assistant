@@ -18,7 +18,7 @@ import unicodedata
 import uuid
 from zoneinfo import ZoneInfo
 
-from .state import Ledger
+from .state import Ledger, ledger_path
 from .privacy import clean
 from . import observe_sources as sources
 from . import trip_math
@@ -382,7 +382,16 @@ def main(argv):
         timer.daemon = True
         timer.start()
         root = Path.cwd().resolve(strict=True)
-        if not (root / "config.yaml").is_file() or not (root / "state/travel-ledger/travel.sqlite").is_file():
+        if not (root / "config.yaml").is_file():
+            return 3
+        if "TRAVEL_LEDGER_DB" in os.environ:
+            try:
+                path = Ledger(root, timeout=5, read_only=True).path
+            except (OSError, RuntimeError, ValueError):
+                return 3
+        else:
+            path = ledger_path(root)
+        if not path.is_file():
             return 3
         if due:
             emit(probes[argv[0]](Ledger(root, timeout=5, read_only=True), titles=len(argv) == 2))

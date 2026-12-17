@@ -11,15 +11,21 @@ HELD_TURN_ACTION = "pa:trip-held-turn"
 def set_messages_held(root, held):
     """Only open a writable ledger when the turn's held state changes."""
     ledger = Ledger(root, timeout=0.1, read_only=True)
-    present = ledger.get("action", HELD_TURN_ACTION) is not None
-    if held == present:
+    row = ledger.get("action", HELD_TURN_ACTION)
+    present = row is not None and row["action_type"] == "trip_held_turn"
+    if held == present or (row is not None and not present):
         return
     ledger = Ledger(root, timeout=0.1)
-    if held:
-        ledger.put("action", HELD_TURN_ACTION, {"since": now()}, action_type="trip_held_turn")
-    else:
-        with ledger.connect() as conn:
-            conn.execute("delete from actions where action_id=?", (HELD_TURN_ACTION,))
+    with ledger.connect() as conn:
+        if held:
+            stamp = now()
+            # Skip the marker if another action already owns its ID, even after the read.
+            conn.execute("insert into actions values(?,?,?,?,?,?,?,?) on conflict(action_id) do nothing",
+                         (HELD_TURN_ACTION, None, "trip_held_turn", "", "pending",
+                          json.dumps({"since": stamp}), stamp, stamp))
+        else:
+            conn.execute("delete from actions where action_id=? and action_type='trip_held_turn'",
+                         (HELD_TURN_ACTION,))
 
 
 def _record(conn, identity, trip_id, outcome):
@@ -86,8 +92,10 @@ def dispatch(ledger, data):
     if action == "check":
         with ledger.connect() as conn:
             conn.execute("begin immediate")
+            # The held-turn marker counts only as its own type; another action may own that ID (#386).
             seen = {row["action_id"]: json.loads(row["fields_json"]) for row in conn.execute(
-                "select action_id,fields_json from actions where action_id in (?,?,?,?)", (identity, type_id, opt_out, HELD_TURN_ACTION))}
+                "select action_id,fields_json from actions where action_id in (?,?,?) or (action_id=? and action_type='trip_held_turn')",
+                (identity, type_id, opt_out, HELD_TURN_ACTION))}
             # A reservation that never became an outcome is a retry after a failed turn, not a handled offer.
             reason = ("opted_out" if opt_out in seen else "declined" if occurrence and seen.get(type_id, {}).get("outcome") == "declined"
                       else "retry_reserved" if occurrence and seen.get(identity, {}).get("outcome") == "reserved"
@@ -108,7 +116,7 @@ def dispatch(ledger, data):
     with ledger.connect() as conn:
         conn.execute("begin immediate")
         if occurrence and outcome == "offered" and conn.execute(
-                "select 1 from actions where action_id=?", (HELD_TURN_ACTION,)).fetchone():
+                "select 1 from actions where action_id=? and action_type='trip_held_turn'", (HELD_TURN_ACTION,)).fetchone():
             return {"deferred": True, "reason": "messages_held", "note": "Messages were held when this turn began, so nothing was recorded and the notice stays open for the owner's next message. On a HeartBeat held turn, end with pulse respond needs_attention and the final reply [SILENT]; otherwise reply normally."}
         saved = _record(conn, identity, "*" if identity == opt_out else trip_id, outcome)
         if occurrence and outcome == "accepted" and offer_type == "weather_leave_early":
