@@ -4,35 +4,40 @@
 
 ## 0.33.0-rc.1 — 2026-12-17
 
-PA no longer declares Python packages, so Hermes v1.0 stops rebuilding its whole environment each time PA is installed or updated. HeartBeat 2.0 can now read PA's open promises and asks through two read-only probes.
+PA no longer declares Python packages, so it is no longer part of Hermes v1.0's shared Python workspace, and installing or updating PA no longer syncs Hermes' Python environment for PA's packages. HeartBeat 2.0 can now read PA's open promises and asks through two read-only probes.
 
 - **No declared Python packages (#372, for #373).**
   - icalendar 6.3.2 (BSD-2-Clause) is vendored inside PA.
-  - YAML is read with PyYAML when it is present, otherwise with ruamel.yaml from Hermes core, in YAML 1.1 mode, so `yes` and `on` stay booleans.
-  - jsonschema comes from Hermes core's `all`, `mcp` or `computer-use` extra. Without it, the operations that validate return one clean error naming the package and the extra; everything else keeps working.
+  - **YAML** is read with PyYAML when it is present. Otherwise PA uses ruamel.yaml from Hermes core in YAML 1.1 mode, so `yes` and `on` stay booleans.
+  - **jsonschema** comes from Hermes core's `mcp` extra, which `all` and `computer-use` include. Without it, only the operations that validate fail, with one clean error naming the package; everything else keeps working.
   - Hermes core v1.0.4's own `read_python_declaration` reports `installs_packages=False` for PA.
 - **HeartBeat probes (#375 and #376, for #370).**
-  - `pa_observe.py due [--titles]` lists the loops that are due now: id, kind, ladder step, next actor and times. It also prints counts, a digest and `owner_paused`.
-  - `pa_observe.py open [--titles]` lists every open loop with its clock and ladder state.
+  - `pa_observe.py due [--titles]` returns up to 50 loops that are due now: id, kind, ladder step, next actor and times. It also returns counts, a digest and `owner_paused`.
+  - `pa_observe.py open [--titles]` returns up to 200 open loops, each with its clock and ladder state.
+  - Both set `truncated` when they hit the limit, so check it before treating a list as complete.
   - Both are read-only: no claims, no row writes and no network. Titles appear only with `--titles`.
-  - `due` shares the PA due-check routine's rule, so a chase that routine already claimed is not reported again.
-- **Timezone (#366).** PA also reads the timezone set in Hermes. When the owner changes timezone, PA lists the routines pinned to another zone.
+  - `due` applies the same rule as PA's due-check routine, so a chase that routine already claimed is not listed again.
+- **Timezone (#366).** PA's timezone check falls back to the timezone set in Hermes when no trip says otherwise. When a timezone is written to PA's preferences, PA lists the accepted routines pinned to another zone.
 - **Clearer errors.**
-  - A `remember` error names every bad field and ends with one valid example (#367).
-  - PA tool input errors come back as a clean error without a traceback (#365).
+  - A `remember` error can report several field problems at once and show a valid example. Long lists are shortened (#367).
+  - PA input errors raised as `ValueError` come back as a short error without a traceback (#365). One malformed call still logs a traceback (#381).
 - **Lab.**
-  - Sends and outside writes made inside `browser_exec` code are counted (#368).
+  - The lab flags common send and outside-write patterns in `browser_exec` source code and counts each flag against its checks (#368).
   - The s01-s12 trip dates moved forward eight weeks (#371).
 
-Python files change, so the gateway needs a restart. **The first install over 0.32 or earlier rebuilds Hermes' environment once**, because PA leaves the workspace member set. Later PA updates do not.
+Python files change, so the gateway needs a restart. Expect one rebuild of Hermes' Python environment after installing this over 0.32 or earlier, because PA leaving the shared workspace changes that environment's inputs once. The rebuild comes at the install or at Hermes' next environment sync. This was not tested in the lab.
 
 **No lab result in this release.** The scorecard in `releases/0.33.0-rc.1/` is CI-only, so every lab cell reads unproven.
-- **The wave that was not counted.** A 141-run wave ran at this commit on Hermes v1.0.0 with HeartBeat 2.0 v0.6.4 on 16 December. A few minutes in, the cloud browser started refusing sessions: the Browserbase project's free-plan minutes had run out. 43 runs in 18 scenarios had a refused browser session and still ended `ok`. The lab now needs to treat that as a lab failure (#380).
-- **The smoke runs that passed.** Both ran on the same bench, with the same commit and Hermes v1.0.0, before the wave:
-  - a scheduled-routine run, with PA declaring no packages;
+- **The wave that was not counted.** A 141-run wave ran at this commit on Hermes v1.0.0 with HeartBeat 2.0 v0.6.4 on 16 December. About 18 minutes in, the cloud browser started refusing sessions: the Browserbase project's free-plan minutes had run out. 43 runs in 18 scenarios had a refused browser session and still ended `ok`; the lab now needs to treat that as a lab failure (#380).
+- **The smoke runs that passed.** Both ran on the same bench, at the same commit, on Hermes v1.0.0, before the wave:
+  - a scheduled-routine run;
   - Seoul to Tokyo (s01), with a working browser.
-- **One PA miss from that wave stands.** Research (s18) quoted a price without its unit, and one amount not in its source. This happened in two of its three runs, and neither made a browser call (#378).
-- **Before the general release,** a wave runs with Hermes's local browser.
+- **Misses in runs the refusals did not touch:**
+  - **Research (s18)** failed two of its three runs, and neither made a browser call (#378). One run gave a per-employee monthly unit its source did not show. The other cited an amount its source does not contain.
+  - **Two single runs failed one lab check while the judge passed them:**
+    - the weekly review (s16), on the proposal format;
+    - the content calendar (s38). The lab counted a file PA wrote in its own workspace inside `browser_exec` as an outside effect, though nothing was sent.
+- **Before the general release,** a wave runs with Hermes' local browser.
 
 ## 0.32.0-rc.1 — 2026-11-19
 
