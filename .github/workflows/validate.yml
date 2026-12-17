@@ -211,11 +211,72 @@ jobs:
           fi
           test -f "$HERMES_HOME/plugins/personal-assistant/plugin.yaml"
 
+  install-scan-v1:
+    name: install-scan (Hermes v1.0.0)
+    runs-on: ubuntu-latest
+    env:
+      HERMES_SHA: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Fetch exact Hermes source
+        run: |
+          git init -q "$RUNNER_TEMP/hermes-agent"
+          git -C "$RUNNER_TEMP/hermes-agent" remote add origin https://github.com/NousResearch/hermes-agent.git
+          # An unstamped checkout derives the Hermes release version from its Git tag.
+          git -C "$RUNNER_TEMP/hermes-agent" fetch --depth=1 origin "refs/tags/v1.0.0:refs/tags/v1.0.0"
+          test "$(git -C "$RUNNER_TEMP/hermes-agent" rev-parse --verify "refs/tags/v1.0.0^{commit}")" = "$HERMES_SHA"
+          git -C "$RUNNER_TEMP/hermes-agent" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/hermes-agent" rev-parse HEAD)" = "$HERMES_SHA"
+      # Use the editable lockfile install with the same extra as the deployed runtime.
+      - name: Install Hermes from its lockfile
+        run: |
+          python -m pip install uv==0.13.5
+          UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/hermes-v1-venv" uv sync --frozen --no-default-groups --extra all --python "$(command -v python)" --project "$RUNNER_TEMP/hermes-agent"
+          echo "$RUNNER_TEMP/hermes-v1-venv/bin" >> "$GITHUB_PATH"
+      - name: Install this commit with the scan on, as a catalog user would
+        run: |
+          export HOME="$RUNNER_TEMP/scan-user" HERMES_HOME="$RUNNER_TEMP/scan-user/.hermes"
+          mkdir -p "$HERMES_HOME"
+          printf 'plugins:\n  enabled: []\n  scan_on_install: true\n' > "$HERMES_HOME/config.yaml"
+          test "$(command -v hermes)" = "$RUNNER_TEMP/hermes-v1-venv/bin/hermes"
+          # Hermes can report an enablement race while it prepares the install and asks for a retry (#377).
+          # Retry once on that exact message; every other failure fails the job.
+          install_pa() {
+            local status=0
+            hermes plugins install "file://$GITHUB_WORKSPACE" --ref "$(git rev-parse HEAD)" --no-enable < /dev/null \
+              > "$RUNNER_TEMP/pa-install.log" 2>&1 || status=$?
+            cat "$RUNNER_TEMP/pa-install.log"
+            return "$status"
+          }
+          if ! install_pa; then
+            # Hermes prints the error through Rich, which wraps it at the terminal width; join lines before matching.
+            joined=$(tr -s '\n ' '  ' < "$RUNNER_TEMP/pa-install.log")
+            [[ "$joined" == *"Plugin enablement changed while preparing the update; retry"* ]] || exit 1
+            echo "::warning::Hermes reported the enablement race (#377); retrying the install once"
+            install_pa
+          fi
+          test -f "$HERMES_HOME/plugins/personal-assistant/plugin.yaml"
+          "$RUNNER_TEMP/hermes-v1-venv/bin/python" - <<'PY'
+          import os
+          from pathlib import Path
+
+          from pm.plugin_declarations import read_python_declaration
+
+          declaration = read_python_declaration(Path(os.environ["HERMES_HOME"]) / "plugins/personal-assistant")
+          print(declaration)
+          assert declaration.installs_packages is False, declaration
+          PY
+
   validate:
     name: validate
     if: always()
     runs-on: ubuntu-latest
-    needs: [pr-metadata, package-tests, archive, release-contract, native-lifecycle, install-scan, install-scan-latest]
+    needs: [pr-metadata, package-tests, archive, release-contract, native-lifecycle, install-scan, install-scan-latest, install-scan-v1]
     steps:
       - name: Require every mandatory job
         env:
@@ -225,7 +286,7 @@ jobs:
           import json
           import os
           results = json.loads(os.environ["REQUIRED_RESULTS"])
-          expected = {"pr-metadata", "package-tests", "archive", "release-contract", "native-lifecycle", "install-scan", "install-scan-latest"}
+          expected = {"pr-metadata", "package-tests", "archive", "release-contract", "native-lifecycle", "install-scan", "install-scan-latest", "install-scan-v1"}
           assert set(results) == expected, (set(results), expected)
           failed = {name: value.get("result") for name, value in results.items() if value.get("result") != "success"}
           assert not failed, failed
