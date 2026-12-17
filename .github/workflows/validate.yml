@@ -144,7 +144,20 @@ jobs:
           export HOME="$RUNNER_TEMP/scan-user" HERMES_HOME="$RUNNER_TEMP/scan-user/.hermes"
           mkdir -p "$HERMES_HOME"
           printf 'plugins:\n  enabled: []\n  scan_on_install: true\n' > "$HERMES_HOME/config.yaml"
-          hermes plugins install "file://$GITHUB_WORKSPACE" --ref "$(git rev-parse HEAD)" --no-enable < /dev/null
+          # Hermes can report an enablement race while it prepares the install and asks for a retry (#377).
+          # Retry once on that exact message; every other failure fails the job.
+          install_pa() {
+            local status=0
+            hermes plugins install "file://$GITHUB_WORKSPACE" --ref "$(git rev-parse HEAD)" --no-enable < /dev/null \
+              > "$RUNNER_TEMP/pa-install.log" 2>&1 || status=$?
+            cat "$RUNNER_TEMP/pa-install.log"
+            return "$status"
+          }
+          if ! install_pa; then
+            grep -qF "Plugin enablement changed while preparing the update; retry" "$RUNNER_TEMP/pa-install.log" || exit 1
+            echo "::warning::Hermes reported the enablement race (#377); retrying the install once"
+            install_pa
+          fi
           test -f "$HERMES_HOME/plugins/personal-assistant/plugin.yaml"
 
   install-scan-latest:
@@ -178,7 +191,20 @@ jobs:
           mkdir -p "$HERMES_HOME"
           printf 'plugins:\n  enabled: []\n  scan_on_install: true\n' > "$HERMES_HOME/config.yaml"
           test "$(command -v hermes)" = "$RUNNER_TEMP/hermes-venv/bin/hermes"
-          hermes plugins install "file://$GITHUB_WORKSPACE" --ref "$(git rev-parse HEAD)" --no-enable < /dev/null
+          # Hermes can report an enablement race while it prepares the install and asks for a retry (#377).
+          # Retry once on that exact message; every other failure fails the job.
+          install_pa() {
+            local status=0
+            hermes plugins install "file://$GITHUB_WORKSPACE" --ref "$(git rev-parse HEAD)" --no-enable < /dev/null \
+              > "$RUNNER_TEMP/pa-install.log" 2>&1 || status=$?
+            cat "$RUNNER_TEMP/pa-install.log"
+            return "$status"
+          }
+          if ! install_pa; then
+            grep -qF "Plugin enablement changed while preparing the update; retry" "$RUNNER_TEMP/pa-install.log" || exit 1
+            echo "::warning::Hermes reported the enablement race (#377); retrying the install once"
+            install_pa
+          fi
           test -f "$HERMES_HOME/plugins/personal-assistant/plugin.yaml"
 
   validate:
