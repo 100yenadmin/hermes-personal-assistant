@@ -20,8 +20,8 @@ Every pull request runs the required `validate` check. It aggregates package
 validation, the affected test suite, deterministic archive checks, PR metadata,
 the release-contract dry run, the native lifecycle matrix on both supported
 Hermes commits, and an install of the PR's commit with the security scan on (no
-`--force`) on Hermes v0.22.2 and on the latest stable Hermes, v0.23.2, as a user
-installing from the README would. A skipped,
+`--force`) on Hermes v0.22.2, v0.23.2, and v1.0.0, as a user installing from the
+README would, with v1.0.0 also checking that PA declares no Python packages. A skipped,
 cancelled, or failed mandatory job fails the aggregate.
 
 Release PRs also run the reviewed-implementation guard against GitHub's
