@@ -197,6 +197,8 @@ def _edit(ledger, operation, data, at):
         if _row_state(row) != "open" or not prior.get("chase_at"):
             raise DeskError("action_id", "only an open dated row can hold a wake")
         request = prior.get("wake_request")
+        if not request and prior.get("wake") and _text(data, "wake_id") == prior.get("wake"):
+            return identity, {}, None, None  # A repeated receipt for the stored wake changes nothing.
         if not request or data.get("revision") != request:
             raise DeskError("revision", "expected the row's current wake request")
         return identity, {"wake": _text(data, "wake_id"), "wake_request": None}, None, None

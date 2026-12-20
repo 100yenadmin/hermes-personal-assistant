@@ -321,6 +321,8 @@ def test_stale_wake_receipt_refused_after_return_to_same_date(call, transition):
     assert receipt["ok"] and receipt["fields"]["wake"] == "fixture-current"
     assert receipt["fields"].get("wake_request") is None
     reject(call("wake_receipt", action_id=identity, wake_id="fixture-duplicate", revision=current), "revision")
+    repeat = call("wake_receipt", action_id=identity, wake_id="fixture-current", revision=current)
+    assert repeat["ok"] and repeat["fields"]["wake"] == "fixture-current"
 
 
 def test_same_date_update_retries_only_when_wake_is_missing(call):

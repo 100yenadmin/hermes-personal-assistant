@@ -30,7 +30,8 @@ and pass the remaining `wake.create` fields to `pulse`. After a successful
 create, record the returned wake ID and the saved revision with
 `pa_desk(operation="wake_receipt", data={"action_id":"…","wake_id":"…","revision":"…"})`.
 If `wake_receipt` is refused because the row changed or closed, cancel the wake
-you just created.
+you just created. Repeating a receipt for the wake the row already holds is
+accepted and changes nothing, so never cancel that wake.
 
 If the `pulse` create fails, first use `list` to check the row. Retry with `update`
 and the same `next_at` only if the row is still open and its `next_at` (shown as
