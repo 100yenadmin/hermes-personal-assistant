@@ -19,7 +19,7 @@ PA gets a desk: a tracked list of the promises, asks, waits and tasks the assist
     - The assistant makes the call and records it with `wake_receipt`, passing back the returned `revision`.
   - **DESK.md.** Written inside the profile (`desk.output_dir`). Open items are grouped by rung, with a monthly archive and a 40 KB cap.
 - **Desk hooks (#394, #397).** `desk_hooks: off | shadow | enforce`, default `off`. In `off` no hook is registered, so turning the hooks on needs a gateway restart.
-  - **Shadow** logs to the profile's `desk-shadow.jsonl`. It also saves the previous plan text when an edit is flagged for dropping recognised owed lines that carry no desk id, or for shrinking sharply, and refreshes DESK.md after compaction when the desk is enabled.
+  - **Shadow** logs to the profile's `desk-shadow.jsonl`. It also saves the previous plan text when an edit is flagged for dropping recognised owed lines that carry no recognised id, or for shrinking sharply (`write_file` and `patch` edits to Markdown plans), and refreshes DESK.md after compaction when the desk is enabled.
   - **Enforce** adds two things:
     - when the desk is enabled, it blocks `delegate_task` spawn and continue calls, and recognised helper launches (`codex exec`, `claude -p`, `agy -p`, including inside `bash -c` or `sh -c`), that carry no desk id (the id's format is checked, not looked up); with the desk off, it only logs them;
     - it adds a one-line warning when a reply looks like a promise and no `pa_desk` create or update was recorded that turn. This is a heuristic, and it applies whether or not the desk is enabled, so enable the desk before using enforce.
@@ -33,10 +33,10 @@ PA gets a desk: a tracked list of the promises, asks, waits and tasks the assist
   - It checks for an active ride or order first.
   - Free offers already in the account whose conditions are met (such as a minimum spend) are applied without asking; any other offer needs a yes.
   - It stops on Face ID, an OTP or payment.
-  - The Food and Mart basket and checkout screens are not mapped yet, so PA stops and asks on any screen it does not recognise.
+  - The Food and Mart basket and checkout screens are not mapped yet. PA reads them as it goes, and stops and asks when the binding control or a delivery option is unclear.
   - The owner's own preferences and limits stay in the profile.
 - **Fixes (#388).**
-  - Malformed automation controls return a clean input error (#381).
+  - More malformed automation controls return a clean input error. #381 is fixed in part: an automation `claim` without `occurrence_id` still raises.
   - Deleting the held-turn marker no longer removes other actions that share its ID (#386).
   - The probe preflight honours `TRAVEL_LEDGER_DB` (#387).
 
