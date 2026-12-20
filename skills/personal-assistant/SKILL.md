@@ -214,6 +214,11 @@ immediately before one provider submission; then read back and record
 `action_result`. Legacy support does not weaken or replace governed native
 claiming.
 
+For a new legacy Grab ride or order covered by an active standing approval,
+pass `standing_approval_id` in place of `confirmation` to `action_confirm`.
+Follow `grab-iphone.md` for summary fields, owner readback and later activation,
+and ask as usual if PA refuses.
+
 Load `personal-assistant:pa-access` before login or credential access. Secure
 Access is optional: use its existing profile tools when present, and otherwise
 use another already configured Hermes integration without requiring an

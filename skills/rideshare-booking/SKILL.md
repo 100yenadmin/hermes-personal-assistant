@@ -44,10 +44,10 @@ If you stop without a fare for the requested pickup, or earlier at a login, the 
 
 ## Grab on the owner's iPhone
 
-When the owner asks for a Grab ride and their iPhone is mirrored in Sightless, follow `grab-iphone.md`. Check for an active ride first, stop and ask on an ambiguous destination, and stop on Face ID, an OTP or a payment screen. The owner's saved car class and budget decide what you stage, but every Grab ride still gets one short ask before the request, which you then tap once. Workflow steps 6–8 still apply: the final confirmation summary, the re-check, and the `travel-ledger` record.
+When the owner asks for a Grab ride and their iPhone is mirrored in Sightless, follow `grab-iphone.md`. Check for an active ride first, stop and ask on an ambiguous destination, and stop on Face ID, an OTP or a payment screen. Stage within the owner's saved car class and budget. Ask once before requesting the ride unless an active standing approval confirms it, then tap once. Workflow steps 6–8 still apply: the final confirmation summary, the re-check, and the `travel-ledger` record.
 
 ## Must Not
 
-- Do not request a ride before the final-state confirmation.
+- Do not request a ride before final-state confirmation or successful confirmation under a Grab standing approval.
 - Do not change account, phone, payment, safety, or profile settings without a final-state confirmation.
 - Do not share sensitive location history beyond the active trip need.

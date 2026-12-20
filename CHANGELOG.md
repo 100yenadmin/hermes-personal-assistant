@@ -6,6 +6,7 @@
 - Delete only the held-turn marker and preserve other actions that use its ID (#386).
 - Honor `TRAVEL_LEDGER_DB` in the `pa_observe` preflight (#387).
 - Add a Grab lane on the owner's iPhone, mirrored through Sightless, to `rideshare-booking` and `food-delivery-to-hotel`, with a shared Grab screen map and rules (#389).
+- Support owner-activated standing approvals with spending and daily limits for new Grab rides and orders (#391).
 
 ## 0.33.0-rc.1 — 2026-12-17
 

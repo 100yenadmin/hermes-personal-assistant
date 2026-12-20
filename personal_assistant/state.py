@@ -10,7 +10,9 @@ import uuid
 
 from .privacy import clean
 
-TRANSACTION_FIELDS = {"material_summary", "summary_digest", "confirmation_text", "confirmed_at", "confirmation_action_id", "confirmation_digest"}
+CONFIRMATION_FIELDS = {"confirmation_text", "confirmed_at", "confirmation_action_id", "confirmation_digest",
+                       "confirmation_source", "standing_approval_id"}
+TRANSACTION_FIELDS = {"material_summary", "summary_digest"} | CONFIRMATION_FIELDS
 # The only fields an open loop may still write after a provider step was prepared on its own row.
 LOOP_BOOKKEEPING = frozenset({"confirmation", "loop_cancelled", "last_chased_at", "chase_log", "snoozed_until", "chase_at",
                               "next_step"})
@@ -199,21 +201,36 @@ class Ledger:
             return uuid.uuid4().hex
         return stable_id(str(self.root), source_id, action_kind, occurrence)
 
-    def transition(self, identity, expected, target, fields=None, required_digest=None):
+    def transition(self, identity, expected, target, fields=None, required_digest=None, *, standing_approval_id=None):
         with self.connect() as conn:
             conn.execute("begin immediate")
             row = conn.execute("select * from actions where action_id=?", (identity,)).fetchone()
             if not row or row["action_type"] != "transaction" or row["status"] not in expected:
                 raise ValueError("action state does not permit transition")
             data = json.loads(row["fields_json"])
+            if standing_approval_id is not None and data.get("enforcement_profile") == "exact_action":
+                raise ValueError("governed actions require explicit confirmation")
             if required_digest is not None and data.get("summary_digest") != required_digest:
                 raise ValueError("material details changed; new confirmation required")
             if target in {"authorized", "approved_revision", "submitting"} and data.get("loop_cancelled"):
                 raise ValueError("the owner withdrew this step; prepare it again before it can be confirmed or submitted")
             if target == "submitting" and (not data.get("confirmed_at") or not data.get("confirmation_text") or data.get("confirmation_action_id") != identity or data.get("confirmation_digest") != required_digest):
                 raise ValueError("confirmation must belong to this action and current material")
+            if target == "submitting" and data.get("confirmation_source") == "standing_approval":
+                from .standing_approvals import require_active
+                require_active(conn, data["standing_approval_id"])
+            stamp = now()
+            if standing_approval_id is not None:
+                from .standing_approvals import authorize
+                approval = authorize(conn, standing_approval_id, identity, data["material_summary"], stamp)
+                fields = {"confirmation_source": "standing_approval", "standing_approval_id": standing_approval_id,
+                          "confirmation_text": f"standing approval {standing_approval_id}", "confirmed_at": stamp,
+                          "confirmation_action_id": identity, "confirmation_digest": required_digest}
             data.update(clean(fields or {}))
-            conn.execute("update actions set status=?,fields_json=?,updated_at=? where action_id=?", (target, json.dumps(data), now(), identity))
+            conn.execute("update actions set status=?,fields_json=?,updated_at=? where action_id=?", (target, json.dumps(data), stamp, identity))
+            if standing_approval_id is not None:
+                action = conn.execute("select * from actions where action_id=?", (identity,)).fetchone()
+                return {**legacy.row_to_dict(action), "standing_approval": approval}
         return self.get("action", identity)
 
     def prepare(self, identity, summary, *, governed=None, trip_id=None):
@@ -230,6 +247,8 @@ class Ledger:
             }:
                 raise ValueError("resolve provider outcome before preparing another attempt")
             data = json.loads(old["fields_json"]) if old else {}
+            if old and old["status"] == "authorized" and data.get("confirmation_source") == "standing_approval":
+                conn.execute("delete from pa_standing_approval_uses where action_id=?", (identity,))
             data.update({"material_summary": safe, "summary_digest": digest})
             target_status = "prepared"
             if governed is not None:
@@ -245,7 +264,7 @@ class Ledger:
                 data.update(clean(governed))
                 target_status = "approval_required"
             # A new prepare is a new decision: it reopens a step the owner withdrew.
-            for key in ("confirmation_text", "confirmed_at", "confirmation_action_id", "confirmation_digest", "loop_cancelled"):
+            for key in CONFIRMATION_FIELDS | {"loop_cancelled"}:
                 data.pop(key, None)
             stamp = now()
             # A prepare names the trip it serves (#273); one without a trip keeps the stored link, but only a link that
@@ -271,6 +290,14 @@ class Ledger:
             {"confirmation_text": confirmation, "confirmed_at": now(), "confirmation_action_id": identity, "confirmation_digest": digest},
             required_digest=digest,
         )
+
+    def confirm_standing(self, identity, summary, approval_id):
+        from .standing_approvals import _ensure_schema
+        if not isinstance(approval_id, str) or not approval_id.strip():
+            raise ValueError("standing_approval_id is required")
+        _ensure_schema(self)
+        return self.transition(identity, {"prepared"}, "authorized", required_digest=stable_id(summary),
+                               standing_approval_id=approval_id)
 
     def claim_submission(self, identity, summary):
         return self.transition(identity, {"authorized"}, "submitting", required_digest=stable_id(summary))
