@@ -72,5 +72,7 @@ def test_grab_iphone_lane_keeps_its_safety_rules():
                  "The request's status is then unknown", "Do not tap the **Book** button shown there",
                  "Never for a binding control", "If the basket already holds items you did not add, stop and ask",
                  "use it only if the owner says so", "Call `action_result` on the same action",
-                 "Never resubmit an unknown result", "Never unlock the phone"):
+                 "Never resubmit an unknown result", "Never unlock the phone",
+                 "Unverified: the **Standard** / **Priority** delivery chooser is expected only at checkout",
+                 "never change the payment method or the class to qualify"):
         assert rule in page
