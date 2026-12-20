@@ -53,6 +53,7 @@ PASS_EXTRA_CALLS_PER_TURN_MAX = 1.0
 
 WARNING_HOOK_EVENTS = {
     "promise_unrecorded",
+    "ask_unrecorded",
     "dispatch_unregistered",
     "delivery_failed",
     "owed_line_dropped",

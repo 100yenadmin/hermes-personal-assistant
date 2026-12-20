@@ -152,9 +152,10 @@ class DeskHooks:
         if recorded:
             return None
         if asks and not promises:
+            # Log-only, even in enforce: an independent re-score found ~3-6 false surfaces/day (the owner
+            # usually answers on the very next turn, which this hook cannot see yet).
             self.log("ask_unrecorded", questions=asks[:4], would="create ask row (owner reply pending)")
-            return ("Desk check: you asked the owner " + str(len(asks)) +
-                    " question(s) last turn and nothing recorded them. Add an ask row so the answer closes it.")
+            return None
         self.log("promise_unrecorded", phrases=promises[:6], excerpt=final[:240])
         return ("Desk check: your last reply promised something (" + ", ".join(promises[:3]) +
                 ") but no desk row or wake changed that turn. Record it or say it's dropped.")
@@ -172,7 +173,7 @@ class DeskHooks:
                                                           "then include 'desk:<id>' in its goal or command."}
         if tool_name == "pulse" and str(args.get("action", "")) in ("cancel", "pause", "off") \
                 and "pa:" not in json.dumps(args, ensure_ascii=False):
-            self.log("wake_change_untracked", action=args.get("action"), wake_id=args.get("id"),
+            self.log("wake_change_untracked", action=args.get("action"), wake_id=args.get("id") or args.get("wake_id"),
                      reason=str(args.get("reason", ""))[:160],
                      would="confirm no open desk row/promise depends on this wake before it stops")
         path = self._plan_path(tool_name, args)

@@ -124,7 +124,7 @@ def test_compaction_render_skipped_when_desk_disabled(tmp_path):
 def test_unrecorded_question_to_owner(tmp_path):
     hooks, _ = make(tmp_path, "enforce")
     out = hooks.on_pre_llm_call(conversation_history=_history("Done.\nDid the delivery arrive today?"))
-    assert out and "ask row" in out["context"]
+    assert out is None  # log-only even in enforce (false-surface rate too high to inject)
     assert any(e["event"] == "ask_unrecorded" for e in events(hooks))
 
 
