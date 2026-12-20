@@ -204,7 +204,7 @@ def test_disabled_native_registration_has_no_delivery_side_effects(tmp_path, mon
     monkeypatch.setenv("HERMES_HOME", str(home))
     context = PluginContext(home, enabled=False)
     load_root_plugin().register(context)
-    assert [tool["name"] for tool in context.tools] == ["pa", "pa_call"]
+    assert [tool["name"] for tool in context.tools] == ["pa", "pa_desk", "pa_call"]
     assert context.tasks == []
     assert "pre_llm_call" in context.hooks and "pa" in context.commands
     assert context.unload_callbacks == []
@@ -225,7 +225,7 @@ def test_opt_in_native_registration_uses_supervised_task_and_unload(tmp_path, mo
     async def scenario():
         context = PluginContext(home, enabled=True)
         load_root_plugin().register(context)
-        assert [tool["name"] for tool in context.tools] == ["pa", "pa_call", "pa_delivery_ack"]
+        assert [tool["name"] for tool in context.tools] == ["pa", "pa_desk", "pa_call", "pa_delivery_ack"]
         assert len(context.tasks) == 1
         assert len(context.unload_callbacks) == 1
         # No startup marker exists yet, so the supervised consumer cannot claim.

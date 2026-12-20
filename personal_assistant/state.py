@@ -157,6 +157,8 @@ class Ledger:
             if invalid:
                 for row in conn.execute("select * from actions").fetchall():
                     f = json.loads(row["fields_json"])
+                    if f.get("desk") is True:
+                        continue
                     changed = set(invalid.get(f.get("source_record_id"), []))
                     if changed and ("status" in changed or set(f.get("source_fields", [])) & changed):
                         f["blocked_reason"] = "source details changed; recompute before resuming"

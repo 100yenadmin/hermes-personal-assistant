@@ -1,0 +1,42 @@
+# PA desk
+
+With the plugin setting `desk.enabled: true`, use `pa_desk(operation, data)`
+for a promise we owe, an ask for the owner, a wait on someone else, or a task
+we own. Use `owe`, `ask`, `wait` or `task` with one `recipient`, one
+`deliverable` and one `trigger` (`next_contact`, `at` or `on_event`).
+Split a fix and an explanation into two rows. Set `next_at` (ISO date or
+timestamp), `done_when` and `proof_kind`. Use `rung` from 0 (first) to 5.
+Optional fields include `title`, `project`, `tags`, `source_ref` and `priority`.
+
+Use `update` with `action_id` and the changed fields. Give a `reason` when
+changing the recipient, deliverable or trigger. Use `park` with `action_id`,
+`reason` and either a new `next_at` or `state` of `optional` or `dropped`.
+Set a new date to resume an optional row. Use `list` with `state` of `open`
+(default), `parked`, `closed` or `all`. Legacy loops appear as `needs_triage`.
+
+Use `deliver` with `action_id` and a `proof` object once the row's outcome
+is met. For `message_delivered`, give `receipt_ref`. For
+`live_state_verified`, give `evidence` and an ISO timestamp `at`. For
+`owner_confirmed`, give the owner's words in `quote` (up to 500 characters)
+and their timestamp `at`. For `artifact`, give `path` as a file or directory
+under the profile or an HTTP(S) URL.
+
+In the same turn, cancel only when `wake.cancel` holds an ID. Call
+`pulse({"action":"cancel","id":"<wake.cancel>"})` before making any replacement.
+If the cancel fails, retry the same `pulse` cancel once. If it still fails, skip
+the replacement wake and tell the owner the wake ID so they can cancel it by hand.
+Create only when `wake.create` is present. Save its `revision` for the receipt
+and pass the remaining `wake.create` fields to `pulse`. After a successful
+create, record the returned wake ID and the saved revision with
+`pa_desk(operation="wake_receipt", data={"action_id":"…","wake_id":"…","revision":"…"})`.
+If `wake_receipt` is refused because the row changed or closed, cancel the wake
+you just created. Repeating a receipt for the wake the row already holds is
+accepted and changes nothing, so never cancel that wake.
+
+If the `pulse` create fails, first use `list` to check the row. Retry with `update`
+and the same `next_at` only if the row is still open and its `next_at` (shown as
+`fields.chase_at`) is unchanged. Never reopen a parked row or overwrite a newer
+date when retrying. An open dated row with no stored wake returns a create request
+with `wake.cancel` set to null. A row with a stored wake returns no create request.
+Each write refreshes `DESK.md` under the profile in `desk.output_dir`
+(default `exports/desk`).
