@@ -2,12 +2,47 @@
 
 ## Unreleased
 
-- Add opt-in PA desk commitments with proof-gated closure, HeartBeat wake handoffs and a profile-local Markdown view (#394).
-- Add opt-in desk hooks for unrecorded commitments, helper launches, delivery failures and plan edits (#394).
-- Return clean input errors for malformed automation controls (#381).
-- Delete only the held-turn marker and preserve other actions that use its ID (#386).
-- Honor `TRAVEL_LEDGER_DB` in the `pa_observe` preflight (#387).
-- Add a Grab lane on the owner's iPhone, mirrored through Sightless, to `rideshare-booking` and `food-delivery-to-hotel`, with a shared Grab screen map and rules (#389).
+## 0.34.0-rc.1 — 2026-12-21
+
+PA gets a desk: a tracked list of the promises, asks, waits and tasks the assistant records. Its gates stop a recorded item being delivered without evidence in its declared proof format, left open with no date, or narrowed without a recorded reason; dropping one takes a reason. Optional hooks watch for promises the assistant made but did not record, and for helper launches that name no desk item. PA can also book Grab rides on an iPhone mirrored to the Mac, and work through Grab Food and GrabMart up to the basket, asking before each binding tap. The Food and Mart basket and checkout screens are not mapped yet. The desk and the hooks stay off until configured. The Grab lane has no setting: it runs only when the owner asks, the iPhone is mirrored in Sightless, and `computer_use` is available.
+
+- **Desk (#394, #395).** `pa_desk` keeps items on PA's existing commitments. Operations: `owe`, `ask`, `wait`, `task`, `update`, `deliver`, `park`, `list`, `wake_receipt`. It is off unless `desk.enabled: true`.
+  - **Gates on desk items.**
+    - Delivering an item needs evidence in its declared proof format: a delivery receipt, live-state evidence, the owner's quoted words, or an artifact. Whether that evidence meets the item's `done_when` is still the assistant's judgment.
+    - Every open desk item has a date or a parked reason. Older loops without desk fields show as `needs_triage`.
+    - One recipient, deliverable and trigger per item.
+    - Narrowing needs a recorded reason.
+    - Dropping an item (`park` with `state: dropped`) closes it with a reason alone.
+    - `action_upsert` and invalidation cannot change desk gate fields; other metadata, such as `priority`, stays editable.
+  - **Wakes.**
+    - Creating an item, or changing its date (including parking it with a new date), returns a HeartBeat `pulse` payload to create, plus the id of any wake to cancel. An update that resends the current date of an open item with no recorded wake returns the payload again. Delivering, or parking without a date, returns the wake to cancel.
+    - The assistant makes the call and records it with `wake_receipt`, passing back the returned `revision`.
+  - **DESK.md.** Written inside the profile (`desk.output_dir`). Open items are grouped by rung, with a monthly archive and a 40 KB cap.
+- **Desk hooks (#394, #397).** `desk_hooks: off | shadow | enforce`, default `off`. In `off` no hook is registered, so turning the hooks on needs a gateway restart.
+  - **Shadow** logs to the profile's `desk-shadow.jsonl`. It also saves the previous plan text when an edit is flagged for dropping recognised owed lines that carry no recognised id, or for shrinking sharply (`write_file` and `patch` edits to Markdown plans under `.hermes/plans` or the configured plans folder), and refreshes DESK.md after compaction when the desk is enabled.
+  - **Enforce** adds two things:
+    - when the desk is enabled, it blocks `delegate_task` spawn and continue calls, and recognised helper launches (`codex exec`, `claude -p`, `agy -p`, including inside `bash -c` or `sh -c`), that carry no desk id (the id's format is checked, not looked up); with the desk off, it only logs them;
+    - it adds a one-line warning when a reply looks like a promise and no `pa_desk` create or update was recorded that turn. This is a heuristic, and it applies whether or not the desk is enabled, so enable the desk before using enforce.
+
+    The ask check is log-only in every mode.
+  - A hook error never blocks a turn or a tool call.
+  - `desk.owner_names` and `desk.delivery_tools` are profile settings.
+  - #398 lists what to check in the shadow log before switching to enforce.
+- **Grab on iPhone (#389, #390, #392).** `rideshare-booking` and `food-delivery-to-hotel` gain a Grab lane: an iPhone mirrored to the Mac through Sightless Device View, driven with `computer_use`, with a shared screen map.
+  - Every ride or order gets one yes before its binding control (Book, Search ride types, Place Order), and that control is tapped once. This is the skill's rule; no code gates `computer_use`.
+  - It checks for an active ride or order first.
+  - Free offers already in the account whose conditions are met (such as a minimum spend) are applied without asking; any other offer needs a yes.
+  - It stops on Face ID, an OTP or payment.
+  - The Food and Mart basket and checkout screens are not mapped yet. PA reads them as it goes, and stops and asks when the binding control or a delivery option is unclear.
+  - The owner's own preferences and limits stay in the profile.
+- **Fixes (#388).**
+  - More malformed automation controls return a clean input error. #381 is fixed in part: an automation `claim` without `occurrence_id` still raises.
+  - Deleting the held-turn marker no longer removes other actions that share its ID (#386).
+  - The probe preflight honours `TRAVEL_LEDGER_DB` (#387).
+
+Python files change, so the gateway needs a restart.
+
+**No lab result in this release.** The scorecard in `releases/0.34.0-rc.1/` is CI-only, so every lab cell reads unproven.
 
 ## 0.33.0-rc.1 — 2026-12-17
 
