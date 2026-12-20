@@ -85,10 +85,13 @@ def _trip_summary(row: dict[str, Any]) -> dict[str, Any]:
 
 def _action_summary(row: dict[str, Any]) -> dict[str, Any]:
     fields = row.get("fields", {})
+    title = fields.get("title") or fields.get("summary")
+    if not title and fields.get("desk") is True:
+        title = fields.get("deliverable")
     return {
         "action_id": row["action_id"], "trip_id": row.get("trip_id"),
         "action_type": row.get("action_type"), "status": row.get("status"),
-        "title": fields.get("title") or fields.get("summary"),
+        "title": title,
         "due_at": fields.get("due_at"), "next_action": fields.get("next_action"),
         "kanban_task_id": fields.get("kanban_task_id"), "updated_at": row.get("updated_at"),
         **({key: fields.get(key) for key in _LOOP_SUMMARY} if fields.get("loop_kind") else {}),

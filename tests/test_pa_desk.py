@@ -168,10 +168,16 @@ def test_core_readers_include_desk_rows(tmp_path, monkeypatch, call, kind, loop_
     [item] = next_action["candidates"]
     assert item["action_id"] == row["action_id"]
     assert item["chase"]["next_chase_at"] == NEXT
+    title = row["fields"]["deliverable"]
+    assert item["title"] == title
+    summary = pa(tmp_path, {"operation": "context", "data": {"kind": "action"}})
+    assert summary["items"][0]["title"] == title
     monkeypatch.setenv("PA_OBSERVE_NOW", EVAL)
     ledger = Ledger(tmp_path, read_only=True)
     assert [item["id"] for item in due_probe(ledger, titles=False)["due"]] == [row["action_id"]]
     assert [item["id"] for item in open_probe(ledger, titles=False)["loops"]] == [row["action_id"]]
+    assert [item["title"] for item in due_probe(ledger, titles=True)["due"]] == [title]
+    assert [item["title"] for item in open_probe(ledger, titles=True)["loops"]] == [title]
     parked = call("park", action_id=row["action_id"], state="optional", reason="Fixture can wait")
     assert parked["wake"] == {"cancel": None}
     assert call("list")["rows"] == []
@@ -188,6 +194,7 @@ def test_core_readers_include_desk_rows(tmp_path, monkeypatch, call, kind, loop_
     ("loop_cancelled", {"by": "agent", "at": EVAL}),
     ("parked", {"state": "optional", "at": EVAL, "reason": "Fixture"}),
     ("history", [{"reason": "Fixture"}]), ("desk", False), ("rung", 2),
+    ("derived_fields", ["desk", "chase_at"]), ("source_record_id", "fixture:source"),
 ])
 def test_action_upsert_blocks_each_desk_gate(tmp_path, call, field, value):
     row = create(call)
@@ -211,6 +218,39 @@ def test_action_upsert_column_removal_and_legacy_triage(tmp_path, call):
     assert not indexed[row["action_id"]]["needs_triage"]
 
 
+def test_action_upsert_refuses_invalidation_on_desk_row(tmp_path, call):
+    row = create(call)
+    identity = row["action_id"]
+    for fields in ({}, {"source_record_id": identity, "derived_fields": ["desk", "chase_at"]}):
+        data = {"action_id": identity, "fields": fields, "invalidate": {identity: ["status"]}}
+        with pytest.raises(ValueError, match="^use pa_desk$"):
+            pa(tmp_path, {"operation": "action_upsert", "data": data})
+    saved = Ledger(tmp_path, read_only=True).get("action", identity)
+    assert saved["status"] == row["status"]
+    assert saved["fields"] == row["fields"]
+
+
+def test_source_invalidation_preserves_desk_and_still_pauses_non_desk(tmp_path, call):
+    row = create(call)
+    identity = row["action_id"]
+    ledger = Ledger(tmp_path)
+    source = {"source_record_id": "fixture:source", "source_fields": ["date"]}
+    # Simulate a desk row with dependency metadata saved before the desk lock.
+    before = ledger.put("action", identity, {**source, "derived_fields": ["desk", "chase_at"]})
+    ledger.put("action", "fixture:dependent", {**source, "derived_fields": ["next_action"],
+                                               "next_action": "Review fixture"})
+
+    pa(tmp_path, {"operation": "action_upsert", "data": {
+        "action_id": "fixture:source", "invalidate": {"fixture:source": ["date"]},
+    }})
+
+    assert ledger.get("action", identity) == before
+    dependent = ledger.get("action", "fixture:dependent")
+    assert dependent["status"] == "paused"
+    assert "next_action" not in dependent["fields"]
+    assert dependent["fields"]["blocked_reason"] == "source details changed; recompute before resuming"
+
+
 @pytest.mark.parametrize("prepare_options", [{}, {"enforcement_profile": "exact_action"}])
 def test_action_prepare_refuses_desk_rows(tmp_path, call, prepare_options):
     row = create(call)
@@ -228,19 +268,23 @@ def test_wake_create_move_receipt_cancel_and_resume(tmp_path, call):
     identity = row["action_id"]
     wake = row["wake"]
     assert wake["cancel"] is None
-    assert set(wake["create"]) == {"action", "title", "note", "reason", "trigger", "owner_asked"}
+    assert set(wake["create"]) == {"action", "title", "note", "reason", "trigger", "owner_asked", "revision"}
     assert wake["create"]["action"] == "create"
     assert f"pa:{identity}" in wake["create"]["note"]
     assert wake["create"]["trigger"] == {"kind": "at", "at": NEXT}
-    call("wake_receipt", action_id=identity, wake_id="fixture-wake-1")
+    assert wake["create"]["revision"] == NEXT
+    call("wake_receipt", action_id=identity, wake_id="fixture-wake-1", revision=wake["create"]["revision"])
     ledger = Ledger(tmp_path, read_only=True)
     assert ledger.get("action", identity)["fields"]["wake"] == "fixture-wake-1"
     moved_date = "2026-12-14T10:00:00+00:00"
     moved = call("update", action_id=identity, next_at=moved_date)["wake"]
     assert moved["cancel"] == "fixture-wake-1"
     assert moved["create"]["trigger"]["at"] == moved_date
+    assert moved["create"]["revision"] == moved_date
     assert ledger.get("action", identity)["fields"].get("wake") is None
-    call("wake_receipt", action_id=identity, wake_id="fixture-wake-2")
+    call("wake_receipt", action_id=identity, wake_id="fixture-wake-2", revision=moved["create"]["revision"])
+    reject(call("wake_receipt", action_id=identity, wake_id="fixture-stale", revision=NEXT), "revision")
+    assert ledger.get("action", identity)["fields"]["wake"] == "fixture-wake-2"
     assert call("park", action_id=identity, state="optional", reason="Fixture paused")["wake"] == {
         "cancel": "fixture-wake-2",
     }
@@ -248,10 +292,30 @@ def test_wake_create_move_receipt_cancel_and_resume(tmp_path, call):
     resumed = call("park", action_id=identity, next_at=moved_date, reason="Fixture resumed")
     assert resumed["wake"]["cancel"] is None
     assert resumed["wake"]["create"]["trigger"]["at"] == moved_date
-    call("wake_receipt", action_id=identity, wake_id="fixture-wake-3")
+    call("wake_receipt", action_id=identity, wake_id="fixture-wake-3",
+         revision=resumed["wake"]["create"]["revision"])
     result = call("deliver", action_id=identity, proof={"receipt_ref": "fixture:sent"})
     assert result["wake"] == {"cancel": "fixture-wake-3"}
     assert ledger.get("action", identity)["fields"].get("wake") is None
+
+
+def test_same_date_update_retries_only_when_wake_is_missing(call):
+    date = "2026-12-13"
+    row = create(call, next_at=date)
+    identity = row["action_id"]
+    assert row["wake"]["create"]["revision"] == date
+    reject(call("wake_receipt", action_id=identity, wake_id="fixture-unbound"), "revision")
+
+    retried = call("update", action_id=identity, next_at=date)
+    assert retried["wake"] == row["wake"]
+    assert retried["wake"]["cancel"] is None
+    receipt = call("wake_receipt", action_id=identity, wake_id="fixture-wake",
+                   revision=retried["wake"]["create"]["revision"])
+    assert receipt["ok"] and receipt["fields"]["wake"] == "fixture-wake"
+
+    unchanged = call("update", action_id=identity, next_at=date)
+    assert unchanged["ok"] and "wake" not in unchanged
+    assert unchanged["fields"]["wake"] == "fixture-wake"
 
 
 def test_renderer_priority_cap_and_triage(tmp_path, call):
@@ -323,7 +387,8 @@ def test_renderer_archive_roll_and_atomic_replace(tmp_path, monkeypatch, call):
 
     monkeypatch.setattr(desk, "now", lambda: "2027-01-01T10:00:00+00:00")
     second = create(call)
-    call("wake_receipt", action_id=second["action_id"], wake_id="fixture-wake-january")
+    call("wake_receipt", action_id=second["action_id"], wake_id="fixture-wake-january",
+         revision=second["wake"]["create"]["revision"])
     dropped = call("park", action_id=second["action_id"], state="dropped", reason="Fixture stopped")
     assert dropped["fields"]["loop_cancelled"]["at"].startswith("2027-01")
     assert dropped["wake"] == {"cancel": "fixture-wake-january"}

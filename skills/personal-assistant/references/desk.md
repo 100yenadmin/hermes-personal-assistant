@@ -21,9 +21,14 @@ is met. For `message_delivered`, give `receipt_ref`. For
 and their timestamp `at`. For `artifact`, give `path` as a file or directory
 under the profile or an HTTP(S) URL.
 
-In the same turn, if the result has `wake.cancel`, call
+In the same turn, cancel only when `wake.cancel` holds an ID. Call
 `pulse({"action":"cancel","id":"<wake.cancel>"})` before making any replacement.
-Pass `wake.create` as the arguments to `pulse`. Record the returned wake ID
-with `pa_desk(operation="wake_receipt", data={"action_id":"…","wake_id":"…"})`.
+Create only when `wake.create` is present. Save its `revision` for the receipt
+and pass the remaining `wake.create` fields to `pulse`. After a successful
+create, record the returned wake ID and the saved revision with
+`pa_desk(operation="wake_receipt", data={"action_id":"…","wake_id":"…","revision":"…"})`.
+If the `pulse` create fails, call `update` with the same `next_at`. An open
+dated row with no stored wake returns a create request with `wake.cancel`
+set to null. A row with a stored wake returns no create request.
 Each write refreshes `DESK.md` under the profile in `desk.output_dir`
 (default `exports/desk`).

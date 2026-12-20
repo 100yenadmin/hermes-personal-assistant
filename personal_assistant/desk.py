@@ -42,6 +42,7 @@ SCHEMA = {
             )},
             "trigger": {"type": "string", "enum": list(TRIGGERS)},
             "next_at": {"type": "string", "description": "ISO date or timestamp. Required for open rows."},
+            "revision": {"type": "string", "description": "Required for wake_receipt. Copy from wake.create.revision."},
             "proof_kind": {"type": "string", "enum": list(PROOF_KINDS)},
             "proof": {"type": "object", "properties": {name: {"type": "string"} for name in (
                 "receipt_ref", "evidence", "at", "quote", "path",
@@ -168,6 +169,7 @@ def _wake(ledger, identity, date, previous):
         "note": f"Load personal-assistant references/desk.md and check pa:{identity} on the desk.",
         "trigger": {"kind": "at", "at": local_time(date, owner_zone(ledger)).isoformat()},
         "owner_asked": False,
+        "revision": date,
     }, "cancel": previous}
 
 
@@ -194,6 +196,8 @@ def _edit(ledger, operation, data, at):
     if operation == "wake_receipt":
         if _row_state(row) != "open" or not prior.get("chase_at"):
             raise DeskError("action_id", "only an open dated row can hold a wake")
+        if data.get("revision") != prior["chase_at"]:
+            raise DeskError("revision", "expected the row's current chase_at")
         return identity, {"wake": _text(data, "wake_id")}, None, None
 
     if operation == "park":
@@ -224,6 +228,8 @@ def _edit(ledger, operation, data, at):
     if date and (date != prior.get("chase_at") or _row_state(row) == "parked"):
         fields["parked"] = None
         return identity, fields, None, _wake(ledger, identity, date, prior.get("wake"))
+    if operation == "update" and date and not prior.get("wake"):
+        return identity, fields, None, _wake(ledger, identity, date, None)
     return identity, fields, None, None
 
 
