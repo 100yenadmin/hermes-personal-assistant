@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add opt-in PA desk commitments with proof-gated closure, HeartBeat wake handoffs and a profile-local Markdown view (#394).
+- Add opt-in desk hooks for unrecorded commitments, helper launches, delivery failures and plan edits (#394).
 - Return clean input errors for malformed automation controls (#381).
 - Delete only the held-turn marker and preserve other actions that use its ID (#386).
 - Honor `TRAVEL_LEDGER_DB` in the `pa_observe` preflight (#387).

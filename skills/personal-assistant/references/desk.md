@@ -40,3 +40,19 @@ date when retrying. An open dated row with no stored wake returns a create reque
 with `wake.cancel` set to null. A row with a stored wake returns no create request.
 Each write refreshes `DESK.md` under the profile in `desk.output_dir`
 (default `exports/desk`).
+
+## Desk hooks
+
+Set `desk_hooks: off|shadow|enforce` in the plugin config. Changing the mode
+requires a gateway restart.
+
+- `off` (default) registers no desk hooks.
+- `shadow` logs signals to `plugin-data/personal-assistant/desk-shadow.jsonl`
+  under the profile.
+- `enforce` logs the same signals and adds a context warning for unrecorded
+  promises. With `desk.enabled: true`, it blocks unregistered helper launches
+  until the launch includes `desk:<action_id>` from `pa_desk` operation `task`.
+  The ask check remains log-only.
+
+`desk.owner_names` lists extra names the plan guard recognizes as the owner.
+`desk.delivery_tools` lists terminal delivery command names (default `[speak-tool]`).
