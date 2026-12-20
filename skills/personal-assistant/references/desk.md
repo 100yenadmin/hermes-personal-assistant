@@ -23,12 +23,19 @@ under the profile or an HTTP(S) URL.
 
 In the same turn, cancel only when `wake.cancel` holds an ID. Call
 `pulse({"action":"cancel","id":"<wake.cancel>"})` before making any replacement.
+If the cancel fails, retry the same `pulse` cancel once. If it still fails, skip
+the replacement wake and tell the owner the wake ID so they can cancel it by hand.
 Create only when `wake.create` is present. Save its `revision` for the receipt
 and pass the remaining `wake.create` fields to `pulse`. After a successful
 create, record the returned wake ID and the saved revision with
 `pa_desk(operation="wake_receipt", data={"action_id":"…","wake_id":"…","revision":"…"})`.
-If the `pulse` create fails, call `update` with the same `next_at`. An open
-dated row with no stored wake returns a create request with `wake.cancel`
-set to null. A row with a stored wake returns no create request.
+If `wake_receipt` is refused because the row changed or closed, cancel the wake
+you just created.
+
+If the `pulse` create fails, first use `list` to check the row. Retry with `update`
+and the same `next_at` only if the row is still open and its `next_at` (shown as
+`fields.chase_at`) is unchanged. Never reopen a parked row or overwrite a newer
+date when retrying. An open dated row with no stored wake returns a create request
+with `wake.cancel` set to null. A row with a stored wake returns no create request.
 Each write refreshes `DESK.md` under the profile in `desk.output_dir`
 (default `exports/desk`).

@@ -169,7 +169,7 @@ def _wake(ledger, identity, date, previous):
         "note": f"Load personal-assistant references/desk.md and check pa:{identity} on the desk.",
         "trigger": {"kind": "at", "at": local_time(date, owner_zone(ledger)).isoformat()},
         "owner_asked": False,
-        "revision": date,
+        "revision": uuid4().hex[:12],
     }, "cancel": previous}
 
 
@@ -196,9 +196,10 @@ def _edit(ledger, operation, data, at):
     if operation == "wake_receipt":
         if _row_state(row) != "open" or not prior.get("chase_at"):
             raise DeskError("action_id", "only an open dated row can hold a wake")
-        if data.get("revision") != prior["chase_at"]:
-            raise DeskError("revision", "expected the row's current chase_at")
-        return identity, {"wake": _text(data, "wake_id")}, None, None
+        request = prior.get("wake_request")
+        if not request or data.get("revision") != request:
+            raise DeskError("revision", "expected the row's current wake request")
+        return identity, {"wake": _text(data, "wake_id"), "wake_request": None}, None, None
 
     if operation == "park":
         reason = _text(data, "reason")
@@ -344,6 +345,7 @@ def dispatch(profile_root, args, *, config=None):
                 legacy._validate_existing_path(ledger.root, _archive_path(output, at), label="desk output directory")
             if wake is not None and "cancel" in wake:
                 fields["wake"] = None
+                fields["wake_request"] = wake.get("create", {}).get("revision")
             row = ledger.put("action", identity, loop_fields(fields), action_type="commitment", status=status)
             result = {"ok": True, **row, **({"wake": wake} if wake is not None else {})}
             try:

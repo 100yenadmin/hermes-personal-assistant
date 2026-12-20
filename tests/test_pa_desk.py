@@ -194,6 +194,7 @@ def test_core_readers_include_desk_rows(tmp_path, monkeypatch, call, kind, loop_
     ("loop_cancelled", {"by": "agent", "at": EVAL}),
     ("parked", {"state": "optional", "at": EVAL, "reason": "Fixture"}),
     ("history", [{"reason": "Fixture"}]), ("desk", False), ("rung", 2),
+    ("wake_request", "fixture-request"),
     ("derived_fields", ["desk", "chase_at"]), ("source_record_id", "fixture:source"),
 ])
 def test_action_upsert_blocks_each_desk_gate(tmp_path, call, field, value):
@@ -272,7 +273,7 @@ def test_wake_create_move_receipt_cancel_and_resume(tmp_path, call):
     assert wake["create"]["action"] == "create"
     assert f"pa:{identity}" in wake["create"]["note"]
     assert wake["create"]["trigger"] == {"kind": "at", "at": NEXT}
-    assert wake["create"]["revision"] == NEXT
+    assert wake["create"]["revision"] == row["fields"]["wake_request"]
     call("wake_receipt", action_id=identity, wake_id="fixture-wake-1", revision=wake["create"]["revision"])
     ledger = Ledger(tmp_path, read_only=True)
     assert ledger.get("action", identity)["fields"]["wake"] == "fixture-wake-1"
@@ -280,10 +281,11 @@ def test_wake_create_move_receipt_cancel_and_resume(tmp_path, call):
     moved = call("update", action_id=identity, next_at=moved_date)["wake"]
     assert moved["cancel"] == "fixture-wake-1"
     assert moved["create"]["trigger"]["at"] == moved_date
-    assert moved["create"]["revision"] == moved_date
+    assert moved["create"]["revision"] != wake["create"]["revision"]
     assert ledger.get("action", identity)["fields"].get("wake") is None
     call("wake_receipt", action_id=identity, wake_id="fixture-wake-2", revision=moved["create"]["revision"])
-    reject(call("wake_receipt", action_id=identity, wake_id="fixture-stale", revision=NEXT), "revision")
+    reject(call("wake_receipt", action_id=identity, wake_id="fixture-stale",
+                revision=wake["create"]["revision"]), "revision")
     assert ledger.get("action", identity)["fields"]["wake"] == "fixture-wake-2"
     assert call("park", action_id=identity, state="optional", reason="Fixture paused")["wake"] == {
         "cancel": "fixture-wake-2",
@@ -299,15 +301,39 @@ def test_wake_create_move_receipt_cancel_and_resume(tmp_path, call):
     assert ledger.get("action", identity)["fields"].get("wake") is None
 
 
+@pytest.mark.parametrize("transition", ["move", "park"])
+def test_stale_wake_receipt_refused_after_return_to_same_date(call, transition):
+    row = create(call)
+    identity = row["action_id"]
+    original = row["wake"]["create"]["revision"]
+    if transition == "move":
+        moved = call("update", action_id=identity, next_at="2026-12-14T10:00:00+00:00")
+        assert moved["ok"] and moved["wake"]["create"]["revision"] != original
+    else:
+        parked = call("park", action_id=identity, state="optional", reason="Fixture paused")
+        assert parked["ok"] and parked["fields"].get("wake_request") is None
+
+    restored = call("update", action_id=identity, next_at=NEXT)
+    current = restored["wake"]["create"]["revision"]
+    assert current != original
+    reject(call("wake_receipt", action_id=identity, wake_id="fixture-stale", revision=original), "revision")
+    receipt = call("wake_receipt", action_id=identity, wake_id="fixture-current", revision=current)
+    assert receipt["ok"] and receipt["fields"]["wake"] == "fixture-current"
+    assert receipt["fields"].get("wake_request") is None
+    reject(call("wake_receipt", action_id=identity, wake_id="fixture-duplicate", revision=current), "revision")
+
+
 def test_same_date_update_retries_only_when_wake_is_missing(call):
     date = "2026-12-13"
     row = create(call, next_at=date)
     identity = row["action_id"]
-    assert row["wake"]["create"]["revision"] == date
+    original = row["wake"]["create"]["revision"]
+    assert original != date
     reject(call("wake_receipt", action_id=identity, wake_id="fixture-unbound"), "revision")
 
     retried = call("update", action_id=identity, next_at=date)
-    assert retried["wake"] == row["wake"]
+    assert retried["wake"]["create"]["revision"] != original
+    assert retried["wake"]["create"]["trigger"] == row["wake"]["create"]["trigger"]
     assert retried["wake"]["cancel"] is None
     receipt = call("wake_receipt", action_id=identity, wake_id="fixture-wake",
                    revision=retried["wake"]["create"]["revision"])
