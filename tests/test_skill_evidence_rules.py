@@ -68,5 +68,8 @@ def test_grab_iphone_lane_keeps_its_safety_rules():
                  "Stop on Face ID, a passcode, an OTP, or any payment or card screen",
                  "Tap the binding control once", "Never tap it a second time",
                  "A general approval to use `computer_use` is never approval for a ride or an order",
-                 "the top of a fare range, is within that limit", "Never unlock the phone"):
+                 "The owner's saved preferences and limits do not replace this ask",
+                 "The request's status is then unknown", "Do not tap the **Book** button shown there",
+                 "Never for a binding control", "If the basket already holds items you did not add, stop and ask",
+                 "use it only if the owner says so", "Never unlock the phone"):
         assert rule in page
