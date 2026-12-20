@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay 6-20 Dec 2026 cases against Eva's desk capture hooks and PR A gates.
+"""Replay fixture cases against desk capture hooks and desk gates.
 
 Feeds ordered synthetic or audited turn events through:
 1. ``personal_assistant.desk_hooks.DeskHooks`` in ``shadow`` mode on a temporary root.
@@ -36,6 +36,7 @@ from personal_assistant.desk_hooks import DeskHooks, OWED_ID_RE  # noqa: E402
 # DESK_REPLAY_EVIDENCE. Without it, the register summary is skipped.
 DEFAULT_EVIDENCE_DIR = Path(os.environ.get("DESK_REPLAY_EVIDENCE") or "desk-replay-evidence")
 DEFAULT_SAMPLE_CASES = Path(__file__).resolve().with_name("desk_replay_cases.sample.json")
+DEFAULT_DATE_FROM, DEFAULT_DATE_TO = "2000-01-01", "2000-01-15"
 
 KINDS = ("owe", "ask", "wait", "task")
 TRIGGERS = ("next_contact", "at", "on_event")
@@ -670,6 +671,7 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
                 else:
                     incoming = _event_text(event)
 
+                history.append({"role": "user", "content": incoming})
                 hooks.on_pre_llm_call(session_id=case_id, user_message=incoming, conversation_history=history)
                 new_logs = read_shadow_slice(before_log)
                 if any(entry.get("event") == "promise_unrecorded" for entry in new_logs) and turn_index >= 1:
@@ -678,7 +680,6 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
                 turn_index += 1
                 turn_explicit_desk_calls.setdefault(turn_index, 0)
                 turn_hook_requires_desk_call.setdefault(turn_index, False)
-                history.append({"role": "user", "content": incoming})
 
                 if etype == "wake_fired":
                     silent = bool(event.get("silent", False)) or event.get("delivered") is False
@@ -759,7 +760,7 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
 
             elif etype == "plan_edit":
                 ensure_turn()
-                plan_name = Path(str(event.get("file") or event.get("path") or "eva-plan.md")).name
+                plan_name = Path(str(event.get("file") or event.get("path") or "plan.md")).name
                 if not plan_name.endswith(".md"):
                     plan_name += ".md"
                 plan_path = plans_dir / plan_name
@@ -952,8 +953,8 @@ def run_replay(
     cases_path: Path,
     evidence_dir: Path = DEFAULT_EVIDENCE_DIR,
     explicit_evidence: bool = False,
-    date_from: str = "2026-12-06",
-    date_to: str = "2026-12-20",
+    date_from: str = DEFAULT_DATE_FROM,
+    date_to: str = DEFAULT_DATE_TO,
 ) -> dict[str, Any]:
     start_date = dt.date.fromisoformat(date_from)
     end_date = dt.date.fromisoformat(date_to)
@@ -1154,7 +1155,7 @@ def _resolve_cases_path(cases_arg: str | None, evidence_dir: Path) -> Path:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Replay 6-20 Dec 2026 cases against desk hooks and PR A gates.")
+    parser = argparse.ArgumentParser(description="Replay fixture cases against desk hooks and desk gates.")
     parser.add_argument(
         "--evidence",
         default=None,
@@ -1165,8 +1166,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=f"Hand-written replay cases JSON (default: {DEFAULT_SAMPLE_CASES})",
     )
-    parser.add_argument("--from", dest="date_from", default="2026-12-06", help="Replay window start YYYY-MM-DD")
-    parser.add_argument("--to", dest="date_to", default="2026-12-20", help="Replay window end YYYY-MM-DD")
+    parser.add_argument("--from", dest="date_from", default=DEFAULT_DATE_FROM, help="Replay window start YYYY-MM-DD")
+    parser.add_argument("--to", dest="date_to", default=DEFAULT_DATE_TO, help="Replay window end YYYY-MM-DD")
     parser.add_argument("--json", dest="as_json", action="store_true", help="Emit machine-readable JSON to stdout")
     return parser
 

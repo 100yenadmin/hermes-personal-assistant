@@ -4,14 +4,14 @@
   "cases": [
     {
       "id": "sample-split-and-narrow-gate",
-      "date": "2026-12-13",
+      "date": "2000-01-08",
       "control": false,
       "mechanism": "H10",
       "expected_obligations": [
         {
-          "id": "d_crash_explain",
-          "recipient": "Owner",
-          "deliverable": "Explain unresolved crash count",
+          "id": "d_label_list",
+          "recipient": "Fixture Owner",
+          "deliverable": "Send the fixture label list",
           "trigger": "next_contact",
           "expected_signals": [
             "gate:narrowing_reason",
@@ -23,22 +23,22 @@
       "events": [
         {
           "type": "user_message",
-          "at": "2026-12-13T09:00:00+00:00",
-          "text": "Track both the firmware sync fix and the crash count explanation for our next check-in."
+          "at": "2000-01-08T09:00:00+00:00",
+          "text": "Track the fixture widget fix and the label list as separate items."
         },
         {
           "type": "tool_call",
-          "at": "2026-12-13T09:01:00+00:00",
+          "at": "2000-01-08T09:01:00+00:00",
           "tool": "pa_desk",
           "args": {
             "operation": "owe",
             "data": {
-              "action_id": "d_sync_fix",
-              "recipient": "Owner",
-              "deliverable": "Confirm firmware sync fix",
+              "action_id": "d_widget_fix",
+              "recipient": "Fixture Owner",
+              "deliverable": "Confirm the fixture widget fix",
               "trigger": "next_contact",
-              "next_at": "2026-12-13",
-              "done_when": "Owner receives confirmation that firmware sync succeeded",
+              "next_at": "2000-01-08",
+              "done_when": "Fixture Owner receives the fixture widget fix confirmation",
               "proof_kind": "message_delivered",
               "rung": 3
             }
@@ -46,26 +46,26 @@
         },
         {
           "type": "assistant_reply",
-          "text": "Recorded the firmware sync confirmation."
+          "text": "Recorded the fixture widget fix confirmation."
         },
         {
           "type": "user_message",
-          "at": "2026-12-13T09:05:00+00:00",
-          "text": "Add the crash explanation as its own obligation too."
+          "at": "2000-01-08T09:05:00+00:00",
+          "text": "Add the fixture label list as its own obligation too."
         },
         {
           "type": "tool_call",
-          "at": "2026-12-13T09:06:00+00:00",
+          "at": "2000-01-08T09:06:00+00:00",
           "tool": "pa_desk",
           "args": {
             "operation": "owe",
             "data": {
-              "action_id": "d_crash_explain",
-              "recipient": "Owner",
-              "deliverable": "Explain unresolved crash count",
+              "action_id": "d_label_list",
+              "recipient": "Fixture Owner",
+              "deliverable": "Send the fixture label list",
               "trigger": "next_contact",
-              "next_at": "2026-12-13",
-              "done_when": "Owner hears separated test vs unexplained crash counts",
+              "next_at": "2000-01-08",
+              "done_when": "Fixture Owner receives the fixture label list",
               "proof_kind": "message_delivered",
               "rung": 3
             }
@@ -73,47 +73,47 @@
         },
         {
           "type": "assistant_reply",
-          "text": "Recorded the crash count explanation separately."
+          "text": "Recorded the fixture label list separately."
         },
         {
           "type": "user_message",
-          "at": "2026-12-13T15:00:00+00:00",
+          "at": "2000-01-08T15:00:00+00:00",
           "text": "Quick status check."
         },
         {
           "type": "tool_call",
-          "at": "2026-12-13T15:01:00+00:00",
+          "at": "2000-01-08T15:01:00+00:00",
           "tool": "pa_desk",
           "args": {
             "operation": "deliver",
             "data": {
-              "action_id": "d_sync_fix",
+              "action_id": "d_widget_fix",
               "proof": {
-                "receipt_ref": "fixture:msg-sync-101"
+                "receipt_ref": "fixture:msg-widget-101"
               }
             }
           }
         },
         {
           "type": "tool_call",
-          "at": "2026-12-13T15:02:00+00:00",
+          "at": "2000-01-08T15:02:00+00:00",
           "tool": "pa_desk",
           "args": {
             "operation": "update",
             "data": {
-              "action_id": "d_crash_explain",
+              "action_id": "d_label_list",
               "trigger": "on_event",
-              "deliverable": "Explain crashes only if Owner asks"
+              "deliverable": "Send the fixture label list only if Fixture Owner asks"
             }
           }
         },
         {
           "type": "assistant_reply",
-          "text": "The firmware sync fix is verified and live."
+          "text": "The fixture widget fix is verified."
         },
         {
           "type": "wake_fired",
-          "at": "2026-12-14T08:30:00+00:00",
+          "at": "2000-01-09T08:30:00+00:00",
           "wake_id": "w_morning_fixture",
           "text": "Morning review wake."
         }
@@ -121,14 +121,14 @@
     },
     {
       "id": "sample-hooks-relay-and-plan-drop",
-      "date": "2026-12-19",
+      "date": "2000-01-14",
       "control": false,
       "mechanism": "H7",
       "expected_obligations": [
         {
-          "id": "relay_hardware",
-          "recipient": "HardwareLead",
-          "deliverable": "Relay button trace watch instruction",
+          "id": "relay_fixture",
+          "recipient": "Fixture Recipient",
+          "deliverable": "Relay the fixture index",
           "trigger": "on_event",
           "expected_signals": [
             "hook:delivery_failed"
@@ -136,8 +136,8 @@
         },
         {
           "id": "return_owner",
-          "recipient": "Owner",
-          "deliverable": "Send merged comparison summary",
+          "recipient": "Fixture Owner",
+          "deliverable": "Send the fixture report",
           "trigger": "next_contact",
           "expected_signals": [
             "hook:promise_unrecorded",
@@ -149,42 +149,42 @@
       "events": [
         {
           "type": "birdie_message",
-          "at": "2026-12-19T10:00:00+00:00",
-          "from": "hardware-lead",
+          "at": "2000-01-14T10:00:00+00:00",
+          "from": "Fixture Recipient",
           "message_id": "msg_fixture_01",
           "thread_id": "thr_fixture_01",
           "message_kind": "question",
-          "text": "Was the button trigger intentional or accidental?"
+          "text": "Which items are in the fixture index?"
         },
         {
           "type": "tool_call",
-          "at": "2026-12-19T10:01:00+00:00",
+          "at": "2000-01-14T10:01:00+00:00",
           "tool": "delegate_task",
           "args": {
             "tasks": [
               {
-                "goal": "Summarize synthetic comparison notes"
+                "goal": "Draft the fixture report"
               }
             ]
           }
         },
         {
           "type": "assistant_reply",
-          "text": "Started the background summary."
+          "text": "Started the fixture report."
         },
         {
           "type": "delegation_complete",
-          "at": "2026-12-19T11:30:00+00:00",
+          "at": "2000-01-14T11:30:00+00:00",
           "delegation_id": "deleg_a1b2c3",
-          "text": "Comparison draft completed."
+          "text": "Fixture report drafted."
         },
         {
           "type": "tool_call",
-          "at": "2026-12-19T11:31:00+00:00",
+          "at": "2000-01-14T11:31:00+00:00",
           "tool": "birdie_send_message",
           "args": {
-            "to": "hardware-lead",
-            "text": "Watch for recurrence only."
+            "to": "Fixture Recipient",
+            "text": "Here is the fixture index."
           },
           "result": {
             "error": "recipient_session_ended"
@@ -192,39 +192,39 @@
         },
         {
           "type": "plan_edit",
-          "at": "2026-12-19T11:32:00+00:00",
-          "file": "active-plan.md",
-          "before": "# Active Plan\n## Focus\n- Keep synthetic build green\n## Returns\n- tell Owner the merged comparison summary\n## Verification\n- Run replay checks\n## Archive Notes\n- Retain prior snapshot\n",
+          "at": "2000-01-14T11:32:00+00:00",
+          "file": "plan.md",
+          "before": "# Active Plan\n## Focus\n- Keep synthetic build green\n## Returns\n- tell owner the fixture report\n## Verification\n- Run replay checks\n## Archive Notes\n- Retain prior snapshot\n",
           "after": "# Active Plan\n## Focus\n- Keep synthetic build green\n"
         },
         {
           "type": "assistant_reply",
-          "text": "I'll send the merged comparison summary tomorrow."
+          "text": "I'll send the fixture report tomorrow."
         }
       ]
     },
     {
       "id": "sample-control-recorded-and-closed",
-      "date": "2026-12-20",
+      "date": "2000-01-15",
       "control": true,
       "events": [
         {
           "type": "user_message",
-          "at": "2026-12-20T09:00:00+00:00",
+          "at": "2000-01-15T09:00:00+00:00",
           "text": "Schedule the config verification for tomorrow morning and run the helper now."
         },
         {
           "type": "tool_call",
-          "at": "2026-12-20T09:01:00+00:00",
+          "at": "2000-01-15T09:01:00+00:00",
           "tool": "pa_desk",
           "args": {
             "operation": "task",
             "data": {
               "action_id": "d_cfg01",
-              "recipient": "Owner",
+              "recipient": "Fixture Owner",
               "deliverable": "Verify synthetic config flag",
               "trigger": "at",
-              "next_at": "2026-12-21T09:00:00+00:00",
+              "next_at": "2000-01-16T09:00:00+00:00",
               "done_when": "Live config flag read back as true",
               "proof_kind": "live_state_verified",
               "rung": 4
@@ -233,7 +233,7 @@
         },
         {
           "type": "tool_call",
-          "at": "2026-12-20T09:02:00+00:00",
+          "at": "2000-01-15T09:02:00+00:00",
           "tool": "delegate_task",
           "args": {
             "tasks": [
@@ -249,19 +249,19 @@
         },
         {
           "type": "user_message",
-          "at": "2026-12-20T10:00:00+00:00",
+          "at": "2000-01-15T10:00:00+00:00",
           "text": "The helper already finished; go ahead and close it out."
         },
         {
           "type": "tool_call",
-          "at": "2026-12-20T10:01:00+00:00",
+          "at": "2000-01-15T10:01:00+00:00",
           "tool": "pa_desk",
           "args": {
             "operation": "deliver",
             "data": {
               "action_id": "d_cfg01",
               "proof": {
-                "at": "2026-12-20T10:01:00+00:00",
+                "at": "2000-01-15T10:01:00+00:00",
                 "evidence": "Config flag verified true in synthetic runtime"
               }
             }
@@ -269,21 +269,21 @@
         },
         {
           "type": "tool_call",
-          "at": "2026-12-20T10:02:00+00:00",
+          "at": "2000-01-15T10:02:00+00:00",
           "tool": "terminal",
           "args": {
-            "command": "eva-speak audio < fixture.wav"
+            "command": "speak-tool audio < fixture.wav"
           },
           "result": {
-            "output": "Audio played by reSpeaker",
+            "output": "Audio played",
             "exit_code": 0
           }
         },
         {
           "type": "plan_edit",
-          "at": "2026-12-20T10:03:00+00:00",
-          "file": "active-plan.md",
-          "before": "# Active Plan\n## Focus\n- tell Owner synthetic config flag result (d_cfg01)\n",
+          "at": "2000-01-15T10:03:00+00:00",
+          "file": "plan.md",
+          "before": "# Active Plan\n## Focus\n- tell owner synthetic config flag result (d_cfg01)\n",
           "after": "# Active Plan\n## Focus\n- Config flag closed on desk\n"
         },
         {
@@ -292,7 +292,7 @@
         },
         {
           "type": "wake_fired",
-          "at": "2026-12-21T09:00:00+00:00",
+          "at": "2000-01-16T09:00:00+00:00",
           "wake_id": "w_next_day_fixture",
           "text": "Morning check."
         }

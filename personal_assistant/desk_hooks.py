@@ -12,7 +12,7 @@ Hooks:
 - inbox capture (pre_llm_call): Birdie messages and helper/background completions in the turn.
 - promise check (pre_llm_call): the previous reply promised something and nothing was recorded.
 - dispatch gate (pre_tool_call): helpers/background agents launched without a desk id.
-- delivery check (post_tool_call): failed Birdie sends, TTS or eva-speak plays.
+- delivery check (post_tool_call): failed Birdie sends, TTS or configured delivery commands.
 - plan guard (pre/post_tool_call): plan rewrites that lose sections or owed "tell <owner>" lines
   (owner names from config desk.owner_names, plus generic "owner"/"user").
 """
@@ -23,6 +23,7 @@ import json
 import re
 import threading
 import time
+from functools import wraps
 from pathlib import Path
 from typing import Any, Callable
 
@@ -32,14 +33,33 @@ BIRDIE_RE = re.compile(r"<birdie-message\b([^>]*)>", re.I)
 ATTR_RE = re.compile(r'(\w+)="([^"]*)"')
 DELEG_RE = re.compile(r"ASYNC DELEGATION BATCH COMPLETE\W+(deleg_[0-9a-f]+)", re.I)
 PROC_RE = re.compile(r"Background process (proc_[0-9a-f]+) (completed|exited)[^\n]*?(?:exit code (-?\d+))?", re.I)
-DESK_ID_RE = re.compile(r"\b(?:desk[:_ ]id[:=\s]*|desk:)([A-Za-z0-9_.-]{3,})|\b(d_[a-z0-9]{4,})\b", re.I)
+DESK_ID_RE = re.compile(r"\b(?:desk[:_ ]id[:=\s]*|desk:)((?:pa:desk:)?[A-Za-z0-9_.-]{3,})|\b(d_[a-z0-9]{4,})\b", re.I)
 PROMISE_RE = re.compile(
     r"\b(I'll|I will|I'm going to|tomorrow|later tonight|after (?:the|that|this)|"
     r"next (?:time|step)|I owe you|I'll (?:tell|check|send|ask|bring))\b", re.I)
 RECORD_TOOLS = {"pa", "pa_desk", "pulse"}  # PR A names the desk tool pa_desk ("desk" is HeartBeat's view)
-DISPATCH_CMD_RE = re.compile(r"\b(codex\s+exec|agy\s+-p|claude\s+-p)\b")
+SHELL_QUOTED = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.)"""
+# Skip quoted text and comments when looking for command separators.
+DISPATCH_CMD_RE = re.compile(
+    rf"""\A(?:(?:{SHELL_QUOTED}|[^'"\\#]|(?<=[^\s;&|()])#|(?<![^\s;&|()])#[^\n]*(?=\n|\Z))*?"""
+    r"(?:;|&&|(?<!>)\|\|?|\())?\s*"
+    rf"""(?:(?:nohup|exec)\s+|env\s+(?:[A-Za-z_]\w*=(?:{SHELL_QUOTED}|[^\s;|&()'"\\])*\s+)+)*"""
+    r"(?:codex\s+exec|(?:agy|claude)\s+-p)(?=$|[\s;|&()<>])"
+)
 OWED_ID_RE = re.compile(r"\b(pa:[\w-]+|d_[a-z0-9]{4,}|ask-owner-[\w-]+|ask-[a-z]+-[\w-]+)\b")
 DEFAULT_OWNER_NAMES = ("the owner", "owner", "the user", "user")
+DEFAULT_DELIVERY_TOOLS = ("speak-tool",)
+
+
+def _fail_open(hook: Callable) -> Callable:
+    @wraps(hook)
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return hook(*args, **kwargs)
+        except Exception:
+            return None
+
+    return wrapped
 
 
 def owed_line_re(names) -> re.Pattern:
@@ -76,7 +96,7 @@ class DeskHooks:
         self.log_path = self.data_dir / "desk-shadow.jsonl"
         self.history_dir = self.data_dir / "plan-history"
         self.plans_dir = Path(plans_dir) if plans_dir else self.root / "workspace" / ".hermes" / "plans"
-        self._pending: dict[str, Path] = {}
+        self._pending: dict[str, str] = {}
         self._lock = threading.Lock()
 
     # ---- config / logging -------------------------------------------------
@@ -94,19 +114,26 @@ class DeskHooks:
         return mode if mode in MODES else "off"
 
     def log(self, event: str, **fields: Any) -> None:
-        record = {"at": _now(), "mode": self.mode, "event": event, **fields}
         try:
+            record = {"at": _now(), "mode": self.mode, "event": event, **fields}
+            for name, value in record.items():
+                if isinstance(value, str):
+                    record[name] = value[:4000]
+                elif isinstance(value, list):
+                    record[name] = [item[:4000] if isinstance(item, str) else item for item in value]
             with self._lock:
                 self.data_dir.mkdir(parents=True, exist_ok=True)
                 with self.log_path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(record, ensure_ascii=False)[:4000] + "\n")
-        except OSError:
+                    fh.write(json.dumps(record, allow_nan=False) + "\n")
+        except Exception:
             pass
 
     # ---- pre_llm_call: inbox capture + promise check ----------------------
+    @_fail_open
     def on_pre_llm_call(self, session_id: str = "", user_message: Any = "",
                         conversation_history: Any = None, **_: Any) -> dict[str, str] | None:
-        if self.mode == "off":
+        mode = self.mode
+        if mode == "off":
             return None
         text = _text(user_message)
         for attrs in BIRDIE_RE.findall(text):
@@ -120,15 +147,17 @@ class DeskHooks:
             self.log("inbox_capture", source="background", key=proc, state=state.lower(),
                      exit_code=code or None, would="upsert linked task row")
         warning = self._promise_check(conversation_history)
-        if warning and self.mode == "enforce":
+        if warning and mode == "enforce":
             return {"context": warning}
         return None
 
     def _promise_check(self, history: Any) -> str | None:
         if not isinstance(history, list) or not history:
             return None
-        # The previous turn: everything after the last user message before the newest one.
+        # The host may already have appended the incoming user message.
         msgs = [m for m in history if isinstance(m, dict)]
+        while msgs and msgs[-1].get("role") == "user":
+            msgs.pop()
         user_idx = [i for i, m in enumerate(msgs) if m.get("role") == "user"]
         start = user_idx[-1] + 1 if user_idx else 0
         turn = msgs[start:]
@@ -152,8 +181,7 @@ class DeskHooks:
         if recorded:
             return None
         if asks and not promises:
-            # Log-only, even in enforce: an independent re-score found ~3-6 false surfaces/day (the owner
-            # usually answers on the very next turn, which this hook cannot see yet).
+            # The incoming turn may already answer the question.
             self.log("ask_unrecorded", questions=asks[:4], would="create ask row (owner reply pending)")
             return None
         self.log("promise_unrecorded", phrases=promises[:6], excerpt=final[:240])
@@ -161,24 +189,32 @@ class DeskHooks:
                 ") but no desk row or wake changed that turn. Record it or say it's dropped.")
 
     # ---- pre_tool_call: dispatch gate + plan guard (before) ----------------
+    @_fail_open
     def on_pre_tool_call(self, tool_name: str = "", args: Any = None, **kwargs: Any) -> dict[str, str] | None:
-        if self.mode == "off":
+        mode = self.mode
+        if mode == "off":
             return None
         args = args if isinstance(args, dict) else {}
         verdict = None
-        if self._is_dispatch(tool_name, args) and not self._has_desk_id(args):
-            self.log("dispatch_unregistered", tool=tool_name, summary=self._dispatch_summary(tool_name, args))
-            if self.mode == "enforce":
-                verdict = {"action": "block", "message": "Desk: register this helper first (desk task ... -> desk_id), "
-                                                          "then include 'desk:<id>' in its goal or command."}
-        if tool_name == "pulse" and str(args.get("action", "")) in ("cancel", "pause", "off") \
-                and "pa:" not in json.dumps(args, ensure_ascii=False):
-            self.log("wake_change_untracked", action=args.get("action"), wake_id=args.get("id") or args.get("wake_id"),
-                     reason=str(args.get("reason", ""))[:160],
-                     would="confirm no open desk row/promise depends on this wake before it stops")
-        path = self._plan_path(tool_name, args)
-        if path is not None:
-            self._save_before(path, kwargs.get("tool_call_id") or str(path))
+        unregistered = self._is_dispatch(tool_name, args) and not self._has_desk_id(args)
+        if unregistered and mode == "enforce":
+            desk = self.get_config("desk", {})
+            if isinstance(desk, dict) and desk.get("enabled") is True:
+                verdict = {"action": "block", "message": "Desk: register this helper with pa_desk operation task, "
+                           "then include desk:<action_id> (the returned pa:desk:… id) in the launch."}
+        try:
+            if unregistered:
+                self.log("dispatch_unregistered", tool=tool_name, summary=self._dispatch_summary(tool_name, args))
+            if tool_name == "pulse" and str(args.get("action", "")) in ("cancel", "pause", "off") \
+                    and "pa:" not in json.dumps(args, ensure_ascii=False):
+                self.log("wake_change_untracked", action=args.get("action"), wake_id=args.get("id") or args.get("wake_id"),
+                         reason=str(args.get("reason", ""))[:160],
+                         would="confirm no open desk row/promise depends on this wake before it stops")
+            path = self._plan_path(tool_name, args)
+            if path is not None:
+                self._save_before(path, kwargs.get("tool_call_id") or str(path))
+        except Exception:
+            pass
         return verdict
 
     def _is_dispatch(self, tool_name: str, args: dict) -> bool:
@@ -197,10 +233,12 @@ class DeskHooks:
         if tool_name == "terminal":
             return str(args.get("command", ""))[:160]
         tasks = args.get("tasks") or []
-        goal = tasks[0].get("goal", "") if tasks and isinstance(tasks[0], dict) else args.get("message", "")
+        goal = (tasks[0].get("goal", "") if isinstance(tasks, (list, tuple)) and tasks
+                and isinstance(tasks[0], dict) else args.get("message", ""))
         return str(goal)[:160]
 
     # ---- post_tool_call: delivery check + plan guard (after) ---------------
+    @_fail_open
     def on_post_tool_call(self, tool_name: str = "", args: Any = None, result: Any = None, **kwargs: Any) -> None:
         if self.mode == "off":
             return None
@@ -218,7 +256,13 @@ class DeskHooks:
             return True
         if tool_name == "pulse" and "pa:" in json.dumps(args, ensure_ascii=False):
             return True  # the wake pa_desk asked for: a failed create/cancel leaves the row without its clock
-        return tool_name == "terminal" and "eva-speak" in str(args.get("command", ""))
+        if tool_name != "terminal":
+            return False
+        desk = self.get_config("desk", {})
+        names = desk.get("delivery_tools") if isinstance(desk, dict) else None
+        names = names if isinstance(names, (list, tuple)) else DEFAULT_DELIVERY_TOOLS
+        command = str(args.get("command", ""))
+        return any(isinstance(name, str) and name and name in command for name in names)
 
     @staticmethod
     def _failed(result: Any) -> bool:
@@ -254,47 +298,49 @@ class DeskHooks:
         return path if path.suffix == ".md" else None
 
     def _save_before(self, path: Path, key: str) -> None:
-        try:
-            before = path.read_text(encoding="utf-8") if path.exists() else ""
-        except OSError:
-            return
+        before = path.read_text(encoding="utf-8") if path.exists() else ""
+        with self._lock:
+            self._pending[key] = before
+
+    def _archive_before(self, path: Path, before: str) -> Path:
         digest = hashlib.sha256(before.encode()).hexdigest()[:12]
         folder = self.history_dir / path.name
-        try:
+        with self._lock:
             folder.mkdir(parents=True, exist_ok=True)
             copy = folder / f"{time.strftime('%Y%m%dT%H%M%S')}-{digest}.md"
             if not copy.exists():
                 copy.write_text(before, encoding="utf-8")
-            self._pending[key] = copy
-        except OSError:
-            pass
+        return copy
 
     def _compare_after(self, path: Path, key: str) -> None:
-        copy = self._pending.pop(key, None)
-        if copy is None:
+        with self._lock:
+            before = self._pending.pop(key, None)
+        if before is None:
             return
-        try:
-            before = copy.read_text(encoding="utf-8")
-            after = path.read_text(encoding="utf-8") if path.exists() else ""
-        except OSError:
-            return
+        after = path.read_text(encoding="utf-8") if path.exists() else ""
         lost = sorted(_sections(before) - _sections(after))
-        shrink = len(before.encode()) - len(after.encode())
-        if len(lost) >= 3 or (shrink >= 5000 and shrink >= 0.10 * max(len(before.encode()), 1)):
-            self.log("plan_shrunk", file=path.name, lost_sections=lost[:10], shrink_bytes=shrink,
-                     before_copy=str(copy))
-        after_text = after
+        before_bytes, after_bytes = len(before.encode()), len(after.encode())
+        shrink = before_bytes - after_bytes
+        shrunk = len(lost) >= 3 or (shrink >= 5000 and shrink >= 0.10 * max(before_bytes, 1))
         owed_re = owed_line_re(self.owner_names)
         dropped = [line.strip()[:200] for line in before.splitlines()
-                   if owed_re.search(line) and line.strip() and line.strip() not in after_text]
+                   if owed_re.search(line) and line.strip() and line.strip() not in after]
         unlinked = [line for line in dropped if not OWED_ID_RE.search(line)]
+        if not (shrunk or unlinked or after_bytes > SOFT_PLAN_BYTES):
+            return
+        copy = self._archive_before(path, before)
+        if shrunk:
+            self.log("plan_shrunk", file=path.name, lost_sections=lost[:10], shrink_bytes=shrink,
+                     before_copy=str(copy))
         if unlinked:
             self.log("owed_line_dropped", file=path.name, lines=unlinked[:8], before_copy=str(copy),
                      would="block: owed return removed without a desk id")
-        if len(after.encode()) > SOFT_PLAN_BYTES:
-            self.log("plan_over_budget", file=path.name, bytes=len(after.encode()), would="archive plan, start next file")
+        if after_bytes > SOFT_PLAN_BYTES:
+            self.log("plan_over_budget", file=path.name, bytes=after_bytes,
+                     before_copy=str(copy), would="archive plan, start next file")
 
     # ---- post_compaction --------------------------------------------------------
+    @_fail_open
     def on_post_compaction(self, session_id: str = "", kind: str = "", **_: Any) -> None:
         if self.mode == "off":
             return None
