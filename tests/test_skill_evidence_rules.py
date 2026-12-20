@@ -71,5 +71,6 @@ def test_grab_iphone_lane_keeps_its_safety_rules():
                  "The owner's saved preferences and limits do not replace this ask",
                  "The request's status is then unknown", "Do not tap the **Book** button shown there",
                  "Never for a binding control", "If the basket already holds items you did not add, stop and ask",
-                 "use it only if the owner says so", "Never unlock the phone"):
+                 "use it only if the owner says so", "Call `action_result` on the same action",
+                 "Never resubmit an unknown result", "Never unlock the phone"):
         assert rule in page

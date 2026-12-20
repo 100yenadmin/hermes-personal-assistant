@@ -9,7 +9,7 @@ The owner's own choices (car class, delivery speed, budgets, usual items, saved 
 ## Before any tap
 
 - The phone must be unlocked with screen sharing on. If the mirrored phone is black or locked, capture once more. If it is still black or locked, stop and ask the owner to unlock it or reconnect. Never unlock the phone, type a passcode or change settings.
-- The phone locks itself after a few idle minutes, so keep moving and do not pause between steps to investigate.
+- The phone locks itself after a few idle minutes, so keep moving and do not pause between steps to investigate. If it locked while you waited for the owner's yes, ask the owner to unlock it, then re-read the screen before the binding tap.
 - Find the window with `computer_use(action="list_windows")`. The Mac window is titled **Sightless**. **Device View** is a section inside it, not necessarily a separate window. Take the window's `pid` and `window_id` fresh each session.
 - See the phone with `computer_use(action="capture", pid=..., window_id=..., mode="vision")`. The accessibility tree describes Mac controls, not the phone. Tap the phone with pixel coordinates read from a fresh vision capture.
 - A green status in the Sightless header does not prove the phone image is live. Read the phone pixels themselves.
@@ -35,7 +35,7 @@ The owner's own choices (car class, delivery speed, budgets, usual items, saved 
 6. **Ask before the binding tap**, using the skill's final confirmation summary: the exact ride class or items, the pickup and destination or the delivery address alias, the ETA, the all-in total (fees, tip and discount included; for a fare range, its top) and the masked payment descriptor. Say whether the total fits the owner's saved budget. Record the summary with `action_prepare` before asking, and follow `travel-approval-packet`'s website-control path: `action_confirm` with the owner's yes, then `action_claim` right before the one tap.
    - The owner's saved preferences and limits do not replace this ask. Every Grab ride or order gets one short yes first, even when a saved note says it is fine without asking. A general approval to use `computer_use` is never approval for a ride or an order.
 7. **Tap the binding control once**: the class's **Book** button, **Search N ride types**, or the order button. A web guide calls the order button **Place Order**; if the live button reads otherwise, stop and ask. Then capture, and capture again if the screen is still loading. Never tap it a second time. If the result is unclear, check **Activity** before anything else, and ask before any new attempt.
-8. **Verify and record.** Read the provider's own status: searching, driver assigned, or order placed with its ETA. Record that status, or the place where you stopped, in `travel-ledger` before reporting.
+8. **Verify and record.** After the tap, read back Grab's own status: searching, driver assigned, or order placed with its ETA. Call `action_result` on the same action with confirmed, failed or unknown and safe provider evidence, and record the status, or the place where you stopped, in `travel-ledger` before reporting. Never resubmit an unknown result.
 9. When done, leave Grab on its home screen and tell the owner, so they can stop screen sharing.
 
 ## Screen map
