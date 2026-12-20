@@ -88,6 +88,10 @@ def _time(data, field, *, timestamp=False):
     return value
 
 
+def _valid_rung(value):
+    return type(value) is int and 0 <= value <= 5
+
+
 def _row_changes(data, *, create=False):
     if create:
         for field in ("recipient", "deliverable", "trigger", "done_when", "proof_kind", "next_at"):
@@ -105,7 +109,7 @@ def _row_changes(data, *, create=False):
         elif field == "next_at":
             value = _time(data, field)
         elif field == "rung":
-            if type(value) is not int or not 0 <= value <= 5:
+            if not _valid_rung(value):
                 raise DeskError(field, "expected an integer from 0 to 5")
         elif field == "tags":
             if not isinstance(value, list) or any(not isinstance(tag, str) or not tag.strip() for tag in value):
@@ -136,11 +140,12 @@ def _confirmation(root, kind, proof, at):
             return {"by": "agent", "at": at, "evidence": path, "path": path}
         if not url:
             try:
-                (root / path).resolve(strict=True).relative_to(root)
+                relative = (root / path).resolve(strict=True).relative_to(root)
             except (OSError, RuntimeError, ValueError):
                 pass
             else:
-                return {"by": "agent", "at": at, "evidence": path, "path": path}
+                if relative.parts:
+                    return {"by": "agent", "at": at, "evidence": path, "path": path}
         raise DeskError("path", "expected an existing path under the profile or an HTTP(S) URL")
     raise DeskError("proof_kind", "row needs a declared proof kind")
 
@@ -243,22 +248,32 @@ def _line(row):
 
 def _open_markdown(rows):
     groups = defaultdict(list)
+    unplaced = 0
     for row in rows:
-        if row["state"] == "open":
-            key = "needs_triage" if row["needs_triage"] else row["fields"].get("rung", 5)
-            groups[key].append(row)
+        if row["state"] != "open":
+            continue
+        rung = row["fields"].get("rung", 5)
+        if row["needs_triage"]:
+            groups["needs_triage"].append(row)
+        elif _valid_rung(rung):
+            groups[rung].append(row)
+        else:
+            unplaced += 1
     result = bytearray(b"# Desk\n")
-    remaining = sum(map(len, groups.values()))
+    remaining = unplaced + sum(map(len, groups.values()))
+    note_suffix = "" if unplaced else " at the 40 KB cap"
     for group in (*range(6), "needs_triage"):
         heading = f"\n## {'Rung ' + str(group) if isinstance(group, int) else group}\n"
         for row in groups[group]:
             entry = (heading + _line(row)).encode()
-            note = f"\n{remaining} row(s) left out at the 40 KB cap.\n".encode()
+            note = f"\n{remaining} row(s) left out{note_suffix}.\n".encode()
             if len(result) + len(entry) + (len(note) if remaining > 1 else 0) > CAP:
                 return bytes(result + note)
             result.extend(entry)
             heading = ""
             remaining -= 1
+    if remaining:
+        result.extend(f"\n{remaining} row(s) left out.\n".encode())
     return bytes(result)
 
 
@@ -321,9 +336,15 @@ def dispatch(profile_root, args, *, config=None):
             legacy._validate_existing_path(ledger.root, output / "DESK.md", label="desk output directory")
             if status in {"completed", "cancelled"}:
                 legacy._validate_existing_path(ledger.root, _archive_path(output, at), label="desk output directory")
+            if wake is not None and "cancel" in wake:
+                fields["wake"] = None
             row = ledger.put("action", identity, loop_fields(fields), action_type="commitment", status=status)
-            _render(ledger.root, output, list(_rows(ledger)))
-        return {"ok": True, **row, **({"wake": wake} if wake is not None else {})}
+            result = {"ok": True, **row, **({"wake": wake} if wake is not None else {})}
+            try:
+                _render(ledger.root, output, list(_rows(ledger)))
+            except Exception:
+                result["render_error"] = "could not render the profile desk"
+        return result
     except DeskError as exc:
         return error(exc.field, str(exc))
     except (OSError, RuntimeError, ValueError):

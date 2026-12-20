@@ -351,7 +351,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         if prior.get("desk") is True:
             locked = {"loop_kind", "counterparty", "deliverable", "trigger", "chase_at", "done_when",
                       "proof_kind", "status", "confirmation", "loop_cancelled", "parked", "history",
-                      "desk", "next_actor", "wake"}
+                      "desk", "next_actor", "wake", "rung"}
             if (not isinstance(fields, dict)
                     or any(fields[key] != prior.get(key) for key in locked & fields.keys())
                     or locked.intersection(data.get("remove") or ())
@@ -396,6 +396,8 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         store.cancel_governed(identity, at=data.get("at"))
         return ledger.get("action", identity)
     if op == "action_prepare":
+        if existing and existing["fields"].get("desk") is True:
+            raise ValueError("desk rows close through pa_desk")
         trip_id = data.get("trip_id")
         # The link must name a stored trip: booking follow-through later refuses any other (#273).
         if trip_id is not None and (not isinstance(trip_id, str) or not ledger.get("trip", trip_id)):

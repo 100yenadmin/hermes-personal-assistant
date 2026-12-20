@@ -82,6 +82,7 @@ def test_two_promises_close_independently_and_narrow_with_history(call):
     ("owner_confirmed", {"quote": "Fixture confirmed"}, "at"),
     ("owner_confirmed", {"quote": "x" * 501, "at": EVAL}, "quote"),
     ("artifact", {}, "path"),
+    ("artifact", {"path": "."}, "path"),
     ("artifact", {"path": "../outside"}, "path"),
     ("artifact", {"path": "https://"}, "path"),
 ])
@@ -108,6 +109,12 @@ def test_valid_proof_is_stored(tmp_path, call, kind, proof, retained, value):
     assert action["fields"]["confirmation"][retained] == value
 
 
+def test_artifact_refuses_path_resolving_to_profile_root(tmp_path, call):
+    (tmp_path / "root-link").symlink_to(tmp_path, target_is_directory=True)
+    row = create(call, proof_kind="artifact")
+    reject(call("deliver", action_id=row["action_id"], proof={"path": "root-link"}), "path")
+
+
 def test_artifact_refuses_symlink_outside_profile(tmp_path, call):
     profile = tmp_path / "profile"
     profile.mkdir()
@@ -132,6 +139,17 @@ def test_date_atomicity_and_park_gates(call):
     row = create(call)
     reject(call("update", action_id=row["action_id"], next_at=None), "next_at")
     reject(call("park", action_id=row["action_id"], state="optional"), "reason")
+
+
+@pytest.mark.parametrize("rung", [-1, 6, True, 2.0, "2", None])
+def test_rung_validation_on_create_and_update(call, rung):
+    reject(create(call, rung=rung), "rung")
+    row = create(call, rung=0)
+    identity = row["action_id"]
+    reject(call("update", action_id=identity, rung=rung), "rung")
+    assert call("list")["rows"][0]["fields"]["rung"] == 0
+    updated = call("update", action_id=identity, rung=5)
+    assert updated["ok"] and updated["fields"]["rung"] == 5
 
 
 @pytest.mark.parametrize(("kind", "loop_kind", "actor"), [
@@ -169,7 +187,7 @@ def test_core_readers_include_desk_rows(tmp_path, monkeypatch, call, kind, loop_
     ("confirmation", {"by": "agent", "at": EVAL, "evidence": "Fixture"}),
     ("loop_cancelled", {"by": "agent", "at": EVAL}),
     ("parked", {"state": "optional", "at": EVAL, "reason": "Fixture"}),
-    ("history", [{"reason": "Fixture"}]), ("desk", False),
+    ("history", [{"reason": "Fixture"}]), ("desk", False), ("rung", 2),
 ])
 def test_action_upsert_blocks_each_desk_gate(tmp_path, call, field, value):
     row = create(call)
@@ -180,7 +198,7 @@ def test_action_upsert_blocks_each_desk_gate(tmp_path, call, field, value):
 
 def test_action_upsert_column_removal_and_legacy_triage(tmp_path, call):
     row = create(call)
-    for mutation in ({"status": "cancelled"}, {"remove": ["chase_at"]}):
+    for mutation in ({"status": "cancelled"}, {"remove": ["chase_at"]}, {"remove": ["rung"]}):
         with pytest.raises(ValueError, match="^use pa_desk$"):
             pa(tmp_path, {"operation": "action_upsert", "data": {"action_id": row["action_id"], **mutation}})
     fields = {"loop_kind": "our_promise", "counterparty": "Fixture Recipient", "chase_at": NEXT}
@@ -191,6 +209,18 @@ def test_action_upsert_column_removal_and_legacy_triage(tmp_path, call):
     indexed = {item["action_id"]: item for item in call("list", state="all")["rows"]}
     assert indexed["fixture:legacy-loop"]["needs_triage"]
     assert not indexed[row["action_id"]]["needs_triage"]
+
+
+@pytest.mark.parametrize("prepare_options", [{}, {"enforcement_profile": "exact_action"}])
+def test_action_prepare_refuses_desk_rows(tmp_path, call, prepare_options):
+    row = create(call)
+    identity = row["action_id"]
+    data = {"action_id": identity, "summary": {"provider": "fixture", "final_action": "Fixture action"},
+            **prepare_options}
+    with pytest.raises(ValueError, match="^desk rows close through pa_desk$"):
+        pa(tmp_path, {"operation": "action_prepare", "data": data})
+    assert Ledger(tmp_path, read_only=True).get("action", identity) == {k: v for k, v in row.items()
+                                                                       if k not in {"ok", "wake"}}
 
 
 def test_wake_create_move_receipt_cancel_and_resume(tmp_path, call):
@@ -209,15 +239,19 @@ def test_wake_create_move_receipt_cancel_and_resume(tmp_path, call):
     moved = call("update", action_id=identity, next_at=moved_date)["wake"]
     assert moved["cancel"] == "fixture-wake-1"
     assert moved["create"]["trigger"]["at"] == moved_date
+    assert ledger.get("action", identity)["fields"].get("wake") is None
     call("wake_receipt", action_id=identity, wake_id="fixture-wake-2")
     assert call("park", action_id=identity, state="optional", reason="Fixture paused")["wake"] == {
         "cancel": "fixture-wake-2",
     }
+    assert ledger.get("action", identity)["fields"].get("wake") is None
     resumed = call("park", action_id=identity, next_at=moved_date, reason="Fixture resumed")
+    assert resumed["wake"]["cancel"] is None
     assert resumed["wake"]["create"]["trigger"]["at"] == moved_date
     call("wake_receipt", action_id=identity, wake_id="fixture-wake-3")
     result = call("deliver", action_id=identity, proof={"receipt_ref": "fixture:sent"})
     assert result["wake"] == {"cancel": "fixture-wake-3"}
+    assert ledger.get("action", identity)["fields"].get("wake") is None
 
 
 def test_renderer_priority_cap_and_triage(tmp_path, call):
@@ -237,6 +271,33 @@ def test_renderer_priority_cap_and_triage(tmp_path, call):
     assert "left out" in content
     assert first["action_id"] in content and latter["action_id"] in content
     assert "fixture:triage" not in content
+
+
+def test_renderer_counts_unplaceable_rows(tmp_path, call):
+    ledger = Ledger(tmp_path)
+    for index, rung in enumerate([6, "2", True, 2.0, []]):
+        ledger.put("action", f"fixture:invalid-rung:{index}", {"desk": True, "loop_kind": "task", "rung": rung})
+    row = create(call, rung=2)
+    content = (tmp_path / "exports/desk/DESK.md").read_text(encoding="utf-8")
+    assert "5 row(s) left out" in content
+    assert row["action_id"] in content
+    assert "fixture:invalid-rung:" not in content
+
+
+def test_render_failure_returns_saved_row_and_wake(tmp_path, monkeypatch, call):
+    first = create(call)
+    call("deliver", action_id=first["action_id"], proof={"receipt_ref": "fixture:sent"})
+    archive = tmp_path / "exports/desk/DESK-archive-2026-12.md"
+    archive.chmod(0o666)
+    monkeypatch.setattr(desk, "now", lambda: "2027-01-01T10:00:00+00:00")
+    result = create(call, next_at="2027-01-02T10:00:00+00:00")
+    assert result["ok"] and 0 < len(result["render_error"]) < 300
+    assert result["wake"]["cancel"] is None
+    assert result["wake"]["create"]["trigger"]["at"] == "2027-01-02T10:00:00+00:00"
+    ledger = Ledger(tmp_path, read_only=True)
+    [saved] = [row for row in ledger.list("action") if row["status"] == "pending"]
+    assert saved["action_id"] == result["action_id"]
+    assert saved["fields"] == result["fields"]
 
 
 def test_renderer_archive_roll_and_atomic_replace(tmp_path, monkeypatch, call):
@@ -266,6 +327,7 @@ def test_renderer_archive_roll_and_atomic_replace(tmp_path, monkeypatch, call):
     dropped = call("park", action_id=second["action_id"], state="dropped", reason="Fixture stopped")
     assert dropped["fields"]["loop_cancelled"]["at"].startswith("2027-01")
     assert dropped["wake"] == {"cancel": "fixture-wake-january"}
+    assert Ledger(tmp_path, read_only=True).get("action", second["action_id"])["fields"].get("wake") is None
     assert december.read_text(encoding="utf-8").count(identity) == 1
     january = output / "DESK-archive-2027-01.md"
     assert january.read_text(encoding="utf-8").count(second["action_id"]) == 1
