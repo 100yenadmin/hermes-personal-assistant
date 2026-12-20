@@ -112,6 +112,26 @@ def test_record_rejects_invalid_limits(tmp_path, owner, limits, error):
         record(tmp_path, owner, **limits)
 
 
+def test_record_consumes_owner_message_only_on_success(tmp_path, owner):
+    hook(tmp_path, owner, QUOTE.upper())
+    with pytest.raises(ValueError, match="daily_cap"):
+        record(tmp_path, owner, daily_cap=0)
+    assert record(tmp_path, owner)["status"] == "pending"
+    with pytest.raises(ValueError, match="quote must come from the owner's message in this turn"):
+        record(tmp_path, owner)
+
+
+def test_activate_can_reuse_owner_message_after_refusal(tmp_path, owner):
+    hook(tmp_path, owner, QUOTE)
+    pending = record(tmp_path, owner)
+    hook(tmp_path, owner, "Yes")
+    with pytest.raises(ValueError, match="not pending"):
+        activate(tmp_path, owner, "fixture-missing", confirmation="yes")
+    with pytest.raises(ValueError, match="later turn"):
+        activate(tmp_path, owner, pending["approval_id"], confirmation="no")
+    assert activate(tmp_path, owner, pending["approval_id"], confirmation="yes")["status"] == "active"
+
+
 def test_record_readback_and_later_activation(tmp_path, owner):
     hook(tmp_path, owner, "Unstored preface. You can book\n within these limits without asking. Yes")
     pending = record(tmp_path, owner)
@@ -185,6 +205,23 @@ def test_revoke_id_and_category_without_message(tmp_path, owner):
 
 def confirm(root, approval_id, summary=RIDE, *, action_id="fixture-action"):
     return operation(root, "action_confirm", action_id=action_id, summary=summary, standing_approval_id=approval_id)
+
+
+def test_decimals_use_fixed_point_in_readback_and_storage(tmp_path, owner):
+    hook(tmp_path, owner, QUOTE)
+    pending = record(tmp_path, owner, max_total="1E+3", max_distance_km="999.50")
+    assert "1000 XTS" in pending["readback"] and "999.50 km" in pending["readback"]
+    stored = approval(tmp_path, owner, "list")[0]
+    assert (stored["max_total"], stored["max_distance_km"]) == ("1000", "999.50")
+    hook(tmp_path, owner, "Yes")
+    activate(tmp_path, owner, pending["approval_id"])
+    ledger = Ledger(tmp_path)
+    summary = {**RIDE, "total": "1E+3"}
+    ledger.prepare("fixture-action", summary)
+    confirm(tmp_path, pending["approval_id"], summary)
+    with ledger.connect() as conn:
+        use = conn.execute("select total from pa_standing_approval_uses").fetchone()
+    assert use["total"] == "1000"
 
 
 @pytest.mark.parametrize("summary", [RIDE, FOOD], ids=["ride", "food"])
@@ -276,7 +313,7 @@ def test_same_category_in_flight_blocks_standing_confirm(tmp_path, owner, status
     if status == "unknown":
         ledger.result("fixture-first", "unknown", None)
     ledger.prepare("fixture-action", RIDE)
-    with pytest.raises(ValueError, match="in flight"):
+    with pytest.raises(ValueError, match=rf"in flight: fixture-first \({status}\)"):
         confirm(tmp_path, approval_id)
 
 

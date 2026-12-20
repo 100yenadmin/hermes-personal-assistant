@@ -71,7 +71,8 @@ def _normalized(text):
 
 
 def _match_message(entry, text):
-    return entry and _normalized(text) and _normalized(text) in _normalized(entry["text"])
+    normalized = _normalized(text).casefold()
+    return entry and normalized and normalized in _normalized(entry["text"]).casefold()
 
 
 def _decimal(value, name):
@@ -106,7 +107,7 @@ def _limits(data):
     if type(cap) is not int or not 1 <= cap <= 20:
         raise ValueError("daily_cap must be an integer from 1 to 20")
     limits = {"category": category, "currency": currency,
-              "max_total": str(_decimal(data.get("max_total"), "max_total")), "daily_cap": cap,
+              "max_total": format(_decimal(data.get("max_total"), "max_total"), "f"), "daily_cap": cap,
               "ride_classes_json": None, "max_distance_km": None, "delivery_speed": None,
               "requires_offers_checked": 0}
     offers = data.get("requires_offers_checked", False)
@@ -116,7 +117,7 @@ def _limits(data):
         if "delivery_speed" in data or offers:
             raise ValueError("delivery conditions apply to food only")
         limits["ride_classes_json"] = json.dumps(_classes(data.get("ride_classes")))
-        limits["max_distance_km"] = str(_decimal(data.get("max_distance_km"), "max_distance_km"))
+        limits["max_distance_km"] = format(_decimal(data.get("max_distance_km"), "max_distance_km"), "f")
     else:
         if {"ride_classes", "max_distance_km"} & data.keys():
             raise ValueError("ride conditions apply to rides only")
@@ -140,10 +141,10 @@ def _same_limits(row, limits):
 
 def _readback(row):
     ride = row["category"] == "grab_ride"
-    terms = [f"up to {row['max_total']} {row['currency']} each", f"{row['daily_cap']} per local day"]
+    terms = [f"up to {Decimal(row['max_total']):f} {row['currency']} each", f"{row['daily_cap']} per local day"]
     if ride:
         terms += [f"classes {', '.join(json.loads(row['ride_classes_json']))}",
-                  f"up to {row['max_distance_km']} km"]
+                  f"up to {Decimal(row['max_distance_km']):f} km"]
     else:
         terms += [f"delivery speed {row['delivery_speed']}" if row["delivery_speed"] else "any delivery speed",
                   "offers must be checked" if row["requires_offers_checked"] else "no offer check required"]
@@ -151,10 +152,10 @@ def _readback(row):
 
 
 def _record(conn, data, entry, stamp):
+    limits = _limits(data)
     quote = data.get("quote")
     if not _match_message(entry, quote) or len(quote) > 500:
         raise ValueError("quote must come from the owner's message in this turn")
-    limits = _limits(data)
     owner = (entry["platform"], entry["sender_id"])
     for row in conn.execute(
         """select * from pa_standing_approvals where category=? and status='pending'
@@ -219,17 +220,23 @@ def dispatch(ledger, data, session_id):
         raise ValueError("unknown standing approval action")
     if data.keys() - allowed[action] - {"action"}:
         raise ValueError("unknown standing approval condition or argument")
-    entry = consume(session_id) if action in {"record", "activate"} else None
     _ensure_schema(ledger)
     with ledger.connect() as conn:
         conn.execute("begin immediate")
         stamp = now()
         conn.execute("update pa_standing_approvals set status='expired' where status='pending' and pending_until<?",
                      (stamp,))
-        if action == "record":
-            return _record(conn, data, entry, stamp)
-        if action == "activate":
-            return _activate(conn, data, entry, stamp)
+        if action in {"record", "activate"}:
+            with _lock:
+                entry = _messages.get(session_id) if isinstance(session_id, str) else None
+                if action == "record":
+                    result = _record(conn, data, entry, stamp)
+                else:
+                    result = _activate(conn, data, entry, stamp)
+                # Consume the message only once the ledger write has succeeded.
+                conn.commit()
+                del _messages[session_id]
+                return result
         if action == "revoke":
             if ("approval_id" in data) == ("category" in data):
                 raise ValueError("provide either approval_id or category")
@@ -286,15 +293,15 @@ def authorize(conn, approval_id, action_id, summary, stamp):
     if used >= row["daily_cap"]:
         raise ValueError("approval daily cap reached")
     for action in conn.execute(
-        """select fields_json from actions where action_id<>? and action_type='transaction'
+        """select action_id, status, fields_json from actions where action_id<>? and action_type='transaction'
            and status in ('authorized','submitting','unknown')""", (action_id,)
     ):
         material = json.loads(action["fields_json"]).get("material_summary") or {}
         if material.get("category") == category:
-            raise ValueError("another action in this category is in flight")
+            raise ValueError(f"another action in this category is in flight: {action['action_id']} ({action['status']})")
     inserted = conn.execute(
         "insert into pa_standing_approval_uses values (?,?,?,?,?,?) on conflict(action_id) do nothing",
-        (approval_id, action_id, stamp, day, str(total), row["currency"]),
+        (approval_id, action_id, stamp, day, format(total, "f"), row["currency"]),
     )
     if inserted.rowcount != 1:
         raise ValueError("action already used a standing approval; ask the owner")
