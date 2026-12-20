@@ -146,6 +146,8 @@ def register(ctx):
         root, lambda key, default: get_config(key, default) if callable(get_config) else default,
         chief_of_staff=chief_of_staff))
     register_if_enabled(ctx)
+    from .personal_assistant.desk_hooks import register_desk_hooks
+    register_desk_hooks(ctx, root, lambda key, default: get_config(key, default) if callable(get_config) else default)
     for path in sorted((Path(__file__).parent / "skills").rglob("SKILL.md")):
         frontmatter, description = _skill_metadata(path)
         metadata = frontmatter.get("metadata") or {}
