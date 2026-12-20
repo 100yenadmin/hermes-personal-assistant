@@ -41,8 +41,13 @@ PROMISE_RE = re.compile(
     r"next (?:time|step)|I owe you|I'll (?:tell|check|send|ask|bring))\b", re.I)
 RECORD_OPS = ("owe", "ask", "wait", "task", "update")
 SHELL_QUOTED = r"""(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])"""
+SHELL_COMMENT = r"(?<![^\s;&|()])#[^\n]*"
+SHELL_HEREDOC_RE = re.compile(
+    rf"""{SHELL_QUOTED}|{SHELL_COMMENT}|(?<!<)<<[-~]?[ \t]*(?P<quote>['"]?)(?P<word>\w+)(?P=quote)"""
+    r"(?=$|[\s;|&()<>])"
+)
 SHELL_PREFIX = (
-    r"\s*(?:(?:then|do|else|nohup|exec|env|timeout[ \t]+\d+(?:\.\d+)?|"
+    r"[ \t]*(?:(?:then|do|else|nohup|exec|env|timeout[ \t]+\d+(?:\.\d+)?|"
     r"nice(?:[ \t]+-n[ \t]+[+-]?\d+)?)[ \t]+|"
     rf"""[A-Za-z_]\w*=(?:{SHELL_QUOTED}|[^\s;|&()'"\\<>])*[ \t]+)*"""
 )
@@ -51,7 +56,7 @@ DISPATCH_CMD_RE = re.compile(
     r"(?:\A|(?<=[;&|\n(])(?<!>\|)(?<![<>]&))" + SHELL_PREFIX + "(?!#)" + SHELL_PATH
     + r"(?P<launch>codex[ \t]+exec|(?:agy|claude)[ \t]+-p|"
     rf"""(?:bash|sh)[ \t]+-l?c[ \t]+(?P<script>{SHELL_QUOTED}))(?=$|[\s;|&()<>])"""
-    rf"|{SHELL_QUOTED}|(?<![^\s;&|()])#[^\n]*")
+    rf"|{SHELL_QUOTED}|{SHELL_COMMENT}")
 PATCH_PATH_RE = re.compile(r"^(?:\*\*\* (?:Update|Add|Delete) File: |--- a/|\+\+\+ b/)([^\t\r\n]+)", re.M)
 OWED_ID_RE = re.compile(r"\b(pa:[\w-]+|d_[a-z0-9]{4,}|ask-owner-[\w-]+|ask-[a-z]+-[\w-]+)\b")
 DEFAULT_OWNER_NAMES = ("the owner", "owner", "the user", "user")
@@ -104,8 +109,43 @@ def _json_object(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _underlying_calls(call: dict) -> list[dict]:
+    if call.get("name") != "tool_call":
+        return [call]
+    args = _json_object(call.get("arguments"))
+    calls = args.get("calls")
+    return [_json_object(item) for item in calls] if isinstance(calls, list) else [args]
+
+
+def _without_heredoc_bodies(command: str) -> str:
+    if "<<" not in command:
+        return command
+    parts = []
+    start = pos = 0
+    while match := SHELL_HEREDOC_RE.search(command, pos):
+        pos = match.end()
+        if match["word"] is None:  # Skip quotes and comments containing literal markers.
+            continue
+        line_end = command.find("\n", pos)
+        if line_end == -1:
+            break
+        parts.append(command[start:line_end + 1])
+        words = [match["word"]]
+        words.extend(token["word"] for token in SHELL_HEREDOC_RE.finditer(command, pos, line_end)
+                     if token["word"] is not None)
+        pos = line_end + 1
+        for word in words:
+            end = re.compile(rf"^{re.escape(word)}(?:\n|\Z)", re.M).search(command, pos)
+            if end is None:
+                return "".join(parts)
+            pos = end.end()
+        start = pos
+    parts.append(command[start:])
+    return "".join(parts)
+
+
 def _shell_dispatch(command: str) -> bool:
-    for match in DISPATCH_CMD_RE.finditer(command):
+    for match in DISPATCH_CMD_RE.finditer(_without_heredoc_bodies(command)):
         if match["launch"] is None:  # Skip quotes and comments elsewhere in the command.
             continue
         script = match["script"]
@@ -211,16 +251,16 @@ class DeskHooks:
             for call in m.get("tool_calls") or []:
                 if not isinstance(call, dict) or call.get("id") not in successful_ids:
                     continue
-                fn = _json_object(call.get("function", call))
-                if fn.get("name") == "pa_desk" and _json_object(fn.get("arguments")).get("operation") in RECORD_OPS:
-                    return None
+                for fn in _underlying_calls(_json_object(call.get("function", call))):
+                    if fn.get("name") == "pa_desk" and _json_object(fn.get("arguments")).get("operation") in RECORD_OPS:
+                        return None
         if asks and not promises:
             # The incoming turn may already answer the question.
             self.log("ask_unrecorded", questions=asks[:4], would="create ask row (owner reply pending)")
             return None
         self.log("promise_unrecorded", phrases=promises[:6], excerpt=final[:240])
         return ("Desk check: your last reply promised something (" + ", ".join(promises[:3]) +
-                ") but no desk row or wake changed that turn. Record it or say it's dropped.")
+                ") but no pa_desk create or update was recorded this turn. Record it or say it's dropped.")
 
     # ---- pre_tool_call: dispatch gate + plan guard (before) ----------------
     @_fail_open
@@ -257,8 +297,14 @@ class DeskHooks:
             return _shell_dispatch(str(args.get("command", "")))
         return False
 
-    def _has_desk_id(self, args: dict) -> bool:
-        return bool(DESK_ID_RE.search(json.dumps(args, ensure_ascii=False)))
+    def _has_desk_id(self, value: Any) -> bool:
+        if isinstance(value, str):
+            return bool(DESK_ID_RE.search(value))
+        if isinstance(value, dict):
+            return any(self._has_desk_id(item) for item in value.values())
+        if isinstance(value, list):
+            return any(self._has_desk_id(item) for item in value)
+        return False
 
     def _dispatch_summary(self, tool_name: str, args: dict) -> str:
         if tool_name == "terminal":

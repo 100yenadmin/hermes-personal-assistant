@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from time import perf_counter
 
 import pytest
 
@@ -90,10 +91,35 @@ def test_promise_requires_successful_desk_write(tmp_path, tool, op, result, resu
     assert [entry["event"] for entry in events(hooks)] == ([] if recorded else ["promise_unrecorded"])
 
 
+@pytest.mark.parametrize("batched", [False, True])
+@pytest.mark.parametrize("outer_json", [False, True])
+@pytest.mark.parametrize("inner_json", [False, True])
+@pytest.mark.parametrize(("op", "ok", "recorded"), [
+    ("owe", True, True), ("list", True, False), ("owe", False, False),
+])
+def test_promise_recognizes_desk_write_through_tool_call(
+    tmp_path, batched, outer_json, inner_json, op, ok, recorded
+):
+    hooks, _ = make(tmp_path, "enforce")
+    args = {"operation": op}
+    desk_call = {"name": "pa_desk", "arguments": json.dumps(args) if inner_json else args}
+    bridge_args = {"calls": [desk_call]} if batched else desk_call
+    history = _history("I'll check tomorrow.")
+    history[1:1] = [
+        {"role": "assistant", "tool_calls": [{"id": "tc1", "function": {
+            "name": "tool_call", "arguments": json.dumps(bridge_args) if outer_json else bridge_args,
+        }}]},
+        {"role": "tool", "tool_call_id": "tc1", "content": json.dumps({"ok": ok})},
+    ]
+    assert (hooks.on_pre_llm_call(conversation_history=history) is None) is recorded
+    assert [entry["event"] for entry in events(hooks)] == ([] if recorded else ["promise_unrecorded"])
+
+
 def test_promise_enforce_injects(tmp_path):
     hooks, _ = make(tmp_path, "enforce")
     out = hooks.on_pre_llm_call(conversation_history=_history("I'll tell you tomorrow."))
     assert out and "Desk check" in out["context"]
+    assert "no pa_desk create or update was recorded this turn" in out["context"]
 
 
 def test_dispatch_gate(tmp_path):
@@ -113,6 +139,9 @@ def test_dispatch_gate(tmp_path):
 @pytest.mark.parametrize(("reference", "registered"), [
     ("pa:desk:0123456789abcdef", True),
     ("desk:pa:desk:0123456789abcdef", True),
+    ("fixture\npa:desk:0123456789abcdef\nfixture", True),
+    ("fixture\tpa:desk:0123456789abcdef", True),
+    ("fixture\ndesk:pa:desk:0123456789abcdef", True),
     ("desk id handling", False),
     ("desk identity map", False),
     ("desk:fixture", False),
@@ -120,11 +149,19 @@ def test_dispatch_gate(tmp_path):
     ("pa:desk:0123456789abcde", False),
     ("pa:desk:0123456789abcdef0", False),
     ("pa:desk:0123456789abcdeg", False),
+    ("pa:desk:0123456789ABCDEF", False),
+    ("fixturepa:desk:0123456789abcdef", False),
 ])
 def test_dispatch_requires_issued_id_shape(tmp_path, reference, registered):
     hooks, _ = make(tmp_path, "enforce", enabled=True)
-    for args in ({"desk_id": reference}, {"message": reference}):
+    for args in ({"desk_id": reference}, {"message": reference}, {"tasks": [[{"goal": reference}]]}):
         assert (hooks.on_pre_tool_call("delegate_task", args) is None) is registered
+
+
+def test_dispatch_desk_id_in_key_does_not_count(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    verdict = hooks.on_pre_tool_call("delegate_task", {"pa:desk:0123456789abcdef": "fixture"})
+    assert verdict["action"] == "block"
 
 
 @pytest.mark.parametrize("desk", [{}, {"enabled": False}, {"enabled": 1}])
@@ -147,6 +184,15 @@ def test_enforce_logs_dispatch_when_desk_is_disabled(tmp_path, desk):
     ("sh -c 'pgrep -f \"codex exec\"'", False),
     ("echo then codex exec fixture", False),
     ("printf fixture >| codex exec", False),
+    ("cat <<EOF\ncodex exec fixture\nEOF", False),
+    ("git commit -F - <<'EOF'\nclaude -p fixture\nEOF", False),
+    ('cat <<~"EOF"\nagy -p fixture', False),
+    ("cat <<-EOF\nEOF suffix\nclaude -p fixture\nEOF", False),
+    ("cat <<FIRST <<SECOND\ncodex exec fixture\nFIRST\nclaude -p fixture\nSECOND", False),
+    ("codex exec fixture <<'EOF'\nfixture body\nEOF", True),
+    ("cat <<EOF\nfixture body\nEOF\ncodex exec fixture", True),
+    ("printf '%s' '<<EOF'\ncodex exec fixture", True),
+    ("printf fixture # <<EOF\ncodex exec fixture", True),
     ('codex exec -p x "fixture"', True),
     ("  nohup codex exec fixture", True),
     ('cd x && claude -p "fixture"', True),
@@ -177,6 +223,15 @@ def test_dispatch_command_position(tmp_path, command, dispatch):
     hooks, _ = make(tmp_path)
     assert hooks.on_pre_tool_call("terminal", {"command": command}) is None
     assert bool(events(hooks)) is dispatch
+
+
+def test_dispatch_large_whitespace_command(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    command = "\n" * 20_000 + " \t\n" * 20_000
+    start = perf_counter()
+    assert hooks.on_pre_tool_call("terminal", {"command": command}) is None
+    assert perf_counter() - start < 0.5
+    assert not events(hooks)
 
 
 @pytest.mark.parametrize("mode", ["shadow", "enforce"])
