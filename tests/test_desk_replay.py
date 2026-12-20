@@ -281,3 +281,11 @@ def test_replay_allocator_ids_pass_the_strict_desk_id_check(tmp_path):
     assert len(set(ids)) == 3
     for action_id in ids:
         assert DESK_ID_RE.search(f"codex exec 'work for desk:{action_id}'")
+
+
+def test_replay_allocator_skips_ids_a_fixture_already_used(tmp_path):
+    desk = InMemoryDesk(tmp_path)
+    seeded = "pa:desk:0000000000000001"
+    desk.rows[seeded] = {"action_id": seeded}
+    assert desk._next_id() == "pa:desk:0000000000000002"
+    assert desk.rows[seeded] == {"action_id": seeded}

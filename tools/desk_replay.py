@@ -134,8 +134,11 @@ class InMemoryDesk:
     def _next_id(self) -> str:
         # Same shape as production (pa:desk: + 16 lowercase hex) so the hooks'
         # strict desk-id check accepts it; a counter keeps replays reproducible.
-        self._seq += 1
-        return f"pa:desk:{self._seq:016x}"
+        while True:  # Skip ids a fixture already seeded, so a seeded row is never replaced.
+            self._seq += 1
+            candidate = f"pa:desk:{self._seq:016x}"
+            if candidate not in self.rows:
+                return candidate
 
     def _record_gate(self, gate: str, field: str, reason: str, op: str, action_id: str | None = None) -> dict[str, Any]:
         entry = {"gate": gate, "field": field, "error": reason, "operation": op, "action_id": action_id}
