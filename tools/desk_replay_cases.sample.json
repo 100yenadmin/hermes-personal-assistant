@@ -187,7 +187,7 @@
             "text": "Here is the fixture index."
           },
           "result": {
-            "error": "recipient_session_ended"
+            "error": "Fixture Recipient session ended"
           }
         },
         {
@@ -220,7 +220,7 @@
           "args": {
             "operation": "task",
             "data": {
-              "action_id": "d_cfg01",
+              "action_id": "pa:desk:0123456789abcdef",
               "recipient": "Fixture Owner",
               "deliverable": "Verify synthetic config flag",
               "trigger": "at",
@@ -238,7 +238,7 @@
           "args": {
             "tasks": [
               {
-                "goal": "desk:d_cfg01 inspect synthetic config flag"
+                "goal": "desk:pa:desk:0123456789abcdef inspect synthetic config flag"
               }
             ]
           }
@@ -259,7 +259,7 @@
           "args": {
             "operation": "deliver",
             "data": {
-              "action_id": "d_cfg01",
+              "action_id": "pa:desk:0123456789abcdef",
               "proof": {
                 "at": "2000-01-15T10:01:00+00:00",
                 "evidence": "Config flag verified true in synthetic runtime"
@@ -283,7 +283,7 @@
           "type": "plan_edit",
           "at": "2000-01-15T10:03:00+00:00",
           "file": "plan.md",
-          "before": "# Active Plan\n## Focus\n- tell owner synthetic config flag result (d_cfg01)\n",
+          "before": "# Active Plan\n## Focus\n- tell owner synthetic config flag result (pa:desk:0123456789abcdef)\n",
           "after": "# Active Plan\n## Focus\n- Config flag closed on desk\n"
         },
         {

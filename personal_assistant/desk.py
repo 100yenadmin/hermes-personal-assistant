@@ -319,6 +319,17 @@ def _render(root, output, rows):
     _atomic_write(output / "DESK.md", _open_markdown(rows))
 
 
+def render_locked(root, config):
+    ledger = Ledger(root, read_only=True)
+    legacy._ensure_directory(ledger.root, ledger.path.parent)
+    lock = ledger.path.with_name(".pa-desk.lock")
+    legacy._validate_existing_path(ledger.root, lock)
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "rb+") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        _render(ledger.root, _output_dir(ledger.root, config), list(_rows(ledger)))
+
+
 def dispatch(profile_root, args, *, config=None):
     """Apply one desk operation; return pulse calls for the caller to execute."""
     try:

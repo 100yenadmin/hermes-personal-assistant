@@ -32,20 +32,27 @@ MODES = ("off", "shadow", "enforce")
 BIRDIE_RE = re.compile(r"<birdie-message\b([^>]*)>", re.I)
 ATTR_RE = re.compile(r'(\w+)="([^"]*)"')
 DELEG_RE = re.compile(r"ASYNC DELEGATION BATCH COMPLETE\W+(deleg_[0-9a-f]+)", re.I)
-PROC_RE = re.compile(r"Background process (proc_[0-9a-f]+) (completed|exited)[^\n]*?(?:exit code (-?\d+))?", re.I)
-DESK_ID_RE = re.compile(r"\b(?:desk[:_ ]id[:=\s]*|desk:)((?:pa:desk:)?[A-Za-z0-9_.-]{3,})|\b(d_[a-z0-9]{4,})\b", re.I)
+PROC_RE = re.compile(
+    r"Background process (proc_[0-9a-f]+) (completed|exited)\b"
+    r"(?:[^\n]*?\bexit code (-?\d+)\b|(?![^\n]*\bexit code -?\d+\b))", re.I)
+DESK_ID_RE = re.compile(r"(?<![\w:-])(?:desk:)?pa:desk:[0-9a-f]{16}(?![\w:-])")
 PROMISE_RE = re.compile(
     r"\b(I'll|I will|I'm going to|tomorrow|later tonight|after (?:the|that|this)|"
     r"next (?:time|step)|I owe you|I'll (?:tell|check|send|ask|bring))\b", re.I)
-RECORD_TOOLS = {"pa", "pa_desk", "pulse"}  # PR A names the desk tool pa_desk ("desk" is HeartBeat's view)
-SHELL_QUOTED = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.)"""
-# Skip quoted text and comments when looking for command separators.
-DISPATCH_CMD_RE = re.compile(
-    rf"""\A(?:(?:{SHELL_QUOTED}|[^'"\\#]|(?<=[^\s;&|()])#|(?<![^\s;&|()])#[^\n]*(?=\n|\Z))*?"""
-    r"(?:;|&&|(?<!>)\|\|?|\())?\s*"
-    rf"""(?:(?:nohup|exec)\s+|env\s+(?:[A-Za-z_]\w*=(?:{SHELL_QUOTED}|[^\s;|&()'"\\])*\s+)+)*"""
-    r"(?:codex\s+exec|(?:agy|claude)\s+-p)(?=$|[\s;|&()<>])"
+RECORD_OPS = ("owe", "ask", "wait", "task", "update")
+SHELL_QUOTED = r"""(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])"""
+SHELL_PREFIX = (
+    r"\s*(?:(?:then|do|else|nohup|exec|env|timeout[ \t]+\d+(?:\.\d+)?|"
+    r"nice(?:[ \t]+-n[ \t]+[+-]?\d+)?)[ \t]+|"
+    rf"""[A-Za-z_]\w*=(?:{SHELL_QUOTED}|[^\s;|&()'"\\<>])*[ \t]+)*"""
 )
+SHELL_PATH = r"(?:[^\s;|&()<>'\"\\]*/)?"
+DISPATCH_CMD_RE = re.compile(
+    r"(?:\A|(?<=[;&|\n(])(?<!>\|)(?<![<>]&))" + SHELL_PREFIX + "(?!#)" + SHELL_PATH
+    + r"(?P<launch>codex[ \t]+exec|(?:agy|claude)[ \t]+-p|"
+    rf"""(?:bash|sh)[ \t]+-l?c[ \t]+(?P<script>{SHELL_QUOTED}))(?=$|[\s;|&()<>])"""
+    rf"|{SHELL_QUOTED}|(?<![^\s;&|()])#[^\n]*")
+PATCH_PATH_RE = re.compile(r"^(?:\*\*\* (?:Update|Add|Delete) File: |--- a/|\+\+\+ b/)([^\t\r\n]+)", re.M)
 OWED_ID_RE = re.compile(r"\b(pa:[\w-]+|d_[a-z0-9]{4,}|ask-owner-[\w-]+|ask-[a-z]+-[\w-]+)\b")
 DEFAULT_OWNER_NAMES = ("the owner", "owner", "the user", "user")
 DEFAULT_DELIVERY_TOOLS = ("speak-tool",)
@@ -88,6 +95,30 @@ def _sections(text: str) -> set[str]:
     return {line.strip().lower() for line in text.splitlines() if line.startswith("## ")}
 
 
+def _json_object(value: Any) -> dict:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _shell_dispatch(command: str) -> bool:
+    for match in DISPATCH_CMD_RE.finditer(command):
+        if match["launch"] is None:  # Skip quotes and comments elsewhere in the command.
+            continue
+        script = match["script"]
+        if script is None:
+            return True
+        quote, script = script[0], script[1:-1]
+        if quote == '"':
+            script = re.sub(r'\\([\\\x60"$\n])', lambda m: m[1].rstrip("\n"), script)
+        if quote in "'\"" and _shell_dispatch(script):
+            return True
+    return False
+
+
 class DeskHooks:
     def __init__(self, root: Path, get_config: Callable[[str, Any], Any], plans_dir: Path | None = None):
         self.root = Path(root)
@@ -96,7 +127,7 @@ class DeskHooks:
         self.log_path = self.data_dir / "desk-shadow.jsonl"
         self.history_dir = self.data_dir / "plan-history"
         self.plans_dir = Path(plans_dir) if plans_dir else self.root / "workspace" / ".hermes" / "plans"
-        self._pending: dict[str, str] = {}
+        self._pending: dict[tuple[str | None, Path], str] = {}
         self._lock = threading.Lock()
 
     # ---- config / logging -------------------------------------------------
@@ -170,16 +201,19 @@ class DeskHooks:
                 if line.strip().endswith("?") and len(line.strip()) > 12 and not line.strip().startswith(">")]
         if not promises and not asks:
             return None
-        recorded = False
+        successful_ids = {
+            m.get("tool_call_id") for m in turn
+            if m.get("role") == "tool" and m.get("tool_call_id") and _json_object(m.get("content")).get("ok") is True
+        }
         for m in turn:
+            if m.get("role") != "assistant":
+                continue
             for call in m.get("tool_calls") or []:
-                fn = call.get("function", call) if isinstance(call, dict) else {}
-                name = str(fn.get("name", ""))
-                args = _text(fn.get("arguments"))
-                if name in RECORD_TOOLS or (name == "tool_call" and any(t in args for t in ('"pa"', '"pulse"', '"pa_desk"'))):
-                    recorded = True
-        if recorded:
-            return None
+                if not isinstance(call, dict) or call.get("id") not in successful_ids:
+                    continue
+                fn = _json_object(call.get("function", call))
+                if fn.get("name") == "pa_desk" and _json_object(fn.get("arguments")).get("operation") in RECORD_OPS:
+                    return None
         if asks and not promises:
             # The incoming turn may already answer the question.
             self.log("ask_unrecorded", questions=asks[:4], would="create ask row (owner reply pending)")
@@ -210,9 +244,8 @@ class DeskHooks:
                 self.log("wake_change_untracked", action=args.get("action"), wake_id=args.get("id") or args.get("wake_id"),
                          reason=str(args.get("reason", ""))[:160],
                          would="confirm no open desk row/promise depends on this wake before it stops")
-            path = self._plan_path(tool_name, args)
-            if path is not None:
-                self._save_before(path, kwargs.get("tool_call_id") or str(path))
+            for path in self._plan_paths(tool_name, args):
+                self._save_before(path, kwargs.get("tool_call_id"))
         except Exception:
             pass
         return verdict
@@ -221,12 +254,10 @@ class DeskHooks:
         if tool_name == "delegate_task":
             return str(args.get("action") or "spawn") in ("spawn", "continue")
         if tool_name == "terminal":
-            return bool(DISPATCH_CMD_RE.search(str(args.get("command", ""))))
+            return _shell_dispatch(str(args.get("command", "")))
         return False
 
     def _has_desk_id(self, args: dict) -> bool:
-        if args.get("desk_id"):
-            return True
         return bool(DESK_ID_RE.search(json.dumps(args, ensure_ascii=False)))
 
     def _dispatch_summary(self, tool_name: str, args: dict) -> str:
@@ -246,9 +277,8 @@ class DeskHooks:
         if self._is_delivery(tool_name, args) and self._failed(result):
             self.log("delivery_failed", tool=tool_name, detail=_text(result)[:240],
                      would="reopen linked row as delivery_failed")
-        path = self._plan_path(tool_name, args)
-        if path is not None:
-            self._compare_after(path, kwargs.get("tool_call_id") or str(path))
+        for path in self._plan_paths(tool_name, args):
+            self._compare_after(path, kwargs.get("tool_call_id"))
         return None
 
     def _is_delivery(self, tool_name: str, args: dict) -> bool:
@@ -284,23 +314,40 @@ class DeskHooks:
         return bool(re.search(r"\b(error|failed|refused)\b", text[:400], re.I))
 
     # ---- plan guard ---------------------------------------------------------
-    def _plan_path(self, tool_name: str, args: dict) -> Path | None:
+    def _plan_paths(self, tool_name: str, args: dict):
         if tool_name not in ("write_file", "patch"):
-            return None
+            return
         raw = args.get("path")
-        if not raw:
-            return None
-        path = Path(str(raw)).expanduser()
-        try:
-            path.resolve().relative_to(self.plans_dir.resolve())
-        except (ValueError, OSError):
-            return None
-        return path if path.suffix == ".md" else None
+        patch = args.get("patch") if tool_name == "patch" and args.get("mode") == "patch" else None
+        paths = [raw] if raw else PATCH_PATH_RE.findall(str(patch or ""))
+        for raw in dict.fromkeys(paths):
+            try:
+                path = Path(str(raw).strip()).expanduser()
+                if not path.is_absolute():
+                    path = Path(args.get("cwd") or args.get("workdir") or ".").expanduser() / path
+                path = path.resolve()
+                if path.suffix == ".md" and ("/.hermes/plans/" in path.as_posix()
+                                             or path.is_relative_to(self.plans_dir.resolve())):
+                    yield path
+            except (OSError, RuntimeError, ValueError):
+                continue
 
-    def _save_before(self, path: Path, key: str) -> None:
-        before = path.read_text(encoding="utf-8") if path.exists() else ""
+    @staticmethod
+    def _read_plan(path: Path) -> str | None:
+        try:
+            return path.read_text(encoding="utf-8") if path.exists() else ""
+        except (OSError, UnicodeError):
+            return None
+
+    def _save_before(self, path: Path, call_id: str | None) -> None:
+        before = self._read_plan(path)
+        if before is None:
+            return
+        key = (call_id, path)
         with self._lock:
             self._pending[key] = before
+            if len(self._pending) > 32:
+                self._pending.pop(next(iter(self._pending)))
 
     def _archive_before(self, path: Path, before: str) -> Path:
         digest = hashlib.sha256(before.encode()).hexdigest()[:12]
@@ -312,12 +359,12 @@ class DeskHooks:
                 copy.write_text(before, encoding="utf-8")
         return copy
 
-    def _compare_after(self, path: Path, key: str) -> None:
+    def _compare_after(self, path: Path, call_id: str | None) -> None:
         with self._lock:
-            before = self._pending.pop(key, None)
-        if before is None:
+            before = self._pending.pop((call_id, path), None)
+        after = self._read_plan(path) if before is not None else None
+        if before is None or after is None:
             return
-        after = path.read_text(encoding="utf-8") if path.exists() else ""
         lost = sorted(_sections(before) - _sections(after))
         before_bytes, after_bytes = len(before.encode()), len(after.encode())
         shrink = before_bytes - after_bytes
@@ -326,9 +373,7 @@ class DeskHooks:
         dropped = [line.strip()[:200] for line in before.splitlines()
                    if owed_re.search(line) and line.strip() and line.strip() not in after]
         unlinked = [line for line in dropped if not OWED_ID_RE.search(line)]
-        if not (shrunk or unlinked or after_bytes > SOFT_PLAN_BYTES):
-            return
-        copy = self._archive_before(path, before)
+        copy = self._archive_before(path, before) if shrunk or unlinked else None
         if shrunk:
             self.log("plan_shrunk", file=path.name, lost_sections=lost[:10], shrink_bytes=shrink,
                      before_copy=str(copy))
@@ -337,7 +382,7 @@ class DeskHooks:
                      would="block: owed return removed without a desk id")
         if after_bytes > SOFT_PLAN_BYTES:
             self.log("plan_over_budget", file=path.name, bytes=after_bytes,
-                     before_copy=str(copy), would="archive plan, start next file")
+                     would="archive plan, start next file")
 
     # ---- post_compaction --------------------------------------------------------
     @_fail_open
@@ -350,10 +395,7 @@ class DeskHooks:
             return None
         try:  # same renderer pa_desk uses; read-only ledger, writes only DESK.md under the profile
             from . import desk
-            from .state import Ledger
-            ledger = Ledger(self.root, read_only=True)
-            output = desk._output_dir(ledger.root, desk_config)
-            desk._render(ledger.root, output, list(desk._rows(ledger)))
+            desk.render_locked(self.root, desk_config)
             self.log("compaction", kind=kind, rendered=True)
         except Exception as exc:  # never break compaction
             self.log("compaction", kind=kind, rendered=False, reason=type(exc).__name__)

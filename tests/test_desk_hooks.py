@@ -39,22 +39,23 @@ def test_shadow_registers_four_hooks(tmp_path):
     assert sorted(ctx.hooks) == ["post_compaction", "post_tool_call", "pre_llm_call", "pre_tool_call"]
 
 
-def test_inbox_capture_birdie_and_completions(tmp_path):
+@pytest.mark.parametrize("exit_code", [None, 0, 1])
+def test_inbox_capture_birdie_and_completions(tmp_path, exit_code):
     hooks, _ = make(tmp_path)
     msg = ('<birdie-message from="Fixture Sender" message_id="msg_1" thread_id="thr_9" kind="decision">x</birdie-message>\n'
            "[ASYNC DELEGATION BATCH COMPLETE — deleg_ab12cd]\n"
-           "Background process proc_77aa completed normally (exit code 0).")
+           "Background process proc_77aa completed normally")
+    if exit_code is not None:
+        msg += f" (exit code {exit_code})."
     assert hooks.on_pre_llm_call(user_message=msg) is None
     caps = [e for e in events(hooks) if e["event"] == "inbox_capture"]
     assert {c["source"] for c in caps} == {"birdie", "delegation", "background"}
     assert caps[0]["thread_id"] == "thr_9"
+    assert caps[-1]["exit_code"] == (None if exit_code is None else str(exit_code))
 
 
-def _history(reply, tool_names=()):
-    calls = [{"function": {"name": n, "arguments": "{}"}} for n in tool_names]
-    return [{"role": "user", "content": "q"},
-            {"role": "assistant", "content": "", "tool_calls": calls},
-            {"role": "assistant", "content": reply}]
+def _history(reply):
+    return [{"role": "user", "content": "q"}, {"role": "assistant", "content": reply}]
 
 
 @pytest.mark.parametrize("host_shaped", [False, True])
@@ -67,10 +68,26 @@ def test_promise_unrecorded_shadow_logs_only(tmp_path, host_shaped):
     assert any(e["event"] == "promise_unrecorded" for e in events(hooks))
 
 
-def test_promise_recorded_is_quiet(tmp_path):
+@pytest.mark.parametrize(("tool", "op", "result", "result_id", "recorded"), [
+    *[("pa_desk", op, '{"ok": true}', "tc1", True) for op in ("owe", "ask", "wait", "task", "update")],
+    ("pa_desk", "list", '{"ok": true}', "tc1", False),
+    ("pa_desk", "wake_receipt", '{"ok": true}', "tc1", False),
+    ("pa_desk", "owe", '{"ok": false}', "tc1", False),
+    ("pa_desk", "owe", '{"ok": true}', "other", False),
+    ("pa_desk", "owe", None, "tc1", False),
+    ("pulse", "owe", '{"ok": true}', "tc1", False),
+    ("pa", "update", '{"ok": true}', "tc1", False),
+])
+def test_promise_requires_successful_desk_write(tmp_path, tool, op, result, result_id, recorded):
     hooks, _ = make(tmp_path, "enforce")
-    assert hooks.on_pre_llm_call(conversation_history=_history("I'll check tomorrow.", ["pulse"])) is None
-    assert not events(hooks)
+    history = _history("I'll check tomorrow.")
+    history.insert(1, {"role": "assistant", "tool_calls": [
+        {"id": "tc1", "function": {"name": tool, "arguments": json.dumps({"operation": op})}},
+    ]})
+    if result is not None:
+        history.insert(2, {"role": "tool", "tool_call_id": result_id, "content": result})
+    assert (hooks.on_pre_llm_call(conversation_history=history) is None) is recorded
+    assert [entry["event"] for entry in events(hooks)] == ([] if recorded else ["promise_unrecorded"])
 
 
 def test_promise_enforce_injects(tmp_path):
@@ -87,10 +104,27 @@ def test_dispatch_gate(tmp_path):
     assert "pa_desk operation task" in verdict["message"]
     assert "desk:<action_id>" in verdict["message"]
     assert "pa:desk:" in verdict["message"]
-    assert hooks.on_pre_tool_call("delegate_task", {"tasks": [{"goal": "desk:pa:desk:fixture1 map"}]}) is None
+    assert hooks.on_pre_tool_call("delegate_task", {"tasks": [{"goal": "desk:pa:desk:0123456789abcdef map"}]}) is None
     assert hooks.on_pre_tool_call("terminal", {"command": "codex exec -m x 'hi'"})["action"] == "block"
     assert hooks.on_pre_tool_call("terminal", {"command": "ls"}) is None
     assert hooks.on_pre_tool_call("delegate_task", {"action": "list"}) is None
+
+
+@pytest.mark.parametrize(("reference", "registered"), [
+    ("pa:desk:0123456789abcdef", True),
+    ("desk:pa:desk:0123456789abcdef", True),
+    ("desk id handling", False),
+    ("desk identity map", False),
+    ("desk:fixture", False),
+    ("d_fixture", False),
+    ("pa:desk:0123456789abcde", False),
+    ("pa:desk:0123456789abcdef0", False),
+    ("pa:desk:0123456789abcdeg", False),
+])
+def test_dispatch_requires_issued_id_shape(tmp_path, reference, registered):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    for args in ({"desk_id": reference}, {"message": reference}):
+        assert (hooks.on_pre_tool_call("delegate_task", args) is None) is registered
 
 
 @pytest.mark.parametrize("desk", [{}, {"enabled": False}, {"enabled": 1}])
@@ -107,6 +141,11 @@ def test_enforce_logs_dispatch_when_desk_is_disabled(tmp_path, desk):
     ("git log --grep='codex exec'", False),
     ("printf '%s' 'fixture && codex exec'", False),
     ("printf fixture # comment; codex exec fixture", False),
+    ("#/fixture/bin/codex exec", False),
+    ("printf '%s' 'line one\ncodex exec fixture'", False),
+    (r'bash -c "printf \"codex exec fixture\""', False),
+    ("sh -c 'pgrep -f \"codex exec\"'", False),
+    ("echo then codex exec fixture", False),
     ("printf fixture >| codex exec", False),
     ('codex exec -p x "fixture"', True),
     ("  nohup codex exec fixture", True),
@@ -116,6 +155,23 @@ def test_enforce_logs_dispatch_when_desk_is_disabled(tmp_path, desk):
     ("printf fixture | codex exec fixture", True),
     ("( codex exec fixture )", True),
     ('env FIXTURE="two words" OPTION=x exec claude -p fixture', True),
+    ("printf fixture\ncodex exec fixture", True),
+    ("printf fixture # comment\ncodex exec fixture", True),
+    ("printf fixture & codex exec fixture", True),
+    ("if true; then agy -p fixture; fi", True),
+    ("while true; do agy -p fixture; done", True),
+    ("if false; then :; else agy -p fixture; fi", True),
+    ("FIXTURE=one codex exec fixture", True),
+    ('FIXTURE="two words" OPTION=x claude -p fixture', True),
+    ("env codex exec fixture", True),
+    ("timeout 10 codex exec fixture", True),
+    ("nice agy -p fixture", True),
+    ("nice -n 19 claude -p fixture", True),
+    ("/opt/homebrew/bin/codex exec fixture", True),
+    ("./fixture/bin/codex exec fixture", True),
+    ("bash -c 'codex exec fixture'", True),
+    ('bash -lc "cd fixture && codex exec fixture"', True),
+    ("sh -c 'env FIXTURE=one agy -p fixture'", True),
 ])
 def test_dispatch_command_position(tmp_path, command, dispatch):
     hooks, _ = make(tmp_path)
@@ -200,16 +256,38 @@ def test_pa_desk_wake_failure_is_a_delivery_failure(tmp_path):
     assert len([e for e in events(hooks) if e["event"] == "delivery_failed"]) == 1
 
 
-def test_promise_recorded_by_pa_desk(tmp_path):
-    hooks, _ = make(tmp_path, "enforce")
-    assert hooks.on_pre_llm_call(conversation_history=_history("I'll tell you tomorrow.", ["pa_desk"])) is None
-
-
 def test_compaction_render_skipped_when_desk_disabled(tmp_path):
     hooks, _ = make(tmp_path)
     hooks.on_post_compaction(kind="summarize")
     ev = [e for e in events(hooks) if e["event"] == "compaction"]
     assert ev and ev[0]["rendered"] is False
+
+
+def test_compaction_renders_desk_under_dispatch_lock(tmp_path, monkeypatch):
+    import fcntl
+    from personal_assistant import desk
+    from personal_assistant.state import Ledger
+
+    hooks, _ = make(tmp_path, enabled=True)
+    rendered = desk.dispatch(tmp_path, {"operation": "owe", "data": {
+        "recipient": "Fixture Owner", "deliverable": "Send the fixture report", "trigger": "next_contact",
+        "next_at": "2000-01-08", "done_when": "Fixture Owner receives the report", "proof_kind": "message_delivered",
+    }})
+    assert rendered["ok"]
+    output = tmp_path / "exports" / "desk" / "DESK.md"
+    output.write_text("stale")
+    lock = Ledger(tmp_path, read_only=True).path.with_name(".pa-desk.lock")
+    original = desk._render
+
+    def check_lock(*args):
+        with lock.open("rb+") as handle, pytest.raises(BlockingIOError):
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        original(*args)
+
+    monkeypatch.setattr(desk, "_render", check_lock)
+    hooks.on_post_compaction(kind="summarize")
+    assert "Send the fixture report" in output.read_text()
+    assert events(hooks)[-1]["rendered"] is True
 
 
 def test_unrecorded_question_to_owner(tmp_path):
@@ -260,6 +338,72 @@ def test_plan_guard_section_loss(tmp_path):
     plan.write_text("## S0\ntext\n")
     hooks.on_post_tool_call("write_file", {"path": str(plan)}, "{}", tool_call_id="t4")
     assert any(e["event"] == "plan_shrunk" for e in events(hooks))
+
+
+def test_patch_guard_checks_all_header_paths(tmp_path):
+    hooks, plans = make(tmp_path)
+    for name in ("update.md", "delete.md", "diff.md", "unreadable.md"):
+        (plans / name).write_text("- tell Fixture Owner about the fixture\n")
+    (plans / "unreadable.md").write_bytes(b"\xff")
+    args = {"mode": "patch", "workdir": str(plans), "patch": (
+        "*** Update File: unreadable.md\n"
+        "*** Update File: update.md\n*** Add File: add.md\n*** Delete File: delete.md\n"
+        "--- a/diff.md\n+++ b/diff.md\n"
+    )}
+    hooks.on_pre_tool_call("patch", args, tool_call_id="fixture-patch")
+    (plans / "update.md").write_text("# Fixture\n")
+    (plans / "delete.md").unlink()
+    (plans / "diff.md").write_text("# Fixture\n")
+    (plans / "add.md").write_text("x" * (60 * 1024 + 1))
+    hooks.on_post_tool_call("patch", args, "{}", tool_call_id="fixture-patch")
+    assert [(e["event"], e["file"]) for e in events(hooks)] == [
+        ("owed_line_dropped", "update.md"), ("plan_over_budget", "add.md"),
+        ("owed_line_dropped", "delete.md"), ("owed_line_dropped", "diff.md"),
+    ]
+
+
+@pytest.mark.parametrize("relative", [True, False])
+def test_plan_guard_other_workspace(tmp_path, relative):
+    hooks, _ = make(tmp_path)
+    workspace = tmp_path / "other-workspace"
+    rel = Path(".hermes/plans/x.md")
+    plan = workspace / rel
+    plan.parent.mkdir(parents=True)
+    plan.write_text("- tell Fixture Owner about the fixture\n")
+    args = {"path": str(rel), "cwd": str(workspace)} if relative else {"path": str(plan)}
+    hooks.on_pre_tool_call("write_file", args)
+    plan.write_text("# Fixture\n")
+    hooks.on_post_tool_call("write_file", args, "{}")
+    assert [e["event"] for e in events(hooks)] == ["owed_line_dropped"]
+
+
+def test_plan_over_budget_alone_keeps_no_before_copy(tmp_path):
+    hooks, plans = make(tmp_path)
+    plan = plans / "plan.md"
+    plan.write_text("# Fixture\n")
+    args = {"path": str(plan)}
+    hooks.on_pre_tool_call("write_file", args)
+    plan.write_text("# Fixture\n" + "x" * (60 * 1024))
+    hooks.on_post_tool_call("write_file", args, "{}")
+    event, = events(hooks)
+    assert event["event"] == "plan_over_budget"
+    assert "before_copy" not in event
+    assert not hooks.history_dir.exists()
+
+
+def test_plan_pending_evicts_oldest(tmp_path):
+    hooks, plans = make(tmp_path)
+    plan = plans / "plan.md"
+    plan.write_text("- tell Fixture Owner about the fixture\n")
+    args = {"path": str(plan)}
+    for call_id in range(33):
+        hooks.on_pre_tool_call("write_file", args, tool_call_id=str(call_id))
+    assert len(hooks._pending) == 32
+    plan.write_text("# Fixture\n")
+    hooks.on_post_tool_call("write_file", args, "{}", tool_call_id="0")
+    assert not events(hooks)
+    hooks.on_post_tool_call("write_file", args, "{}", tool_call_id="1")
+    assert [e["event"] for e in events(hooks)] == ["owed_line_dropped"]
 
 
 @pytest.mark.parametrize("path", ["~draft.md", "~$lock.docx", "~nosuchuser/x.md"])

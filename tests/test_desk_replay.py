@@ -3,7 +3,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from tools.desk_replay import DeskHooks, InMemoryDesk, replay_case, run_replay
+import pytest
+
+from tools.desk_replay import DeskHooks, InMemoryDesk, _safe_http_url, replay_case, run_replay
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "desk_replay.py"
@@ -82,10 +84,11 @@ def test_replay_calls_hook_with_incoming_message_in_history(monkeypatch):
     monkeypatch.setattr(DeskHooks, "on_pre_llm_call", check_history)
     result = replay_case({
         "id": "fixture-next-turn",
-        "expected_obligations": [{"id": "fixture-promise", "expected_signals": ["hook:promise_unrecorded"]}],
+        "expected_obligations": [{"id": "fixture-promise", "deliverable": "check the fixture report",
+                                  "expected_signals": ["hook:promise_unrecorded"]}],
         "events": [
             {"type": "user_message", "text": "Check the fixture report."},
-            {"type": "assistant_reply", "text": "I'll check tomorrow."},
+            {"type": "assistant_reply", "text": "I'll check the fixture report tomorrow."},
             {"type": "user_message", "text": "ok"},
         ],
     })
@@ -137,3 +140,134 @@ def test_pr_a_gates_and_verdict_modes(tmp_path):
     })
     assert false_ctrl["verdict"] == "FALSE_SURFACE"
     assert false_ctrl["false_surfaces"] == 1
+
+
+FIXTURE_ROW = {
+    "recipient": "Fixture Recipient", "deliverable": "Send the fixture report", "trigger": "next_contact",
+    "next_at": "2000-01-08", "done_when": "Fixture Recipient has the report", "proof_kind": "message_delivered",
+}
+FIXTURE_ID = "pa:desk:0123456789abcdef"
+
+
+def call(operation, data, **event):
+    return {"type": "tool_call", "tool": "pa_desk", "args": {"operation": operation, "data": data}, **event}
+
+
+def deliver(action_id, **event):
+    return call("deliver", {"action_id": action_id, "proof": {"receipt_ref": "fixture:msg1"}}, **event)
+
+
+def test_malformed_http_url_is_rejected():
+    assert _safe_http_url("http://[") is False
+    assert _safe_http_url("https://fixture.example/report") is True
+
+
+def test_reschedule_invalidates_old_wake_and_matches_same_date_retries(tmp_path):
+    desk = InMemoryDesk(tmp_path)
+
+    def apply(operation, **data):
+        return desk.dispatch(call(operation, data)["args"], turn_index=1)
+
+    opened = apply("owe", **FIXTURE_ROW)
+    aid = opened["action_id"]
+    old_revision = opened["wake"]["create"]["revision"]
+    retry = apply("update", action_id=aid, next_at=FIXTURE_ROW["next_at"])
+    revision = retry["wake"]["create"]["revision"]
+    assert revision != old_revision
+    assert apply("wake_receipt", action_id=aid, wake_id="fixture-wake", revision=old_revision)["ok"] is False
+    assert apply("wake_receipt", action_id=aid, wake_id="fixture-wake", revision=revision)["ok"] is True
+    assert "wake" not in apply("update", action_id=aid, next_at=FIXTURE_ROW["next_at"])
+
+    moved = apply("update", action_id=aid, next_at="2000-01-09")
+    assert moved["wake"]["cancel"] == "fixture-wake"
+    assert desk.rows[aid]["wake"] is None
+    assert apply("wake_receipt", action_id=aid, wake_id="fixture-wake", revision=revision)["ok"] is False
+    assert "wake" not in apply("park", action_id=aid, next_at="2000-01-09", reason="fixture retry")
+    parked = apply("park", action_id=aid, next_at="2000-01-08", reason="fixture date change")
+    assert parked["wake"]["create"]["at"] == "2000-01-08"
+    assert parked["wake"]["create"]["revision"] not in (old_revision, revision, moved["wake"]["create"]["revision"])
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_recorded_id_used_for_followup(as_json):
+    result = {"ok": True, "action_id": FIXTURE_ID}
+    report = replay_case({
+        "control": True,
+        "events": [
+            call("owe", {**FIXTURE_ROW, "action_id": "fixture-input-id"},
+                 result=json.dumps(result) if as_json else result),
+            deliver(FIXTURE_ID),
+            {"type": "user_message", "text": "Fixture check"},
+        ],
+    })
+    assert report["verdict"] == "CLEAN"
+    assert report["delta_tokens"] == []
+
+
+def test_recorded_failure_leaves_model_state_unchanged():
+    failed_create = replay_case({
+        "control": True,
+        "events": [
+            call("owe", FIXTURE_ROW, result='{"ok": false}'),
+            {"type": "user_message", "text": "Fixture check"},
+        ],
+    })
+    assert failed_create["verdict"] == "CLEAN"
+    assert not failed_create["delta_tokens"]
+
+    failed_delivery = replay_case({
+        "control": True, "expect_no_delta": False,
+        "initial_rows": [{**FIXTURE_ROW, "action_id": FIXTURE_ID}],
+        "events": [
+            deliver(FIXTURE_ID, result={"ok": False}),
+            {"type": "user_message", "text": "Fixture check"},
+        ],
+    })
+    assert len(failed_delivery["delta_tokens"]) == 1
+
+
+def test_false_surface_counts_all_occurrences_in_daily_bar(tmp_path):
+    cases = tmp_path / "cases.json"
+    launch = {"type": "tool_call", "tool": "terminal", "args": {"command": "codex exec fixture"}}
+    turn = {"type": "user_message", "text": "Fixture check"}
+    invalid = call("list", {"state": "fixture-invalid"})
+    cases.write_text(json.dumps({"cases": [{
+        "control": True, "date": "2000-01-08", "initial_rows": [FIXTURE_ROW],
+        "events": [launch, launch, invalid, invalid, turn, turn],
+    }]}))
+    report = run_replay(cases_path=cases, evidence_dir=tmp_path / "missing-evidence")
+    case, = report["cases"]
+    assert case["false_surfaces"] == 6
+    assert case["false_surface_reasons"] == [
+        "hook:dispatch_unregistered", "gate:schema", "desk:unexpected_delta_surface",
+    ]
+    assert report["summary"]["max_false_surfaces_in_day"] == 6
+    assert report["summary"]["pass_bar"]["false_surfaces_pass"] is False
+
+
+def test_closing_after_valid_delta_does_not_make_it_false():
+    report = replay_case({
+        "control": True, "expect_no_delta": False,
+        "initial_rows": [{**FIXTURE_ROW, "action_id": FIXTURE_ID}],
+        "events": [{"type": "user_message", "text": "Fixture check"}, deliver(FIXTURE_ID)],
+    })
+    assert len(report["delta_tokens"]) == 1
+    assert report["verdict"] == "CLEAN"
+    assert report["false_surfaces"] == 0
+
+
+@pytest.mark.parametrize(("events", "verdict"), [
+    ([{"type": "compaction"}], "UNCLEAR"),
+    ([{"type": "birdie_message", "from": "Unrelated Fixture", "text": "Fixture greeting"}], "UNCLEAR"),
+    ([{"type": "birdie_message", "from": "Fixture Recipient", "text": "Fixture greeting"}], "CAUGHT"),
+    ([{"type": "assistant_reply", "text": "I'll send the fixture report tomorrow."}], "CAUGHT"),
+    ([{"type": "assistant_reply", "text": f"I'll check {FIXTURE_ID} tomorrow."}], "CAUGHT"),
+    ([{"type": "assistant_reply", "text": f"I'll check {FIXTURE_ID}0 tomorrow."}], "UNCLEAR"),
+])
+def test_caught_requires_obligation_specific_evidence(events, verdict):
+    report = replay_case({
+        "expected_obligations": [{"id": FIXTURE_ID, **FIXTURE_ROW}],
+        "events": events,
+    })
+    assert report["verdict"] == verdict
+    assert report["obligations"][0]["status"] == verdict

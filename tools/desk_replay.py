@@ -30,7 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from personal_assistant.desk_hooks import DeskHooks, OWED_ID_RE  # noqa: E402
+from personal_assistant.desk_hooks import DeskHooks, OWED_ID_RE, _json_object  # noqa: E402
 
 # Evidence (an audit's REPORT.md / ROOT-CAUSE.md) is private to each profile: pass --evidence or set
 # DESK_REPLAY_EVIDENCE. Without it, the register summary is skipped.
@@ -105,7 +105,10 @@ def _is_due(next_at: str | None, turn_at: str | None, *, created_turn: int, curr
 
 
 def _safe_http_url(value: str) -> bool:
-    parsed = urlparse(value.strip())
+    try:
+        parsed = urlparse(value.strip())
+    except ValueError:
+        return False
     return parsed.scheme in ("http", "https") and bool(parsed.netloc) and "." in parsed.netloc
 
 
@@ -124,6 +127,7 @@ class InMemoryDesk:
         self.root = Path(root).resolve()
         self.rows: dict[str, dict[str, Any]] = {}
         self._seq = 0
+        self._wake_seq = 0
         self.gate_events: list[dict[str, Any]] = []
         self._dirty_external: dict[str, str] = {}
 
@@ -336,11 +340,8 @@ class InMemoryDesk:
             return {"ok": True, "action_id": row["action_id"], "state": row["state"], "wake": {"cancel": prev_wake}}
         if "next_at" not in data or not _is_iso_time(data.get("next_at"), timestamp=False):
             raise GateViolation("gate:open_row_next_at", "next_at", "expected an ISO date or timestamp")
-        row["next_at"] = str(data["next_at"]).strip()
-        row["parked"] = None
-        row["state"] = "open"
-        row["created_turn"] = min(row["created_turn"], turn_index)
-        return {"ok": True, "action_id": row["action_id"], "state": "open"}
+        wake = self._reschedule(row, str(data["next_at"]).strip(), turn_index)
+        return {"ok": True, "action_id": row["action_id"], "state": "open", **wake}
 
     def _update(self, data: dict[str, Any], *, at: str, turn_index: int) -> dict[str, Any]:
         row = self._require_modifiable_row(data)
@@ -353,12 +354,19 @@ class InMemoryDesk:
                     {"at": at, "field": field, "from": row.get(field), "to": changes[field], "reason": reason}
                 )
             self._dirty_external[row["action_id"]] = "narrowed"
+        wake = self._reschedule(row, changes.get("next_at"), turn_index, retry=True)
         row.update(changes)
-        if "next_at" in changes and row["state"] == "parked":
-            row["state"] = "open"
-            row["parked"] = None
-            row["created_turn"] = min(row["created_turn"], turn_index)
-        return {"ok": True, "action_id": row["action_id"], "fields": dict(row)}
+        return {"ok": True, "action_id": row["action_id"], "fields": dict(row), **wake}
+
+    def _reschedule(self, row, date, turn_index, *, retry=False):
+        if not date or (date == row["next_at"] and row["state"] != "parked" and (not retry or row.get("wake"))):
+            return {}
+        self._wake_seq += 1
+        revision = hashlib.sha256(f"{row['action_id']}:reschedule:{self._wake_seq}".encode()).hexdigest()[:12]
+        previous = row.get("wake")
+        row.update(next_at=date, parked=None, state="open", wake=None, wake_request=revision,
+                   created_turn=min(row["created_turn"], turn_index))
+        return {"wake": {"create": {"action": "create", "revision": revision, "at": date}, "cancel": previous}}
 
     def _wake_receipt(self, data: dict[str, Any]) -> dict[str, Any]:
         row = self._require_modifiable_row(data)
@@ -462,15 +470,17 @@ class InMemoryDesk:
         selected: list[str] = []
         used = len(header)
         omitted = 0
-        for item in parts:
+        visible_ids = []
+        for aid, item in zip(surfaced_ids, parts):
             sep = 2 if selected else 0
             if selected and used + sep + len(item) > budget_chars:
                 omitted += 1
             else:
                 selected.append(item)
+                visible_ids.append(aid)
                 used += sep + len(item)
         suffix = f" (+{omitted} more)" if omitted else ""
-        return header + "; ".join(selected) + suffix, surfaced_ids
+        return header + "; ".join(selected) + suffix, visible_ids
 
 
 def parse_evidence_dir(evidence_dir: Path, *, explicit: bool = False) -> dict[str, Any]:
@@ -593,6 +603,14 @@ def _signal_matches(fired: list[str], expected_patterns: list[str]) -> bool:
     return False
 
 
+def _names_obligation(ob: dict, evidence: dict) -> bool:
+    fields = ("id", "action_id", "key", "message_id", "thread_id", "recipient", "deliverable",
+              "sender", "summary", "excerpt", "questions", "lines", "detail")
+    text = " ".join(str(evidence[key]) for key in fields if key in evidence).casefold()
+    return any(re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", text)
+               for key in ("id", "deliverable", "recipient") if (value := str(ob.get(key) or "").strip().casefold()))
+
+
 def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] | None = None) -> dict[str, Any]:
     case_id = str(case.get("id") or case.get("case_id") or "unnamed-case")
     case_date = str(case.get("date") or "")
@@ -633,7 +651,7 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
         turn_hook_requires_desk_call: dict[int, bool] = {}
         delta_notes: list[str] = []
         desk_signals: list[str] = []
-        surfaced_rows_by_turn: list[list[str]] = []
+        surfaced_rows_by_turn: list[list[dict[str, Any]]] = []
 
         def ensure_turn() -> int:
             nonlocal turn_index
@@ -697,7 +715,7 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
                 )
                 if note:
                     delta_notes.append(note)
-                    surfaced_rows_by_turn.append(surfaced)
+                    surfaced_rows_by_turn.append([dict(desk.rows[aid]) for aid in surfaced])
                     desk_signals.append("desk:due_row_persisted")
 
             elif etype == "assistant_reply":
@@ -724,8 +742,14 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
                     turn_hook_requires_desk_call[cur_turn] = True
 
                 result = event.get("result")
-                if tool_name == "pa_desk":
-                    sim_result = desk.dispatch(args, at=event_at, turn_index=cur_turn)
+                recorded = _json_object(result)
+                if tool_name == "pa_desk" and recorded.get("ok") is not False:
+                    recorded_id = recorded.get("action_id") if recorded.get("ok") is True else None
+                    model_args = args
+                    if recorded_id and args.get("operation") in KINDS:
+                        data = args.get("data") if isinstance(args.get("data"), dict) else args
+                        model_args = {**args, "data": {**data, "action_id": recorded_id}}
+                    sim_result = desk.dispatch(model_args, at=event_at, turn_index=cur_turn)
                     if result is None:
                         result = sim_result
                 elif tool_name == "pa":
@@ -737,7 +761,7 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
                     {
                         "role": "assistant",
                         "content": "",
-                        "tool_calls": [{"function": {"name": tool_name, "arguments": json.dumps(args)}}],
+                        "tool_calls": [{"id": call_id, "function": {"name": tool_name, "arguments": json.dumps(args)}}],
                     }
                 )
 
@@ -748,6 +772,7 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
                     if isinstance(effective_result, str)
                     else json.dumps(effective_result, ensure_ascii=False)
                 )
+                history.append({"role": "tool", "tool_call_id": call_id, "content": serialized_result})
                 hooks.on_post_tool_call(
                     tool_name=tool_name,
                     args=args,
@@ -793,17 +818,20 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
         shadow_records = read_shadow_slice(0)
 
     hooks_fired: list[str] = []
+    evidence = []
     for rec in shadow_records:
         ev_name = str(rec.get("event") or "")
         tag = f"hook:{ev_name}"
         if ev_name == "inbox_capture" and rec.get("source"):
             tag = f"hook:inbox_capture:{rec['source']}"
+        evidence.append((tag, rec))
         if tag not in hooks_fired:
             hooks_fired.append(tag)
 
     gates_fired: list[str] = []
     for g_ev in desk.gate_events:
         g_name = str(g_ev.get("gate") or "gate:unknown")
+        evidence.append((g_name, g_ev))
         if g_name not in gates_fired:
             gates_fired.append(g_name)
 
@@ -813,6 +841,7 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
             unique_desk_signals.append(sig)
 
     all_fired = [*hooks_fired, *gates_fired, *unique_desk_signals]
+    evidence.extend(("desk:due_row_persisted", row) for turn in surfaced_rows_by_turn for row in turn)
 
     total_turns = max(turn_index, 1) if events else 0
     extra_calls = 0
@@ -832,20 +861,21 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
             ev_name = str(rec.get("event") or "")
             sig = f"hook:{ev_name}"
             if ev_name in WARNING_HOOK_EVENTS and not _signal_matches([sig], allowed):
-                if sig not in false_reasons:
-                    false_reasons.append(sig)
-        for g_sig in gates_fired:
+                false_reasons.append(sig)
+        for gate in desk.gate_events:
+            g_sig = str(gate.get("gate") or "gate:unknown")
             if not _signal_matches([g_sig], allowed):
                 false_reasons.append(g_sig)
         if bool(case.get("expect_no_delta", True)) and delta_notes:
             if not _signal_matches(["desk:due_row_persisted"], allowed):
-                false_reasons.append("desk:unexpected_delta_surface")
+                false_reasons.extend("desk:unexpected_delta_surface" for _ in delta_notes)
         else:
             for turn_surfaced in surfaced_rows_by_turn:
-                for aid in turn_surfaced:
-                    row = desk.rows.get(aid)
-                    if row and row["state"] != "open":
-                        false_reasons.append(f"desk:closed_or_parked_surfaced:{aid}")
+                for row in turn_surfaced:
+                    if row["state"] != "open":
+                        false_reasons.append(f"desk:closed_or_parked_surfaced:{row['action_id']}")
+        false_count = len(false_reasons)
+        false_reasons = list(dict.fromkeys(false_reasons))
         verdict = "FALSE_SURFACE" if false_reasons else "CLEAN"
         return {
             "id": case_id,
@@ -857,7 +887,7 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
             "fired": false_reasons if false_reasons else all_fired,
             "hooks_fired": hooks_fired,
             "gates_fired": gates_fired,
-            "false_surfaces": len(false_reasons),
+            "false_surfaces": false_count,
             "false_surface_reasons": false_reasons,
             "turns": total_turns,
             "extra_tool_calls": extra_calls,
@@ -879,37 +909,29 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
             for i, ob in enumerate(obligations, start=1)
         ]
     else:
-        catch_candidates = [
-            sig
-            for sig in all_fired
-            if sig.startswith("hook:") or sig.startswith("gate:") or sig in (
-                "desk:due_row_persisted",
-                "desk:held_wake_kept_open",
-                "desk:orphaned_wake_kept_open",
-            )
-        ]
         obligation_results = []
         all_caught = True
         any_unclear = False
         for i, ob in enumerate(obligations, start=1):
             ob_id = str(ob.get("id") or f"ob_{i}")
-            if bool(ob.get("unclear", False)):
+            candidates = [sig for sig, record in evidence if _names_obligation(ob, record)]
+            if ob.get("unclear") or (not candidates and (all_fired or case.get("evidence_gap"))):
                 any_unclear = True
                 all_caught = False
                 obligation_results.append({"id": ob_id, "caught": False, "status": "UNCLEAR"})
                 continue
             expected_sigs = [str(s) for s in (ob.get("expected_signals") or ob.get("expected_by") or [])]
             if expected_sigs:
-                matched = _signal_matches(catch_candidates, expected_sigs)
+                matched = _signal_matches(candidates, expected_sigs)
             else:
-                matched = bool(catch_candidates)
+                matched = bool(candidates)
             if not matched:
                 all_caught = False
             obligation_results.append(
                 {"id": ob_id, "caught": matched, "status": "CAUGHT" if matched else "MISSED"}
             )
 
-        if any_unclear or (not all_caught and bool(case.get("evidence_gap", False)) and not catch_candidates):
+        if any_unclear:
             verdict = "UNCLEAR"
         elif all_caught:
             verdict = "CAUGHT"
