@@ -1,12 +1,12 @@
 ---
 name: rideshare-booking
-description: Use to prepare and request Uber, Lyft, taxi, or rideshare trips after final confirmation, including pickup/dropoff, fare estimate, pickup zone, luggage, surge, and payment descriptor.
+description: Use to prepare and request Uber, Lyft, Grab, taxi, or rideshare trips after final confirmation, including Grab rides on the owner's iPhone, including pickup/dropoff, fare estimate, pickup zone, luggage, surge, and payment descriptor.
 metadata:
   openclaw:
     skillKey: rideshare-booking
   hermes:
     category: travel
-    tags: ["travel", "rideshare", "uber", "ground-transport", "confirmation"]
+    tags: ["travel", "rideshare", "uber", "grab", "ground-transport", "confirmation"]
 ---
 
 # Rideshare Booking
@@ -23,6 +23,7 @@ Prepare ground transportation and ask before the final ride request.
 - `references/standing-orders.md` for final confirmation rules.
 - `references/browser-auth.md` for account and browser handling.
 - `references/japan-korea.md` for trips in Japan or Korea (local providers and which need the user's app, login or phone).
+- `grab-iphone.md` in `../personal-assistant/references/` for Grab rides on the owner's iPhone through Sightless: the screen map and the rules for every Grab ride or order.
 - `travel-ledger` for ride action records, fare/payment readiness, pickup/dropoff proof, and request status.
 
 ## Workflow
@@ -41,8 +42,12 @@ If a pickup or dropoff field resets or switches city after two tries, stop retry
 
 If you stop without a fare for the requested pickup, or earlier at a login, the user's app, no availability or a blocked site, record that stop in `travel-ledger` before replying: the stopping URL, what is prepared, what is missing and the next step. Put the next step in the reply too. It must be something other than retrying the page or field that stopped you, or an app that already showed no availability or an error: the user opening the provider's app and entering the pickup, dropoff, time and class (`references/japan-korea.md` says which providers need the user's app, login or phone, and what to stage), another provider, or what you need from the user.
 
+## Grab on the owner's iPhone
+
+When the owner asks for a Grab ride and their iPhone is mirrored in Sightless, follow `grab-iphone.md`. Check for an active ride first, stop and ask on an ambiguous destination, apply an offer before the request, and stop on Face ID, an OTP or a payment screen. Ask before the binding tap unless a standing limit the owner recorded covers this ride, then tap it once. Workflow steps 6–8 still apply: the final confirmation summary, the re-check, and the `travel-ledger` record.
+
 ## Must Not
 
-- Do not request a ride before the final-state confirmation.
+- Do not request a ride before the final-state confirmation. The one exception is a Grab ride inside a standing limit the owner recorded (see `grab-iphone.md`).
 - Do not change account, phone, payment, safety, or profile settings without a final-state confirmation.
 - Do not share sensitive location history beyond the active trip need.
