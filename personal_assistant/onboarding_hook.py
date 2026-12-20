@@ -2,7 +2,7 @@
 import os
 import re
 
-from . import concierge, setup
+from . import concierge, setup, standing_approvals
 from .state import Ledger
 from .modes import cos_enabled
 
@@ -94,6 +94,9 @@ def _unattended(platform=None):
 
 def make_pre_llm_call(root, get_config, *, chief_of_staff=False):
     def hook(**kwargs):
+        session_id = kwargs.get("session_id")
+        turn = standing_approvals.begin_turn(session_id)
+        owner_message = None
         mode_context = None
         try:
             message = kwargs.get("user_message")
@@ -133,6 +136,10 @@ def make_pre_llm_call(root, get_config, *, chief_of_staff=False):
                 if note:
                     mode_context = {"context": (mode_context["context"] + "\n" if mode_context else "") + note}
             current = setup.state(ledger)
+            platform, sender = kwargs.get("platform"), kwargs.get("sender_id")
+            if turn is not None and platform and sender and (platform, sender) == (
+                    current["active_platform"], current["active_sender_id"]):
+                owner_message = {"text": message, "platform": platform, "sender_id": sender}
             status = current["status"]
             if (status in {"not_started", "offered"} and not any(current[k] for k in ("asked", "answers", "skipped", "requested_section"))
                     and SET_ME_UP.search(message) and not NOT_A_SETUP_REQUEST.search(message)):
@@ -210,4 +217,6 @@ def make_pre_llm_call(root, get_config, *, chief_of_staff=False):
             return {"context": text}
         except Exception:
             return mode_context
+        finally:
+            standing_approvals.finish_turn(session_id, turn, owner_message)
     return hook
