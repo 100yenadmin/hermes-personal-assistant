@@ -54,3 +54,25 @@ def test_tripcom_flight_search_opens_the_results_url():
     assert "or the trip has children, infants or another cabin, use the search form (`references/tripcom-playbook.md`)" in body
     playbook = " ".join((SKILLS / "tripcom-flight-hotel-booking" / "references" / "tripcom-playbook.md").read_text().split())
     assert "starts from the direct results URL in `SKILL.md`" in playbook
+
+
+def test_grab_iphone_lane_keeps_its_safety_rules():
+    # Grab on the owner's iPhone through Sightless (#389): both skills point at one shared page.
+    root = Path(__file__).resolve().parents[1] / "skills"
+    page = " ".join((root / "personal-assistant/references/grab-iphone.md").read_text().split())
+    for name in ("rideshare-booking", "food-delivery-to-hotel"):
+        assert "`grab-iphone.md` in `../personal-assistant/references/`" in text(name)
+        assert (root / name / "../personal-assistant/references/grab-iphone.md").is_file()
+    for rule in ("Check for an active ride or order first", "Ambiguous place, store or branch: stop and ask",
+                 "Greyed-out store = closed", "Offers before checkout",
+                 "Stop on Face ID, a passcode, an OTP, or any payment or card screen",
+                 "Tap the binding control once", "Never tap it a second time",
+                 "A general approval to use `computer_use` is never approval for a ride or an order",
+                 "The owner's saved preferences and limits do not replace this ask",
+                 "The request's status is then unknown", "Do not tap the **Book** button shown there",
+                 "Never for a binding control", "If the basket already holds items you did not add, stop and ask",
+                 "use it only if the owner says so", "Call `action_result` on the same action",
+                 "Never resubmit an unknown result", "Never unlock the phone",
+                 "Unverified: the **Standard** / **Priority** delivery chooser is expected only at checkout",
+                 "never change the payment method or the class to qualify"):
+        assert rule in page

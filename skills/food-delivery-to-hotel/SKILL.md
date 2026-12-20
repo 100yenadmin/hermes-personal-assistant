@@ -1,12 +1,12 @@
 ---
 name: food-delivery-to-hotel
-description: Use to find, prepare, and submit food delivery orders to a hotel after final confirmation, including hotel delivery policy, address, ETA, allergies, fees, tip, and payment descriptor.
+description: Use to find, prepare, and submit food delivery orders to a hotel or home after final confirmation, including Grab Food and GrabMart on the owner's iPhone, hotel delivery policy, address, ETA, allergies, fees, tip, and payment descriptor.
 metadata:
   openclaw:
     skillKey: food-delivery-to-hotel
   hermes:
     category: travel
-    tags: ["travel", "food-delivery", "hotel", "order", "confirmation"]
+    tags: ["travel", "food-delivery", "hotel", "grab", "order", "confirmation"]
 ---
 
 # Food Delivery To Hotel
@@ -23,6 +23,7 @@ Help the user eat after arrival. Prepare the order, then ask before final order 
 - `references/standing-orders.md` for final confirmation rules.
 - `references/browser-auth.md` for account and payment handling.
 - `references/japan-korea.md` for trips in Japan or Korea (local providers and which need the user's app, login or phone).
+- `grab-iphone.md` in `../personal-assistant/references/` for Grab Food and GrabMart on the owner's iPhone through Sightless: the screen map and the rules for every Grab ride or order.
 - `travel-ledger` for food-order action records, delivery address readiness, Browserbase checkpoints, payment readiness, and receipt proof.
 
 ## Workflow
@@ -44,6 +45,10 @@ If you stop earlier, at a login, the user's app, no availability or a blocked si
 Prefer konbini or grocery delivery where available. Stage a cart within the user's budget including delivery fees (report it only from a read of the cart page), with quantities, allergens and allowed substitutions noted; label unknown allergens and ask before substituting.
 Check whether the hotel accepts deliveries at the front desk or permits room delivery, and arrange a feasible collection time. Share a room number only after the user approves the order and only if hotel policy requires it.
 Stop at a required user login or at checkout with the `travel-approval-packet`, cart, total, ETA and hotel handoff instructions. For an app-only route, prepare the item list and exact app steps, stopping before final order submit. Keep the existing human-verification handoff below: the user completes a CAPTCHA or code with the cart staged.
+
+## Grab Food and GrabMart on the owner's iPhone
+
+When the owner asks for a Grab Food or GrabMart order and their iPhone is mirrored in Sightless, follow `grab-iphone.md`. Check for an active order first, stop and ask on an ambiguous store or branch, treat a greyed-out store as closed, and stop on Face ID, an OTP or a payment screen. The owner's saved budget, delivery speed and usual items decide what you stage, but every Grab order still gets one short ask before it is placed. Workflow steps 5–7 and 9 still apply: read the basket, record the checkpoint, build the final confirmation summary, and verify and record the order. Step 8's live view does not apply here: after the owner's yes, re-read the checkout and tap the order button once. For Grab, this lane replaces the app-only handoff in Snacks and groceries.
 
 ## Browser Friction
 
