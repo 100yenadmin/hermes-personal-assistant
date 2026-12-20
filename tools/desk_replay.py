@@ -132,8 +132,10 @@ class InMemoryDesk:
         self._dirty_external: dict[str, str] = {}
 
     def _next_id(self) -> str:
+        # Same shape as production (pa:desk: + 16 lowercase hex) so the hooks'
+        # strict desk-id check accepts it; a counter keeps replays reproducible.
         self._seq += 1
-        return f"pa:desk:{self._seq:04d}"
+        return f"pa:desk:{self._seq:016x}"
 
     def _record_gate(self, gate: str, field: str, reason: str, op: str, action_id: str | None = None) -> dict[str, Any]:
         entry = {"gate": gate, "field": field, "error": reason, "operation": op, "action_id": action_id}
