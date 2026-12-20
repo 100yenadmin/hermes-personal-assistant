@@ -75,6 +75,6 @@ def test_grab_iphone_lane_keeps_its_safety_rules():
                  "Never resubmit an unknown result", "Never unlock the phone",
                  "Unverified: the **Standard** / **Priority** delivery chooser is expected only at checkout",
                  "never change the payment method or the class to qualify",
-                 "do not request again until Grab shows the first request failed, expired or was cancelled",
-                 "record the status, or the place where you stopped, in `travel-ledger` before reporting"):
+                 "If nothing is there, report \"status unknown\" and do not request again until Grab shows the first request failed, expired or was cancelled; then ask the owner again.",
+                 "safe provider evidence, and record the status, or the place where you stopped, in `travel-ledger` before reporting. Never resubmit an unknown result."):
         assert rule in page
