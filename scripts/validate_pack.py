@@ -215,8 +215,8 @@ def main():
         front = yaml.safe_load(header[1]) if len(header) == 3 else {}
         if (front or {}).get("metadata", {}).get("hermes", {}).get("pa_mode") != "chief_of_staff":
             fail(errors, f"{path.parent.name} must declare the chief_of_staff mode marker")
-    if set(native_manifest.get("provides_tools") or []) != {"pa", "pa_delivery_ack", "pa_call"}:
-        fail(errors, "plugin.yaml must declare pa, pa_call and conditional pa_delivery_ack tools")
+    if set(native_manifest.get("provides_tools") or []) != {"pa", "pa_desk", "pa_delivery_ack", "pa_call"}:
+        fail(errors, "plugin.yaml must declare pa, pa_desk, pa_call and conditional pa_delivery_ack tools")
     if {"python_dependencies", "pip_dependencies"} & native_manifest.keys():
         fail(errors, "plugin.yaml must not declare Python dependencies")
     pyproject = ROOT / "pyproject.toml"

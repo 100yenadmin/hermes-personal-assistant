@@ -1,0 +1,330 @@
+"""Desk commitments and their profile-local Markdown view."""
+from collections import defaultdict
+import fcntl
+import os
+from pathlib import Path
+import tempfile
+from uuid import uuid4
+
+from .context import _iso_time, local_time, loop_fields, loop_state, owner_zone
+from .privacy import safe_url
+from .state import Ledger, legacy, now
+
+
+KINDS = {
+    "owe": ("our_promise", "us"),
+    "ask": ("ask_owner", "owner"),
+    "wait": ("waiting_on_them", "them"),
+    "task": ("task", "us"),
+}
+TRIGGERS = ("next_contact", "at", "on_event")
+PROOF_KINDS = ("message_delivered", "live_state_verified", "owner_confirmed", "artifact")
+LIST_STATES = ("open", "parked", "closed", "all")
+PARK_STATES = ("optional", "dropped")
+NARROWING = ("trigger", "deliverable", "recipient")
+ROW_FIELDS = {
+    "title": "title", "recipient": "counterparty", "deliverable": "deliverable",
+    "trigger": "trigger", "next_at": "chase_at", "done_when": "done_when",
+    "proof_kind": "proof_kind", "rung": "rung", "project": "project",
+    "tags": "tags", "source_ref": "source_ref", "priority": "priority",
+}
+CAP = 40_000
+
+SCHEMA = {
+    "name": "pa_desk",
+    "description": "Track one promise, ask, wait or task per row. See personal-assistant references/desk.md for gates and HeartBeat wakes.",
+    "parameters": {"type": "object", "required": ["operation"], "properties": {
+        "operation": {"type": "string", "enum": [*KINDS, "update", "deliver", "park", "list", "wake_receipt"]},
+        "data": {"type": "object", "properties": {
+            **{name: {"type": "string"} for name in (
+                "action_id", "title", "recipient", "deliverable", "done_when", "project",
+                "source_ref", "reason", "wake_id",
+            )},
+            "trigger": {"type": "string", "enum": list(TRIGGERS)},
+            "next_at": {"type": "string", "description": "ISO date or timestamp. Required for open rows."},
+            "proof_kind": {"type": "string", "enum": list(PROOF_KINDS)},
+            "proof": {"type": "object", "properties": {name: {"type": "string"} for name in (
+                "receipt_ref", "evidence", "at", "quote", "path",
+            )}},
+            "state": {"type": "string", "enum": [*LIST_STATES, *PARK_STATES]},
+            "rung": {"type": "integer", "minimum": 0, "maximum": 5},
+            "tags": {"type": "array", "items": {"type": "string"}},
+            "priority": {"type": ["string", "integer"]},
+        }},
+    }},
+}
+
+
+class DeskError(ValueError):
+    def __init__(self, field, reason):
+        super().__init__(reason)
+        self.field = field
+
+
+def error(field, reason):
+    return {"ok": False, "field": field, "error": reason}
+
+
+def _text(data, field, limit=None):
+    value = data.get(field)
+    if not isinstance(value, str) or not value.strip():
+        raise DeskError(field, "expected a non-empty string")
+    if limit is not None and len(value) > limit:
+        raise DeskError(field, f"at most {limit} characters")
+    return value.strip()
+
+
+def _choice(data, field, choices):
+    value = data.get(field)
+    if value not in choices:
+        raise DeskError(field, "expected " + " or ".join(choices))
+    return value
+
+
+def _time(data, field, *, timestamp=False):
+    value = _text(data, field)
+    if not _iso_time(value, timestamp=timestamp):
+        raise DeskError(field, "expected an ISO timestamp" if timestamp else "expected an ISO date or timestamp")
+    return value
+
+
+def _row_changes(data, *, create=False):
+    if create:
+        for field in ("recipient", "deliverable", "trigger", "done_when", "proof_kind", "next_at"):
+            if field not in data:
+                raise DeskError(field, "required")
+    fields = {}
+    for field in ROW_FIELDS:
+        if field not in data:
+            continue
+        value = data[field]
+        if field == "trigger":
+            value = _choice(data, field, TRIGGERS)
+        elif field == "proof_kind":
+            value = _choice(data, field, PROOF_KINDS)
+        elif field == "next_at":
+            value = _time(data, field)
+        elif field == "rung":
+            if type(value) is not int or not 0 <= value <= 5:
+                raise DeskError(field, "expected an integer from 0 to 5")
+        elif field == "tags":
+            if not isinstance(value, list) or any(not isinstance(tag, str) or not tag.strip() for tag in value):
+                raise DeskError(field, "expected a list of non-empty strings")
+        elif field == "priority" and type(value) is int:
+            pass
+        else:
+            value = _text(data, field)
+        fields[ROW_FIELDS[field]] = value
+    return fields
+
+
+def _confirmation(root, kind, proof, at):
+    if not isinstance(proof, dict):
+        raise DeskError("proof", "required to close a row")
+    if kind == "message_delivered":
+        receipt = _text(proof, "receipt_ref")
+        return {"by": "agent", "at": at, "evidence": receipt, "receipt_ref": receipt}
+    if kind == "live_state_verified":
+        return {"by": "agent", "at": _time(proof, "at", timestamp=True), "evidence": _text(proof, "evidence")}
+    if kind == "owner_confirmed":
+        quote = _text(proof, "quote", limit=500)
+        return {"by": "owner", "at": _time(proof, "at", timestamp=True), "evidence": quote, "quote": quote}
+    if kind == "artifact":
+        path = _text(proof, "path")
+        url = path.lower().startswith(("http://", "https://"))
+        if url and safe_url(path):
+            return {"by": "agent", "at": at, "evidence": path, "path": path}
+        if not url:
+            try:
+                (root / path).resolve(strict=True).relative_to(root)
+            except (OSError, RuntimeError, ValueError):
+                pass
+            else:
+                return {"by": "agent", "at": at, "evidence": path, "path": path}
+        raise DeskError("path", "expected an existing path under the profile or an HTTP(S) URL")
+    raise DeskError("proof_kind", "row needs a declared proof kind")
+
+
+def _row_state(row):
+    state = loop_state(row, {})
+    return "open" if state == "done_unconfirmed" else state
+
+
+def _rows(ledger):
+    for row in ledger.list("action") if ledger.path.exists() else []:
+        state = _row_state(row)
+        if state is not None:
+            yield {**row, "state": state, "needs_triage": row["fields"].get("desk") is not True}
+
+
+def _wake(ledger, identity, date, previous):
+    return {"create": {
+        "action": "create", "title": f"Desk {identity}", "reason": "Dated desk commitment",
+        "note": f"Load personal-assistant references/desk.md and check pa:{identity} on the desk.",
+        "trigger": {"kind": "at", "at": local_time(date, owner_zone(ledger)).isoformat()},
+        "owner_asked": False,
+    }, "cancel": previous}
+
+
+def _edit(ledger, operation, data, at):
+    if operation in KINDS:
+        fields = _row_changes(data, create=True)
+        kind, actor = KINDS[operation]
+        fields = {"desk": True, "loop_kind": kind, "next_actor": actor, "opened_at": at,
+                  "rung": 5, "tags": [], "history": [], **fields}
+        identity = f"pa:desk:{uuid4().hex[:16]}"
+        return identity, fields, "pending", _wake(ledger, identity, fields["chase_at"], None)
+
+    identity = _text(data, "action_id")
+    row = ledger.get("action", identity)
+    if not row or row["fields"].get("desk") is not True:
+        raise DeskError("action_id", "expected an existing desk row")
+    prior = row["fields"]
+    if _row_state(row) == "closed":
+        raise DeskError("action_id", "row is closed")
+    if operation == "deliver":
+        proof = _confirmation(ledger.root, prior.get("proof_kind"), data.get("proof"), at)
+        proof["recorded_at"] = at
+        return identity, {"confirmation": proof, "parked": None}, "completed", {"cancel": prior.get("wake")}
+    if operation == "wake_receipt":
+        if _row_state(row) != "open" or not prior.get("chase_at"):
+            raise DeskError("action_id", "only an open dated row can hold a wake")
+        return identity, {"wake": _text(data, "wake_id")}, None, None
+
+    if operation == "park":
+        reason = _text(data, "reason")
+        if "state" in data:
+            state = _choice(data, "state", PARK_STATES)
+            if "next_at" in data:
+                raise DeskError("next_at", "choose a park state or a new date")
+            fields = {"parked": {"state": state, "reason": reason, "at": at}}
+            status = None
+            if state == "dropped":
+                fields.update(loop_cancelled={"by": "agent", "at": at}, reason=reason)
+                status = "cancelled"
+            return identity, fields, status, {"cancel": prior.get("wake")}
+        fields = {"chase_at": _time(data, "next_at"), "reason": reason}
+    else:
+        fields = _row_changes(data)
+        narrowed = [field for field in NARROWING
+                    if ROW_FIELDS[field] in fields and fields[ROW_FIELDS[field]] != prior.get(ROW_FIELDS[field])]
+        if narrowed:
+            reason = _text(data, "reason")
+            fields["history"] = [*prior.get("history", []), *(
+                {"at": at, "field": field, "from": prior.get(ROW_FIELDS[field]),
+                 "to": fields[ROW_FIELDS[field]], "reason": reason} for field in narrowed
+            )]
+
+    date = fields.get("chase_at")
+    if date and (date != prior.get("chase_at") or _row_state(row) == "parked"):
+        fields["parked"] = None
+        return identity, fields, None, _wake(ledger, identity, date, prior.get("wake"))
+    return identity, fields, None, None
+
+
+def _output_dir(root, config):
+    directory = config.get("output_dir", "exports/desk")
+    try:
+        path = root / directory
+        path = path.resolve()
+        path.relative_to(root)
+        legacy._ensure_directory(root, path, label="desk output directory")
+        return path
+    except (OSError, RuntimeError, TypeError, ValueError):
+        raise DeskError("output_dir", "expected a writable directory under the profile") from None
+
+
+def _line(row):
+    fields = row["fields"]
+    cells = (row["action_id"], fields.get("title") or fields.get("deliverable") or fields.get("summary"),
+             fields.get("counterparty"), fields.get("chase_at"), fields.get("done_when"))
+    return " · ".join(" ".join(str(cell).split()) if cell else "—" for cell in cells) + "\n"
+
+
+def _open_markdown(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        if row["state"] == "open":
+            key = "needs_triage" if row["needs_triage"] else row["fields"].get("rung", 5)
+            groups[key].append(row)
+    result = bytearray(b"# Desk\n")
+    remaining = sum(map(len, groups.values()))
+    for group in (*range(6), "needs_triage"):
+        heading = f"\n## {'Rung ' + str(group) if isinstance(group, int) else group}\n"
+        for row in groups[group]:
+            entry = (heading + _line(row)).encode()
+            note = f"\n{remaining} row(s) left out at the 40 KB cap.\n".encode()
+            if len(result) + len(entry) + (len(note) if remaining > 1 else 0) > CAP:
+                return bytes(result + note)
+            result.extend(entry)
+            heading = ""
+            remaining -= 1
+    return bytes(result)
+
+
+def _atomic_write(path, content):
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(content)
+            handle.close()
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def _archive_path(output, stamp):
+    return output / f"DESK-archive-{stamp[:7]}.md"
+
+
+def _render(root, output, rows):
+    archives = defaultdict(list)
+    for row in rows:
+        if row["state"] == "closed" and not row["needs_triage"]:
+            fields = row["fields"]
+            stamp = ((fields.get("parked") or {}).get("at")
+                     or (fields.get("confirmation") or {}).get("recorded_at") or row["updated_at"])
+            archives[_archive_path(output, stamp)].append(row)
+    for path, closed in archives.items():
+        legacy._validate_existing_path(root, path, label="desk output directory")
+        prior = path.read_text(encoding="utf-8") if path.exists() else "# Desk archive\n"
+        known = {line.partition(" · ")[0] for line in prior.splitlines()}
+        added = [_line(row) for row in closed if row["action_id"] not in known]
+        if added:
+            _atomic_write(path, (prior + "".join(added)).encode())
+    _atomic_write(output / "DESK.md", _open_markdown(rows))
+
+
+def dispatch(profile_root, args, *, config=None):
+    """Apply one desk operation; return pulse calls for the caller to execute."""
+    try:
+        if not isinstance(args, dict):
+            raise DeskError("operation", "expected an operation")
+        op = args.get("operation")
+        if op not in SCHEMA["parameters"]["properties"]["operation"]["enum"]:
+            raise DeskError("operation", "unknown desk operation")
+        data = args.get("data", {})
+        if not isinstance(data, dict):
+            raise DeskError("data", "expected an object")
+        ledger = Ledger(profile_root, read_only=op == "list")
+        if op == "list":
+            state = _choice({"state": data.get("state", "open")}, "state", LIST_STATES)
+            return {"ok": True, "rows": [row for row in _rows(ledger) if state in ("all", row["state"])]}
+        output = _output_dir(ledger.root, config or {})
+        lock = ledger.path.with_name(".pa-desk.lock")
+        legacy._validate_existing_path(ledger.root, lock)
+        fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "rb+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            at = now()
+            identity, fields, status, wake = _edit(ledger, op, data, at)
+            legacy._validate_existing_path(ledger.root, output / "DESK.md", label="desk output directory")
+            if status in {"completed", "cancelled"}:
+                legacy._validate_existing_path(ledger.root, _archive_path(output, at), label="desk output directory")
+            row = ledger.put("action", identity, loop_fields(fields), action_type="commitment", status=status)
+            _render(ledger.root, output, list(_rows(ledger)))
+        return {"ok": True, **row, **({"wake": wake} if wake is not None else {})}
+    except DeskError as exc:
+        return error(exc.field, str(exc))
+    except (OSError, RuntimeError, ValueError):
+        return error("desk", "could not read or write the profile desk")

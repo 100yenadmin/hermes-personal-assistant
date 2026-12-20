@@ -86,6 +86,17 @@ def register(ctx):
     ctx.register_tool(name="pa", toolset="personal_assistant", schema=SCHEMA,
                       handler=handle, description=SCHEMA["description"])
 
+    from .personal_assistant import desk
+
+    def handle_desk(args, **kwargs):
+        config = get_config("desk", {}) if callable(get_config) else {}
+        if not isinstance(config, dict) or config.get("enabled") is not True:
+            return json.dumps(desk.error("enabled", "set desk.enabled to true to use pa_desk"))
+        return json.dumps(desk.dispatch(root, args, config=config), ensure_ascii=False)
+
+    ctx.register_tool(name="pa_desk", toolset="personal_assistant", schema=desk.SCHEMA,
+                      handler=handle_desk, description=desk.SCHEMA["description"])
+
     from .personal_assistant.calls import dispatch as call_dispatch, SCHEMA as CALL_SCHEMA
     call_actions = CALL_SCHEMA["parameters"]["properties"]["action"]["enum"]
 

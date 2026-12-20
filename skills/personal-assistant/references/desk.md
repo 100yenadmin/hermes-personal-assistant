@@ -1,0 +1,29 @@
+# PA desk
+
+With the plugin setting `desk.enabled: true`, use `pa_desk(operation, data)`
+for a promise we owe, an ask for the owner, a wait on someone else, or a task
+we own. Use `owe`, `ask`, `wait` or `task` with one `recipient`, one
+`deliverable` and one `trigger` (`next_contact`, `at` or `on_event`).
+Split a fix and an explanation into two rows. Set `next_at` (ISO date or
+timestamp), `done_when` and `proof_kind`. Use `rung` from 0 (first) to 5.
+Optional fields include `title`, `project`, `tags`, `source_ref` and `priority`.
+
+Use `update` with `action_id` and the changed fields. Give a `reason` when
+changing the recipient, deliverable or trigger. Use `park` with `action_id`,
+`reason` and either a new `next_at` or `state` of `optional` or `dropped`.
+Set a new date to resume an optional row. Use `list` with `state` of `open`
+(default), `parked`, `closed` or `all`. Legacy loops appear as `needs_triage`.
+
+Use `deliver` with `action_id` and a `proof` object once the row's outcome
+is met. For `message_delivered`, give `receipt_ref`. For
+`live_state_verified`, give `evidence` and an ISO timestamp `at`. For
+`owner_confirmed`, give the owner's words in `quote` (up to 500 characters)
+and their timestamp `at`. For `artifact`, give `path` as a file or directory
+under the profile or an HTTP(S) URL.
+
+In the same turn, if the result has `wake.cancel`, call
+`pulse({"action":"cancel","id":"<wake.cancel>"})` before making any replacement.
+Pass `wake.create` as the arguments to `pulse`. Record the returned wake ID
+with `pa_desk(operation="wake_receipt", data={"action_id":"…","wake_id":"…"})`.
+Each write refreshes `DESK.md` under the profile in `desk.output_dir`
+(default `exports/desk`).

@@ -346,7 +346,23 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         if data.get("action_type") in EVIDENCE_TYPES or str(identity).startswith(EVIDENCE_PREFIXES) or (existing and existing["action_type"] in EVIDENCE_TYPES):
             raise ValueError("evidence records are written with operation evidence")
         from .context import loop_fields
-        fields = loop_fields(data.pop("fields", {}))
+        fields = data.pop("fields", {})
+        prior = (existing or {}).get("fields", {})
+        if prior.get("desk") is True:
+            locked = {"loop_kind", "counterparty", "deliverable", "trigger", "chase_at", "done_when",
+                      "proof_kind", "status", "confirmation", "loop_cancelled", "parked", "history",
+                      "desk", "next_actor", "wake"}
+            if (not isinstance(fields, dict)
+                    or any(fields[key] != prior.get(key) for key in locked & fields.keys())
+                    or locked.intersection(data.get("remove") or ())
+                    or any(key in data and data[key] != existing[key] for key in ("status", "action_type"))):
+                raise ValueError("use pa_desk")
+            fields = {key: value for key, value in fields.items() if key not in locked}
+            data.pop("status", None)
+            data.pop("action_type", None)
+        elif isinstance(fields, dict) and fields.get("desk") is True:
+            raise ValueError("use pa_desk")
+        fields = loop_fields(fields)
         columns = {"remove", "invalidate", "title", "status", "action_type", "trip_id", "provider"}
         if existing and existing["action_type"] == "transaction" and not columns & set(data):
             return ledger.put_loop_bookkeeping(identity, fields)  # Refuses anything but loop bookkeeping fields.

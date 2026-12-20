@@ -17,7 +17,7 @@ MAX_STRING_CHARS = 2000
 MAX_GUIDE_CHARS = 4000
 _COMMITMENT_TYPES = {"commitment", "transaction", "refund", "return"}
 _KANBAN_DONE = {"done", "archived"}
-LOOP_KINDS = {"ask_owner", "delegated", "our_promise", "waiting_on_them"}
+LOOP_KINDS = {"ask_owner", "delegated", "our_promise", "waiting_on_them", "task"}
 NEXT_ACTORS = {"owner", "us", "them"}
 CHASE_LADDER = (("day2", 2), ("day5", 5), ("day10", 10), ("escalate", 11))
 APPROVAL_OVERDUE_DAYS = 2
@@ -135,7 +135,7 @@ def loop_fields(fields: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(fields, dict):
         return fields
     if "loop_kind" in fields and (not isinstance(fields["loop_kind"], str) or fields["loop_kind"] not in LOOP_KINDS):
-        raise ValueError("loop_kind must be ask_owner, delegated, our_promise or waiting_on_them")
+        raise ValueError("loop_kind must be ask_owner, delegated, our_promise, waiting_on_them or task")
     if "next_actor" in fields and (not isinstance(fields["next_actor"], str) or fields["next_actor"] not in NEXT_ACTORS):
         raise ValueError("next_actor must be owner, us or them")
     for name in ("opened_at", "last_chased_at", "snoozed_until", "chase_at"):
@@ -230,6 +230,11 @@ def loop_chase(fields: dict[str, Any], *, created_at: Any = None, moment: dt.dat
     opened = local_time(fields.get("opened_at"), zone) or local_time(created_at, zone)
     if opened is None:
         return {"step": "none", "next_chase_at": None, "age_days": None, "escalated": False}
+    if fields.get("desk") is True:
+        target = local_time(fields.get("chase_at"), zone)
+        return {"step": "owner_time" if target is not None and target <= moment else "none",
+                "next_chase_at": target.isoformat() if target is not None else None,
+                "age_days": (today - opened.date()).days, "escalated": False}
     chased = local_time(fields.get("last_chased_at"), zone)
     log = [entry for entry in fields.get("chase_log") or [] if isinstance(entry, dict)] \
         if isinstance(fields.get("chase_log"), list) else []
@@ -299,6 +304,8 @@ def loop_state(action: dict[str, Any], kanban: dict[str, Any]) -> str | None:
         return None
     if _confirmed(fields) or _cancelled(fields) or action.get("status") == "cancelled":
         return "closed"
+    if fields.get("desk") is True:
+        return "parked" if (fields.get("parked") or {}).get("state") == "optional" else "open"
     done = kanban.get("status") in _KANBAN_DONE or action.get("status") in {"completed", "confirmed", "done"}
     return "done_unconfirmed" if done else "open"
 
@@ -333,6 +340,8 @@ def _loop_step(fields: dict[str, Any], item: dict[str, Any], zone: dt.tzinfo) ->
            "us": "do our next step now, or tell the owner it has slipped"}.get(
         str(fields.get("next_actor")), "remind the owner of the open ask")
     planned = fields.get("next_step") or fields.get("next_action")
+    if fields.get("desk") is True:
+        return f"Chase {step}: {how}. Use pa_desk to move the date or record the outcome."
     return (f"Chase {step}: {how}; then record last_chased_at and chase_log."
             + (f" Next step: {planned}" if planned else ""))
 
@@ -490,6 +499,8 @@ def next_actions(ledger, data: dict[str, Any] | None = None,
             if state == "closed" and not live:
                 excluded_closed_loops += 1
                 continue
+            if state == "parked":
+                continue
         elif kanban.get("status") in _KANBAN_DONE:
             excluded_completed += 1
             continue
@@ -544,6 +555,7 @@ def next_actions(ledger, data: dict[str, Any] | None = None,
             item["next_step"] = "Reconcile the provider result with the linked Kanban commitment."
         else:
             item["next_step"] = (fields.get("next_action") or (loop and fields.get("next_step"))
+                                 or (fields.get("desk") is True and fields.get("deliverable"))
                                  or fields.get("blocked_reason") or "Review current source facts and choose one action.")
         if loop:
             item["loop_state"] = state
