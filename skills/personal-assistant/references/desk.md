@@ -64,8 +64,8 @@ and for other P1 sends when both `in_reply_to` and `reply_to` are empty or absen
 A successful desk wait, pulse create, or configured reply-wait tool in the same
 turn suppresses the event. The hooks also log `stale_voice` for Ogg attachments
 without a matching speech result that turn, and `truncated_helper`
-when a helper hits its iteration limit and the turn ends without a later
-dispatch or a note about the partial result. Of these three checks, only
+when the turn ends without a dispatch after the latest truncation or a note
+disclosing the partial result. Of these three checks, only
 `awaited_unwatched` adds a warning in enforce mode, on the next turn.
 `desk.awaited_send_tools` defaults to `[birdie_send_message]`,
 `desk.reply_wait_tools` defaults to `[birdie_wait_for_reply]`, and

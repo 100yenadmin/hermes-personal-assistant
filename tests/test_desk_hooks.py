@@ -246,9 +246,11 @@ def test_new_turn_check_failure_preserves_promise_warning(tmp_path, monkeypatch)
 @pytest.mark.parametrize(("reply", "speech", "stale"), [
     ("MEDIA:/fixture/voice.ogg", "/fixture/voice.ogg", []),
     ("MEDIA:/fixture/voice.ogg", "Saved voice.ogg", []),
+    ("MEDIA:/fixture/voice.ogg", "/fixture/not-voice.ogg", ["/fixture/voice.ogg"]),
     ("MEDIA:/fixture/voice.ogg", None, ["/fixture/voice.ogg"]),
     ("MEDIA:/fixture/voice.ogg", '{"error": "failed voice.ogg"}', ["/fixture/voice.ogg"]),
     ("MEDIA:/fixture/voice.mp3 MEDIA:/fixture/voice.ogg.bak", None, []),
+    ("MEDIA:/fixture/voice.ogg/notes.mp3 MEDIA:/x/a.ogg", None, ["/x/a.ogg"]),
     ("MEDIA:/fixture/voice.ogg\nMEDIA:/fixture/other.OGG", "voice.ogg", ["/fixture/other.OGG"]),
     ("MEDIA:/fixture/voice.ogg MEDIA:/fixture/voice.ogg", None, ["/fixture/voice.ogg"]),
 ])
@@ -294,7 +296,9 @@ TRUNCATED = "[ASYNC DELEGATION BATCH COMPLETE — deleg_ab12cd]\nTruncated: hit 
     (TRUNCATED, None, "Finished.", True),
     (TRUNCATED, "spawn", "Finished.", False),
     (TRUNCATED, "status", "Finished.", True),
+    (TRUNCATED, None, "Implemented partial refunds. Everything is complete.", True),
     (TRUNCATED, None, "The result is partial.", False),
+    (TRUNCATED, None, "partially done", False),
     (TRUNCATED, None, None, False),
     ("Finished.", None, "Finished.", False),
 ])
@@ -339,6 +343,23 @@ def test_truncated_helper_async_opening_not_incoming_message(tmp_path):
     assert [(e["event"], e["source"], e["key"]) for e in events(hooks)] == [
         ("truncated_helper", "async", "deleg_ab12cd"),
     ]
+
+
+@pytest.mark.parametrize("opening_async", [False, True])
+@pytest.mark.parametrize("retry_truncated", [False, True])
+def test_truncated_helper_uses_latest_marker(tmp_path, opening_async, retry_truncated):
+    hooks, _ = make(tmp_path)
+    history = _history("Finished.")
+    if opening_async:
+        history[0]["content"] = TRUNCATED
+    else:
+        history[1:1] = _tool_messages("helper", "delegate_task", {"action": "spawn"}, TRUNCATED)
+    retry_result = TRUNCATED.replace("deleg_ab12cd", "deleg_ef34ab") if retry_truncated else "Finished."
+    history[-1:-1] = _tool_messages("retry", "delegate_task", {"action": "spawn"}, retry_result)
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert [(e["event"], e["source"], e["key"]) for e in events(hooks)] == (
+        [("truncated_helper", "delegate_task", "deleg_ef34ab")] if retry_truncated else []
+    )
 
 
 def test_truncated_helper_does_not_count_dispatch_before_tool_result(tmp_path):

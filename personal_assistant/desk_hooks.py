@@ -39,12 +39,12 @@ DESK_ID_RE = re.compile(r"(?<![\w:-])(?:desk:)?pa:desk:[0-9a-f]{16}(?![\w:-])")
 PROMISE_RE = re.compile(
     r"\b(I'll|I will|I'm going to|tomorrow|later tonight|after (?:the|that|this)|"
     r"next (?:time|step)|I owe you|I'll (?:tell|check|send|ask|bring))\b", re.I)
-# Consume failed path candidates so repeated MEDIA: prefixes cannot rescan the same token.
-MEDIA_RE = re.compile(
-    r"""MEDIA:\s*(?:([^\s"'<>]+?\.ogg)(?![\w.])|[^\s"'<>]*?(?=MEDIA:\s|[\s"'<>]|\Z))""", re.I)
+MEDIA_RE = re.compile(r"""MEDIA:\s*([^\s"'<>]+)""", re.I)
 TRUNCATED_RE = re.compile(r"TRUNCATED: hit max_iterations", re.I)
 PARTIAL_RE = re.compile(
-    r"\b(partial(?:ly)?|incomplete|unfinished|truncated|did(?:n't| not) finish|"
+    r"\b(?:partial (?:results?|answer|output|work|scope|progress)|"
+    r"(?:is|was|are|were|only) partial(?:ly)?|partially (?:done|completed?|finished)|"
+    r"incomplete|unfinished|truncated|did(?:n't| not) finish|"
     r"ran out of (?:steps|iterations|turns)|max(?:imum)?[ _]iterations)\b", re.I)
 RECORD_OPS = ("owe", "ask", "wait", "task", "update")
 SHELL_QUOTED = r"""(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])"""
@@ -419,11 +419,11 @@ class DeskHooks:
         stale = []
         for match in MEDIA_RE.finditer(final):
             path = match[1]
-            if not path or path in seen:
+            if not path.lower().endswith(".ogg") or path in seen:
                 continue
             seen.add(path)
-            basename = Path(path).name
-            if not any(path in result or basename in result for result in produced):
+            basename = re.compile(rf"(?<![\w.-]){re.escape(Path(path).name)}(?![\w.-])")
+            if not any(path in result or basename.search(result) for result in produced):
                 stale.append(path)
             if len(stale) == 4 or len(seen) == 32:
                 break
@@ -434,22 +434,19 @@ class DeskHooks:
         if PARTIAL_RE.search(final):
             return
         opening_text = _text(opening.get("content")) if opening else ""
-        if TRUNCATED_RE.search(opening_text):
-            marker, source = (-1, opening_text), "async"
-        else:
-            marker, source = None, "delegate_task"
-            for _, call_id, name, _ in calls:
-                if name != "delegate_task" or call_id not in results:
-                    continue
-                index, result = results[call_id]
-                result_text = _text(result)
-                if (marker is None or index < marker[0]) and (
-                    TRUNCATED_RE.search(result_text) or _delegate_truncated(result)
-                ):
-                    marker = (index, result_text)
+        marker = (-1, opening_text, "async") if TRUNCATED_RE.search(opening_text) else None
+        for _, call_id, name, _ in calls:
+            if name != "delegate_task" or call_id not in results:
+                continue
+            index, result = results[call_id]
+            result_text = _text(result)
+            if (marker is None or index > marker[0]) and (
+                TRUNCATED_RE.search(result_text) or _delegate_truncated(result)
+            ):
+                marker = (index, result_text, "delegate_task")
         if marker is None:
             return
-        position, marker_text = marker
+        position, marker_text, source = marker
         if any(index > position and self._is_dispatch(name, args) for index, _, name, args in calls):
             return
         match = DELEG_RE.search(marker_text)
