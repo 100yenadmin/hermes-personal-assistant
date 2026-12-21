@@ -553,6 +553,16 @@ def test_labelled_output_groups_unsafe_unsupported_hook_names(tmp_path):
             assert '"other": 4' in result.stdout
 
 
+def test_labelled_delivery_failed_serializes_object_results(tmp_path):
+    fixture = tmp_path / "labelled.jsonl"
+    call = {"name": "birdie_send_message", "args": {"to": "example.invalid"}}
+    entries = [{"hook": "delivery_failed", "label": label, "tool_call": call, "result": {"error": error}}
+               for label, error in [(True, "failed"), (False, "")]]
+    fixture.write_text("\n".join(json.dumps(entry) for entry in entries))
+    report = run_labelled(fixture)
+    assert report["hooks"]["delivery_failed"] == dict(n=2, tp=1, fp=0, fn=0, tn=1, precision=1.0, recall=1.0)
+
+
 def test_labelled_open_rows_require_state_and_action_id(tmp_path):
     fixture = tmp_path / "labelled.jsonl"
     entries = [{"action_id": FIXTURE_ID}, {"state": "open"}, {"action_id": FIXTURE_ID, "state": "open"}]

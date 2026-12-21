@@ -363,7 +363,7 @@ class DeskHooks:
         self._pending: dict[tuple[str, str] | tuple[str, str, frozenset[Path]], dict[Path, str | None]] = {}
         self._warned_files: OrderedDict[tuple[str, str], None] = OrderedDict()
         self._dispatches: OrderedDict[tuple[str, str], str] = OrderedDict()
-        self._recent_dispatch_rows: OrderedDict[str, None] = OrderedDict()
+        self._used_rows: OrderedDict[str, float] = OrderedDict()
         self._lock = threading.Lock()
         self._clock = lambda: datetime.now(timezone.utc)
 
@@ -382,8 +382,8 @@ class DeskHooks:
         desk = self.get_config("desk", {})
         return desk.get(key, default) if isinstance(desk, dict) else default
 
-    def _covering_row(self, text, rows, *, recent_kinds, recent_filter=None):
-        rows = [row for row in rows if row["state"] == "open"]
+    def _covering_row(self, text, rows, *, kinds, recent_filter=None):
+        rows = [row for row in rows if row["state"] == "open" and row.get("loop_kind") in kinds]
         folded = text.casefold()
         ids = {match[0].removeprefix("desk:") for match in DESK_ID_RE.finditer(text)}
         for row in rows:
@@ -404,7 +404,7 @@ class DeskHooks:
         minutes = self._desk_setting("cover_recent_minutes", 10)
         if type(minutes) not in (int, float) or not minutes > 0:
             return None
-        for row in (r for r in rows if r.get("loop_kind") in recent_kinds):
+        for row in rows:
             try:
                 created = datetime.fromisoformat(row.get("created_at") or "")
             except (TypeError, ValueError):
@@ -422,18 +422,23 @@ class DeskHooks:
         return f"hermes:{session_id}:{digest.hexdigest()[:12]}:{int(self._clock().timestamp() * 1000)}:{direction}"
 
     def _with_suffix(self, warning, event, session_id):
-        class Fields(dict):
-            def __missing__(self, key):
-                return "{" + key + "}"
-
         with suppress(Exception):
             templates = self._desk_setting("warning_suffix", {})
             template = templates.get(event) if isinstance(templates, dict) else None
             if isinstance(template, str) and template:
                 at = self._clock().astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
                 source = TURN_SOURCE.get()
-                fields = Fields(source=(source() or "") if source else "", session_id=session_id, at=at, event=event)
-                suffix = " ".join(Formatter().vformat(template, (), fields).split())[:240]
+                fields = dict(source=(source() or "") if source else "", session_id=session_id, at=at, event=event)
+                formatter = Formatter()
+                parts = []
+                for literal, name, spec, conv in formatter.parse(template):
+                    parts.append(literal)
+                    if name is None:
+                        continue
+                    field = "{" + name + ("!" + conv if conv else "") + (":" + spec if spec else "") + "}"
+                    base = re.split(r"[.\[]", name, maxsplit=1)[0]
+                    parts.append(formatter.vformat(field, (), fields) if base in fields else field)
+                suffix = " ".join("".join(parts).split())[:240]
                 if suffix:
                     return warning + " " + suffix
         return warning
@@ -550,7 +555,7 @@ class DeskHooks:
             self.log("ask_unrecorded", questions=asks[:4], would="create ask row (owner reply pending)")
             return None
         with suppress(Exception):
-            if match := self._covering_row(final, self._desk_rows(), recent_kinds={"our_promise", "task"}):
+            if match := self._covering_row(final, self._desk_rows(), kinds={"our_promise", "task", "waiting_on_them"}):
                 self.log("promise_covered", row=match[0], by=match[1], phrases=promises[:6])
                 return None
         self.log("promise_unrecorded", phrases=promises[:6], excerpt=final[:240])
@@ -776,57 +781,61 @@ class DeskHooks:
         return re.sub(r"(?<![\w:-])desk:(?![\w:-])", "", text, flags=re.I)
 
     def _dispatch_key(self, tool_name, args) -> str | None:
-        if not args:
-            return None
-        text = self._strip_launch_ids(json.dumps(args, ensure_ascii=False, sort_keys=True, default=str))
-        normalized = " ".join(text.split()).casefold()
-        if re.search(r"\w", normalized):
-            return f"{tool_name}:{hashlib.sha256(normalized.encode('utf-8')).hexdigest()}"
-
-    def _registered_launch_args(self, args):
-        # Removing an inline annotation can leave whitespace at the edge of a JSON string.
-        def strip_annotations(value):
-            if isinstance(value, str) and DESK_ID_RE.search(value):
-                return self._strip_launch_ids(value).strip()
+        def walk(value):
+            if isinstance(value, str):
+                return " ".join(self._strip_launch_ids(value).split()).casefold()
             if isinstance(value, dict):
-                return {key: strip_annotations(item) for key, item in value.items()}
+                return {key: walk(item) for key, item in value.items()}
             if isinstance(value, (list, tuple)):
-                return [strip_annotations(item) for item in value]
+                return [walk(item) for item in value]
             return value
 
-        launch_args = strip_annotations(args)
-        if launch_args.get("desk_id") == "" and args["desk_id"]:
-            del launch_args["desk_id"]
-        return launch_args
+        walked = walk(args)
+        desk_id = args.get("desk_id")
+        if walked.get("desk_id") == "" and isinstance(desk_id, str) and DESK_ID_RE.search(desk_id):
+            del walked["desk_id"]
+        text = json.dumps(walked, ensure_ascii=False, sort_keys=True, default=str)
+        if re.search(r"\w", text):
+            return f"{tool_name}:{hashlib.sha256(text.encode('utf-8')).hexdigest()}"
+
+    def _prune_used_rows(self) -> float:
+        # Caller holds self._lock.
+        now = self._clock().timestamp()
+        cutoff = now - 24 * 60 * 60
+        for row_id in [row for row, first_used in self._used_rows.items() if first_used < cutoff]:
+            del self._used_rows[row_id]
+        return now
 
     def _claim_recent_dispatch_row(self, row_id):
         with self._lock:
-            if row_id in self._recent_dispatch_rows or row_id in self._dispatches.values():
+            now = self._prune_used_rows()
+            if row_id in self._used_rows or len(self._used_rows) >= 4096:
                 return False
-            self._recent_dispatch_rows[row_id] = None
-            if len(self._recent_dispatch_rows) > 256:
-                self._recent_dispatch_rows.popitem(last=False)
+            self._used_rows[row_id] = now
             return True
 
     def _dispatch_match(self, tool_name, args, session_id, row_id):
+        launch_key = None
         with suppress(Exception):
-            if row_id is None and (match := self._covering_row(
-                json.dumps(args, ensure_ascii=False), self._desk_rows(),
-                recent_kinds={"task"}, recent_filter=self._claim_recent_dispatch_row,
-            )):
-                return "dispatch_covered", {"row": match[0], "by": match[1]}
-            retry_args = self._registered_launch_args(args) if row_id else args
-            launch_key = self._dispatch_key(tool_name, retry_args)
-            if launch_key is None:
-                return None
+            launch_key = self._dispatch_key(tool_name, args)
+        with suppress(Exception):
             key = (session_id, launch_key)
             with self._lock:
-                if row_id:
-                    self._dispatches[key] = row_id
-                elif row := self._dispatches.get(key):
+                if row_id is not None:
+                    now = self._prune_used_rows()
+                    self._used_rows.setdefault(row_id, now)
+                    if launch_key is not None:
+                        self._dispatches[key] = row_id
+                        if len(self._dispatches) > 256:
+                            self._dispatches.popitem(last=False)
+                    return None
+                if launch_key is not None and (row := self._dispatches.get(key)):
                     return "dispatch_retry", {"row": row}
-                if len(self._dispatches) > 256:
-                    self._dispatches.popitem(last=False)
+            if match := self._covering_row(
+                json.dumps(args, ensure_ascii=False), self._desk_rows(),
+                kinds={"task"}, recent_filter=self._claim_recent_dispatch_row,
+            ):
+                return "dispatch_covered", {"row": match[0], "by": match[1]}
 
     def _wake_change(self, args):
         action, wake_id = args.get("action"), args.get("id")

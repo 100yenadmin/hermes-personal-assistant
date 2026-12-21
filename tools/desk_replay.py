@@ -1275,7 +1275,10 @@ def _labelled_fired(row, hook, rows):
         else:
             call = row["tool_call"]
             if hook == "delivery_failed":
-                hooks.on_post_tool_call(call["name"], call["args"], row["result"], session_id=session)
+                result = row["result"]
+                if not isinstance(result, str):
+                    result = json.dumps(result, ensure_ascii=False)
+                hooks.on_post_tool_call(call["name"], call["args"], result, session_id=session)
             else:
                 for _, call_id, name, args in _assistant_calls(history):
                     hooks.on_pre_tool_call(name, args, session_id=session, tool_call_id=call_id)
