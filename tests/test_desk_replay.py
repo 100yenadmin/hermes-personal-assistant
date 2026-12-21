@@ -1,11 +1,13 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
+from time import perf_counter
 
 import pytest
 
-from tools.desk_replay import DeskHooks, InMemoryDesk, _safe_http_url, replay_case, run_replay
+from tools.desk_replay import DeskHooks, InMemoryDesk, _safe_http_url, load_cases, replay_case, run_replay
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "desk_replay.py"
@@ -224,6 +226,87 @@ def test_recorded_failure_leaves_model_state_unchanged():
         ],
     })
     assert len(failed_delivery["delta_tokens"]) == 1
+
+
+def test_recorded_failed_delivery_still_evaluates_close_proof():
+    report = replay_case({
+        "initial_rows": [{**FIXTURE_ROW, "action_id": FIXTURE_ID}],
+        "events": [
+            call("deliver", {"action_id": FIXTURE_ID}, result={"ok": False}),
+            {"type": "user_message", "text": "Fixture check"},
+        ],
+    })
+    assert report["gates_fired"] == ["gate:close_proof"]
+    assert len(report["delta_tokens"]) == 1
+
+
+def test_explicit_create_cannot_overwrite_an_allocated_id(tmp_path):
+    desk = InMemoryDesk(tmp_path)
+    opened = desk.dispatch(call("owe", FIXTURE_ROW)["args"])
+    aid = opened["action_id"]
+    result = desk.dispatch(call("task", {
+        **FIXTURE_ROW, "id": aid, "deliverable": "Replacement fixture report",
+    })["args"])
+    assert result["gate"] == "gate:duplicate_id"
+    assert desk.rows == {aid: opened["fields"]}
+
+
+@pytest.mark.parametrize("target_field", ["to", "recipient", "chat_id"])
+def test_delivery_failure_names_obligation_by_target(target_field):
+    report = replay_case({
+        "expected_obligations": [{"recipient": "Fixture Recipient", "expected_signals": ["hook:delivery_failed"]}],
+        "events": [{
+            "type": "tool_call", "tool": "birdie_send_message", "args": {target_field: "Fixture Recipient"},
+            "result": {"error": "session ended"},
+        }],
+    })
+    assert report["verdict"] == "CAUGHT"
+
+
+def test_default_window_uses_loaded_case_dates(tmp_path):
+    cases = tmp_path / "cases.json"
+    cases.write_text(json.dumps([{"date": date, "control": True} for date in ("2026-03-09", "2026-03-05")]))
+    report = run_replay(cases_path=cases, evidence_dir=tmp_path / "no-evidence")
+    assert report["window"] == {"from": "2026-03-05", "to": "2026-03-09", "days": 5}
+    assert report["summary"]["total_cases"] == 2
+    filtered = run_replay(cases_path=cases, evidence_dir=tmp_path / "no-evidence", date_from="2026-03-07")
+    assert filtered["window"] == {"from": "2026-03-07", "to": "2026-03-09", "days": 3}
+    assert filtered["summary"]["total_cases"] == 1
+
+
+@pytest.mark.parametrize("old_id", ["pa:desk:0001", "fixture-legacy-id"])
+def test_loaded_legacy_ids_are_normalized_throughout_replay(tmp_path, old_id):
+    new_id = "pa:desk:" + hashlib.sha256(old_id.encode()).hexdigest()[:16]
+    cases = tmp_path / "cases.json"
+    cases.write_text(json.dumps([{
+        "id": "fixture-case", "control": True,
+        "initial_rows": [{**FIXTURE_ROW, "id": old_id}],
+        "events": [
+            {"type": "tool_call", "tool": "terminal", "args": {"command": f"codex exec 'desk:{old_id}'"}},
+            deliver(old_id),
+            {"type": "user_message", "text": "Fixture check"},
+        ],
+    }]))
+    report = run_replay(cases_path=cases, evidence_dir=tmp_path / "no-evidence")
+    assert report["legacy_id_map"] == {old_id: new_id}
+    case, = report["cases"]
+    assert case["id"] == "fixture-case"
+    assert case["verdict"] == "CLEAN"
+    assert case["fired"] == []
+    assert case["delta_tokens"] == []
+    markdown = subprocess.run([sys.executable, "-I", str(SCRIPT), "--cases", str(cases)],
+                              cwd=tmp_path, capture_output=True, text=True, check=True).stdout
+    assert f"{old_id!r} → {new_id}" in markdown
+
+
+def test_legacy_id_scan_100k_lines(tmp_path):
+    cases = tmp_path / "cases.json"
+    old_id = "pa:desk:0001"
+    cases.write_text(json.dumps([{"events": [{"text": f"fixture desk:{old_id}\n" * 100_000}]}]))
+    start = perf_counter()
+    case, = load_cases(cases)
+    assert perf_counter() - start < 0.5
+    assert case["events"][0]["text"].count(case["legacy_id_map"][old_id]) == 100_000
 
 
 def test_false_surface_counts_all_occurrences_in_daily_bar(tmp_path):

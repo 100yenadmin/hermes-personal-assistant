@@ -23,6 +23,7 @@ import re
 import statistics
 import sys
 import tempfile
+from copy import deepcopy
 from typing import Any
 from urllib.parse import urlparse
 
@@ -36,7 +37,6 @@ from personal_assistant.desk_hooks import DeskHooks, OWED_ID_RE, _json_object  #
 # DESK_REPLAY_EVIDENCE. Without it, the register summary is skipped.
 DEFAULT_EVIDENCE_DIR = Path(os.environ.get("DESK_REPLAY_EVIDENCE") or "desk-replay-evidence")
 DEFAULT_SAMPLE_CASES = Path(__file__).resolve().with_name("desk_replay_cases.sample.json")
-DEFAULT_DATE_FROM, DEFAULT_DATE_TO = "2000-01-01", "2000-01-15"
 
 KINDS = ("owe", "ask", "wait", "task")
 TRIGGERS = ("next_contact", "at", "on_event")
@@ -64,6 +64,7 @@ WARNING_HOOK_EVENTS = {
 GENERIC_OWED_RE = re.compile(r"\b(tell|ask|show|owe|remind)\s+([A-Za-z][A-Za-z0-9_-]{1,30})\b", re.I)
 HEX_DELEG_RE = re.compile(r"^deleg_[0-9a-f]+$", re.I)
 HEX_PROC_RE = re.compile(r"^proc_[0-9a-f]+$", re.I)
+FIXTURE_DESK_REF_RE = re.compile(r"(?<![\w:-])(?:desk:(?:pa:desk:)?|pa:desk:)[\w-]+(?![\w:-])")
 
 
 def _is_iso_time(value: Any, *, timestamp: bool = False) -> bool:
@@ -243,8 +244,11 @@ class InMemoryDesk:
         return out
 
     def _create(self, op: str, data: dict[str, Any], *, at: str, turn_index: int) -> dict[str, Any]:
+        action_id = str(data.get("action_id") or data.get("id") or "").strip()
+        if action_id and action_id in self.rows:
+            raise GateViolation("gate:duplicate_id", "action_id", "desk row already exists")
         fields = self._validate_atomic_and_common(data, create=True)
-        action_id = str(data.get("action_id") or data.get("id") or self._next_id()).strip()
+        action_id = action_id or self._next_id()
         revision = hashlib.sha256(f"{action_id}:{fields['next_at']}:{turn_index}".encode()).hexdigest()[:12]
         row = {
             "action_id": action_id,
@@ -610,7 +614,7 @@ def _signal_matches(fired: list[str], expected_patterns: list[str]) -> bool:
 
 def _names_obligation(ob: dict, evidence: dict) -> bool:
     fields = ("id", "action_id", "key", "message_id", "thread_id", "recipient", "deliverable",
-              "sender", "summary", "excerpt", "questions", "lines", "detail")
+              "sender", "summary", "excerpt", "questions", "lines", "detail", "to", "chat_id")
     text = " ".join(str(evidence[key]) for key in fields if key in evidence).casefold()
     return any(re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", text)
                for key in ("id", "deliverable", "recipient") if (value := str(ob.get(key) or "").strip().casefold()))
@@ -748,13 +752,16 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
 
                 result = event.get("result")
                 recorded = _json_object(result)
-                if tool_name == "pa_desk" and recorded.get("ok") is not False:
+                if tool_name == "pa_desk":
                     recorded_id = recorded.get("action_id") if recorded.get("ok") is True else None
                     model_args = args
                     if recorded_id and args.get("operation") in KINDS:
                         data = args.get("data") if isinstance(args.get("data"), dict) else args
                         model_args = {**args, "data": {**data, "action_id": recorded_id}}
-                    sim_result = desk.dispatch(model_args, at=event_at, turn_index=cur_turn)
+                    model = deepcopy(desk) if recorded.get("ok") is False else desk
+                    sim_result = model.dispatch(model_args, at=event_at, turn_index=cur_turn)
+                    if model is not desk:
+                        desk.gate_events.extend(model.gate_events[len(desk.gate_events):])
                     if result is None:
                         result = sim_result
                 elif tool_name == "pa":
@@ -962,6 +969,48 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
     }
 
 
+def _normalize_fixture_ids(case: dict) -> dict:
+    mapping = {}
+
+    def remember(value):
+        if value and not re.fullmatch(r"pa:desk:[0-9a-f]{16}", value):
+            mapping[value] = "pa:desk:" + hashlib.sha256(value.encode()).hexdigest()[:16]
+
+    def walk(value, key="", *, collect=False):
+        if isinstance(value, dict):
+            return {k: walk(v, k, collect=collect) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v, collect=collect) for v in value]
+        if not isinstance(value, str):
+            return value
+        if key in ("args", "arguments", "input", "result") and (decoded := _json_object(value)):
+            normalized = walk(decoded, collect=collect)
+            return json.dumps(normalized, ensure_ascii=False) if normalized != decoded else value
+        if collect:
+            if key in ("action_id", "desk_id"):
+                remember(value.removeprefix("desk:") if key == "desk_id" else value)
+            for match in FIXTURE_DESK_REF_RE.finditer(value):
+                remember(match[0].removeprefix("desk:"))
+            return value
+        return pattern.sub(lambda m: mapping[m[0]], value)
+
+    for row in [*(case.get("initial_rows") or []), *_normalize_obligations(case)]:
+        if isinstance(row, dict) and isinstance(row.get("id"), str):
+            remember(row["id"])
+    for event in case.get("events") or []:
+        if isinstance(event, dict) and (event.get("tool") or event.get("name") or event.get("tool_name")) == "pa_desk":
+            args = _json_object(event.get("args") or event.get("arguments") or event.get("input"))
+            data = args.get("data") if isinstance(args.get("data"), dict) else args
+            if isinstance(data.get("id"), str):
+                remember(data["id"])
+    walk(case, collect=True)
+    if not mapping:
+        return case
+    alternatives = "|".join(re.escape(old) for old in sorted(mapping, key=len, reverse=True))
+    pattern = re.compile(rf"(?<![\w-])(?:{alternatives})(?![\w:-])")
+    return {**walk(case), **{k: case[k] for k in ("id", "case_id") if k in case}, "legacy_id_map": mapping}
+
+
 def load_cases(cases_path: Path) -> list[dict[str, Any]]:
     payload = json.loads(cases_path.read_text(encoding="utf-8"))
     if isinstance(payload, dict):
@@ -972,7 +1021,7 @@ def load_cases(cases_path: Path) -> list[dict[str, Any]]:
         raise ValueError(f"Expected JSON object with 'cases' or list in {cases_path}")
     if not isinstance(items, list):
         raise ValueError(f"Expected 'cases' list in {cases_path}")
-    return [c for c in items if isinstance(c, dict)]
+    return [_normalize_fixture_ids(c) for c in items if isinstance(c, dict)]
 
 
 def run_replay(
@@ -980,30 +1029,22 @@ def run_replay(
     cases_path: Path,
     evidence_dir: Path = DEFAULT_EVIDENCE_DIR,
     explicit_evidence: bool = False,
-    date_from: str = DEFAULT_DATE_FROM,
-    date_to: str = DEFAULT_DATE_TO,
+    date_from: str | None = None,
+    date_to: str | None = None,
 ) -> dict[str, Any]:
-    start_date = dt.date.fromisoformat(date_from)
-    end_date = dt.date.fromisoformat(date_to)
-    if end_date < start_date:
-        raise ValueError(f"--to ({date_to}) must not precede --from ({date_from})")
-    replay_days = (end_date - start_date).days + 1
+    dated_cases = []
+    for case in load_cases(cases_path):
+        moment = _parse_moment(str(case.get("date") or "").strip()[:10])
+        dated_cases.append((case, moment.date() if moment else None))
+    dates = [date for _, date in dated_cases if date is not None]
+    start_date = dt.date.fromisoformat(date_from) if date_from is not None else min(dates, default=None)
+    end_date = dt.date.fromisoformat(date_to) if date_to is not None else max(dates, default=None)
+    if start_date is not None and end_date is not None and end_date < start_date:
+        raise ValueError(f"--to ({end_date}) must not precede --from ({start_date})")
+    replay_days = (end_date - start_date).days + 1 if start_date is not None and end_date is not None else 1
+    filtered_cases = [case for case, date in dated_cases if date is None or start_date <= date <= end_date]
 
     evidence = parse_evidence_dir(evidence_dir, explicit=explicit_evidence)
-    raw_cases = load_cases(cases_path)
-
-    filtered_cases: list[dict[str, Any]] = []
-    for case in raw_cases:
-        c_date = str(case.get("date") or "").strip()
-        if c_date and len(c_date) >= 10:
-            try:
-                parsed_d = dt.date.fromisoformat(c_date[:10])
-            except ValueError:
-                parsed_d = None
-            if parsed_d is not None and not (start_date <= parsed_d <= end_date):
-                continue
-        filtered_cases.append(case)
-
     results = [replay_case(c, mechanisms=evidence.get("mechanisms")) for c in filtered_cases]
 
     obligation_results = [r for r in results if not r["control"]]
@@ -1080,7 +1121,9 @@ def run_replay(
     }
 
     return {
-        "window": {"from": date_from, "to": date_to, "days": replay_days},
+        "window": {"from": start_date.isoformat() if start_date else None,
+                   "to": end_date.isoformat() if end_date else None, "days": replay_days},
+        "legacy_id_map": {old: new for case in filtered_cases for old, new in case.get("legacy_id_map", {}).items()},
         "cases_file": str(cases_path),
         "evidence": {
             "dir": evidence["dir"],
@@ -1169,6 +1212,9 @@ def format_markdown(report: dict[str, Any]) -> str:
                 ),
             ]
         )
+    if report["legacy_id_map"]:
+        lines.extend(["", "Legacy fixture IDs"])
+        lines.extend(f"- {old!r} → {new}" for old, new in report["legacy_id_map"].items())
     return "\n".join(lines) + "\n"
 
 
@@ -1193,8 +1239,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=f"Hand-written replay cases JSON (default: {DEFAULT_SAMPLE_CASES})",
     )
-    parser.add_argument("--from", dest="date_from", default=DEFAULT_DATE_FROM, help="Replay window start YYYY-MM-DD")
-    parser.add_argument("--to", dest="date_to", default=DEFAULT_DATE_TO, help="Replay window end YYYY-MM-DD")
+    parser.add_argument("--from", dest="date_from", help="Replay window start YYYY-MM-DD (default: earliest case)")
+    parser.add_argument("--to", dest="date_to", help="Replay window end YYYY-MM-DD (default: latest case)")
     parser.add_argument("--json", dest="as_json", action="store_true", help="Emit machine-readable JSON to stdout")
     return parser
 

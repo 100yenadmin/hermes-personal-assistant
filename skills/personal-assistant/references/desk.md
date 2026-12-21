@@ -54,5 +54,7 @@ requires a gateway restart.
   until the launch includes `desk:<action_id>` from `pa_desk` operation `task`.
   The ask check remains log-only.
 
+Launch detection covers `time`, `sudo`, `xargs`, and quoted `tmux new-session` commands, plus Codex global options before `exec`. Failed delivery records include any supplied target.
+
 `desk.owner_names` lists extra names the plan guard recognizes as the owner.
 `desk.delivery_tools` lists terminal delivery command names (default `[speak-tool]`).
