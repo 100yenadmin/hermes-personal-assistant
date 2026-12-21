@@ -253,6 +253,11 @@ def test_new_turn_check_failure_preserves_promise_warning(tmp_path, monkeypatch)
     ("MEDIA:/fixture/voice.ogg/notes.mp3 MEDIA:/x/a.ogg", None, ["/x/a.ogg"]),
     ("MEDIA:/fixture/voice.ogg\nMEDIA:/fixture/other.OGG", "voice.ogg", ["/fixture/other.OGG"]),
     ("MEDIA:/fixture/voice.ogg MEDIA:/fixture/voice.ogg", None, ["/fixture/voice.ogg"]),
+    ("MEDIA:/x/a.ogg.", None, ["/x/a.ogg"]),
+    ("`MEDIA:/x/a.ogg`", None, ["/x/a.ogg"]),
+    ("MEDIA:/x/a.ogg?x=1", None, ["/x/a.ogg"]),
+    ('MEDIA: "/x/a.ogg#part".', None, ["/x/a.ogg"]),
+    ("```text\nMEDIA:/x/a.ogg\n```", None, []),
 ])
 @pytest.mark.parametrize("mode", ["shadow", "enforce"])
 def test_stale_voice(tmp_path, mode, reply, speech, stale):
@@ -287,6 +292,202 @@ def test_stale_voice_bounds_speech_result_search(tmp_path):
     hooks.on_pre_llm_call(conversation_history=history)
     assert perf_counter() - started < 0.5
     assert [e["paths"] for e in events(hooks)] == [[paths[31]]]
+
+
+def _file_events(hooks):
+    return [entry for entry in events(hooks) if entry["event"] == "file_unattached"]
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "enforce"])
+def test_file_unattached_modes(tmp_path, mode):
+    hooks, _ = make(tmp_path, mode)
+    missing = tmp_path / "notes.md"
+    result = hooks.on_pre_llm_call(
+        conversation_history=_history(f"See {missing}"), platform="Telegram",
+    )
+    assert result == ({"context": (
+        "Desk check: your last reply named a file the owner did not receive "
+        f"({missing}: no file on disk). Attach it with a MEDIA: line, fix the path, or say why not."
+    )} if mode == "enforce" else None)
+    assert [{key: entry[key] for key in ("paths", "reasons", "platform", "would")}
+            for entry in _file_events(hooks)] == (
+        [] if mode == "off" else [{
+            "paths": [str(missing)], "reasons": ["missing_on_disk"], "platform": "Telegram",
+            "would": "attach each file with a MEDIA: line, or say why not",
+        }]
+    )
+
+
+@pytest.mark.parametrize(("reply", "paths"), [
+    ("See /Users/fixture/notes.md\nMEDIA:/Users/fixture/notes.md", []),
+    ('See /x/a.md\nMEDIA: `/x/a.md?x=1`.', []),
+    ("See /x/a.md\n**MEDIA:/x/a.md**", []),
+    ("See /x/a.md\n__MEDIA:__/x/a.md__", []),
+    ("See /x/a.md\n```\nMEDIA:/x/a.md\n```", ["/x/a.md"]),
+    ("```text\n/Users/fixture/notes.md\n```", []),
+    ("- Example\n  ```text\n  /hidden.md\n   ```\n/visible.md", ["/visible.md"]),
+    ("~~~~text\n/a.md\n~~~\n/b.md\n```\n/c.md\n~~~~\n/d.md", ["/d.md"]),
+    ("~~~text\n/a.md", []),
+    ("See `/Users/fixture/notes.md`", ["/Users/fixture/notes.md"]),
+    ("[SILENT]\nSee /Users/fixture/notes.md", []),
+    ("See /Users/fixture/video.mp4", []),
+    ("See https://example.invalid/a.png?record=/fixture/report.md or word/a.md", []),
+    ("See (/Users/fixture/a.md.)", ["/Users/fixture/a.md"]),
+    ("See **/fixture/a.md** and __/fixture/b.md__", ["/fixture/a.md", "/fixture/b.md"]),
+    ("See /a.MD /a.MD /b.md /c.md /d.md /e.md", ["/a.MD", "/b.md", "/c.md", "/d.md"]),
+    ("", []),
+])
+def test_file_unattached_paths(tmp_path, reply, paths):
+    hooks, _ = make(tmp_path)
+    assert hooks.on_pre_llm_call(conversation_history=_history(reply), platform="telegram") is None
+    assert [entry["paths"] for entry in _file_events(hooks)] == ([paths] if paths else [])
+
+
+def test_file_unattached_triple_backtick_span(tmp_path):
+    hooks, _ = make(tmp_path)
+    path = "/Users/fixture/missing.md"
+    hooks.on_pre_llm_call(conversation_history=_history(f"```{path}```"), platform="telegram")
+    event, = _file_events(hooks)
+    assert event["paths"] == [path]
+    assert event["reasons"] == ["inline_code"]
+
+
+def test_file_unattached_existing_file(tmp_path):
+    hooks, _ = make(tmp_path, "enforce")
+    path = tmp_path / "notes.md"
+    path.touch()
+    for reply in (f"See {path}", f"See `{path}", f"See `{path}\n`", f"See ``{path}``"):
+        assert hooks.on_pre_llm_call(conversation_history=_history(reply), platform="telegram") is None
+    assert _file_events(hooks) == []
+
+    missing = tmp_path / "missing.md"
+    reply = f"See `notes {path}` and {missing}"
+    result = hooks.on_pre_llm_call(conversation_history=_history(reply), platform="telegram")
+    assert f"({path}: in code)" in result["context"]
+    event, = _file_events(hooks)
+    assert event["paths"] == [str(path), str(missing)]
+    assert event["reasons"] == ["inline_code", "missing_on_disk"]
+
+
+@pytest.mark.parametrize("tilde_in_media", [True, False])
+def test_file_unattached_expands_home(tmp_path, monkeypatch, tilde_in_media):
+    hooks, _ = make(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    prose, media = str(tmp_path / "x.md"), "~/x.md"
+    if not tilde_in_media:
+        prose, media = media, prose
+    reply = f"See `{prose}`\nMEDIA:{media}"
+    hooks.on_pre_llm_call(conversation_history=_history(reply), platform="telegram")
+    assert _file_events(hooks) == []
+
+
+def test_file_unattached_skips_paths_quoted_from_owner(tmp_path):
+    hooks, _ = make(tmp_path)
+    quoted = tmp_path / "quoted.md"
+    new = tmp_path / "new.md"
+    history = _history(f"See `{quoted}` and {new}")
+    history[0]["content"] = [{"type": "text", "text": f"Can you open {quoted}?"}]
+    hooks.on_pre_llm_call(conversation_history=history, platform="telegram", user_message=f"Thanks for {new}")
+    assert [entry["paths"] for entry in _file_events(hooks)] == [[str(new)]]
+
+
+def test_file_unattached_warns_once_per_path_per_session(tmp_path):
+    hooks, _ = make(tmp_path, "enforce")
+    path = tmp_path / "missing.md"
+    history = _history(f"See {path}")
+    assert hooks.on_pre_llm_call(conversation_history=history, platform="telegram", session_id="first")
+    history += _history(f"See `{path}`")
+    assert hooks.on_pre_llm_call(conversation_history=history, platform="telegram", session_id="first") is None
+    assert hooks.on_pre_llm_call(conversation_history=history, platform="telegram", session_id="second")
+    assert [entry["reasons"] for entry in _file_events(hooks)] == [["missing_on_disk"], ["inline_code"]]
+
+
+def test_file_unattached_evicts_oldest_warning(tmp_path):
+    hooks, _ = make(tmp_path, "enforce")
+
+    def check(*indices):
+        reply = " ".join(f"`{tmp_path / f'{index}.md'}`" for index in indices)
+        return hooks.on_pre_llm_call(conversation_history=_history(reply), platform="telegram", session_id="fixture")
+
+    for first in range(0, 512, 4):
+        assert check(*range(first, first + 4))
+    assert check(0) is None
+    assert check(512)
+    assert check(1) is None
+    assert check(0)
+
+
+@pytest.mark.parametrize(("settings", "kwargs", "path", "logged"), [
+    ({}, {"platform": "cli"}, "/a.md", False),
+    ({}, {"parent_session_id": "fixture-parent"}, "/a.md", False),
+    ({"file_attach_senders": [42]}, {"sender_id": "42"}, "/a.md", True),
+    ({"file_attach_senders": [42]}, {"sender_id": "43"}, "/a.md", False),
+    ({"file_attach_check": False}, {}, "/a.md", False),
+    ({"file_attach_check": 0}, {}, "/a.md", True),
+    ({"file_attach_extensions": ["MP4"]}, {}, "/a.mp4", True),
+    ({"file_attach_extensions": ["MP4"]}, {}, "/a.md", False),
+    ({"file_attach_platforms": ["CLI"]}, {"platform": "cli"}, "/a.md", True),
+    ({"file_attach_platforms": ["CLI"]}, {}, "/a.md", False),
+    ({"file_attach_extensions": "mp4", "file_attach_platforms": "cli",
+      "file_attach_senders": "another-sender"}, {}, "/a.md", True),
+])
+def test_file_unattached_settings(tmp_path, settings, kwargs, path, logged):
+    hooks, _ = make(tmp_path, **settings)
+    kwargs = {"platform": "telegram", **kwargs}
+    hooks.on_pre_llm_call(conversation_history=_history(f"See {path}"), **kwargs)
+    assert bool(_file_events(hooks)) is logged
+
+
+def test_file_unattached_candidate_limit(tmp_path):
+    hooks, _ = make(tmp_path)
+    candidates = [f"/fixture/a{i}.md" for i in range(32)]
+    attachments = "\n".join(f"MEDIA:{path}" for path in candidates[:-1])
+    reply = " ".join([candidates[0]] * 40 + candidates + ["/fixture/outside.md"])
+    hooks.on_pre_llm_call(conversation_history=_history(f"{reply}\n{attachments}"), platform="telegram")
+    assert [entry["paths"] for entry in _file_events(hooks)] == [[candidates[-1]]]
+
+
+def test_file_unattached_stat_limit_and_failure(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path)
+    paths = [str(tmp_path / f"{i}.md") for i in range(33)]
+    checked = []
+
+    def isfile(path):
+        checked.append(path)
+        if path == paths[31]:
+            raise OSError("fixture stat failure")
+        return True
+
+    with monkeypatch.context() as patch:
+        patch.setattr("personal_assistant.desk_hooks.os.path.isfile", isfile)
+        hooks.on_pre_llm_call(conversation_history=_history(" ".join(paths)), platform="telegram")
+    assert checked == paths[:32]
+    event, = _file_events(hooks)
+    assert event["paths"] == [paths[31]]
+    assert event["reasons"] == ["missing_on_disk"]
+
+
+def test_file_unattached_warning_order(tmp_path):
+    hooks, _ = make(tmp_path, "enforce")
+    history = _history("I'll check tomorrow. See /fixture/a.md")
+    history[1:1] = _tool_messages("send", "birdie_send_message", {"kind": "question"})
+    result = hooks.on_pre_llm_call(conversation_history=history, platform="telegram")
+    promise, awaited, file_warning = result["context"].splitlines()
+    assert "no pa_desk create or update" in promise
+    assert "expects an answer" in awaited
+    assert "(/fixture/a.md: no file on disk)" in file_warning
+
+
+def test_file_unattached_large_reply_timing(tmp_path):
+    hooks, _ = make(tmp_path)
+    paths = " ".join(f"/{index}.md" for index in range(100_000))
+    reply = f"{paths}\n" + "```text\n/hidden.md\n~~~text\n" * 1000
+    assert len(reply) >= 1_000_000
+    history = _history(reply)
+    started = perf_counter()
+    hooks.on_pre_llm_call(conversation_history=history, platform="telegram")
+    assert perf_counter() - started < 2.0
+    assert [entry["paths"] for entry in _file_events(hooks)] == [["/0.md", "/1.md", "/2.md", "/3.md"]]
 
 
 TRUNCATED = "[ASYNC DELEGATION BATCH COMPLETE — deleg_ab12cd]\nTruncated: hit MAX_ITERATIONS"
