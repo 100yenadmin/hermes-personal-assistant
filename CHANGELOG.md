@@ -18,30 +18,30 @@ The desk hooks catch more of what they were built for, and three new checks join
     - Quoted delimiters may contain spaces.
     - `$((…))` arithmetic and `<<<` here-strings are not read as heredocs.
     - Command substitutions inside an unquoted heredoc body are scanned.
-    - A heredoc with no closer hides the rest of the command, as in Bash.
+    - A heredoc with no closer treats the rest of the command as its body, as in Bash. Substitutions in an unquoted body are still scanned.
   - **Known misses** (they log less; they never block):
     - a launch on the line after a backslash continuation that follows a comment, a heredoc closer or an escaped backslash;
     - a launch after a separator that follows an escaped backslash (`a\\; codex exec`).
-  - **Bridge calls.** A `tool_call` bridge call whose `calls` is a JSON string or a single object counts like the list form.
+  - **Bridge calls.** When the hooks read turn history, a `tool_call` bridge call whose `calls` is a JSON string or a single object counts like the list form.
   - **Plan guard.**
-    - `patch` calls that set `path` also check the plans named in the patch headers.
+    - `patch` calls in patch mode that set `path` also check the plans named in the patch headers.
     - Snapshots are kept per call (up to 32 calls).
     - Calls without an id are matched by session, tool and plan paths.
   - **Failed deliveries.** Failed-delivery log records keep the target (`to`, `recipient`, `chat_id`).
-  - **Speed.** Every scan stays linear in the size of its input.
+  - **Speed.** The new and changed scans have timing tests on large inputs (heredocs, comments, continuations, long replies).
 - **Three new turn checks (#398, #402).** They read the previous turn when the next one starts.
-  - **`awaited_unwatched`.** A message that expects an answer was sent with a tool in `desk.awaited_send_tools` (default `birdie_send_message`), and the same turn has no `pa_desk` `wait`, no `pulse` create and no reply wait (`desk.reply_wait_tools`, default `birdie_wait_for_reply`).
+  - **`awaited_unwatched`.** A message that expects an answer was sent successfully with a tool in `desk.awaited_send_tools` (default `birdie_send_message`), and the same turn has no successful wait. A wait is a `pa_desk` `wait`, a `pulse` create, or a reply wait (`desk.reply_wait_tools`, default `birdie_wait_for_reply`). Any such wait in the turn counts, even one for a different message.
     - A message expects an answer if its kind is decision or question, or if it is priority p1 and not a reply.
     - Shadow logs it. Enforce also adds a one-line warning on the next turn. Like the promise warning, this does not depend on the desk being enabled.
-  - **`stale_voice`.** The final reply attaches a `MEDIA:` `.ogg` file that no speech tool (`desk.speech_tools`, default `text_to_speech`) produced in that turn. Log only.
-  - **`truncated_helper`.** A helper result shows the helper hit its step limit: either the async `TRUNCATED: hit max_iterations` notice, or `delegate_task` JSON with `truncated: true` or `exit_reason: max_iterations`. After the latest such result, the turn has neither a new dispatch nor a reply saying the result is partial. Log only.
+  - **`stale_voice`.** The final reply attaches a `MEDIA:` `.ogg` file whose path or file name does not appear in any successful result from a speech tool (`desk.speech_tools`, default `text_to_speech`) in that turn. Log only.
+  - **`truncated_helper`.** For a turn that ends with a non-empty reply, a helper result shows the helper hit its step limit: the `TRUNCATED: hit max_iterations` text (in an async notice or a `delegate_task` result), or `delegate_task` JSON with `truncated: true` or `exit_reason: max_iterations`. It is logged unless a helper launch (any dispatch) follows the latest such result, or the reply says the result is partial. Log only.
 - **Clearer `action_upsert` error (#403, #404).** A `source_id` without `action_kind` or `occurrence` (and no `action_id`) now fails with an error that names the missing fields and suggests `action_id`. Before, it surfaced `stable identity requires every component`.
 - **Desk replay tool (in the repository only, not packaged; #400, #401, #402).**
   - Desk ids are production-shaped.
   - The default date window follows the loaded cases.
   - Legacy fixture ids are mapped to production-shaped ids, and the mapping is reported.
   - A duplicate id records `gate:duplicate_id`.
-  - Recorded failed operations still evaluate gates.
+  - Recorded failed `pa_desk` operations (`ok: false`) still evaluate gates, without changing rows.
   - The three new events count as warning surfaces.
 
 ## 0.34.0-rc.1 — 2026-12-21
