@@ -27,7 +27,7 @@ The desk hooks add a check for files the owner likely did not get, and act on th
       - creation within `desk.cover_recent_minutes` (default 10; 0 turns this off).
     - **Logged instead:** `promise_covered` or `dispatch_covered`, with no warning or block.
     - **Recency limits for launches:** one row covers one launch at most. A row that a launch with a desk id used in the last 24 hours (held in memory) never covers.
-  - **Retries.** An id-less retry of a launch registered with a desk id earlier in the same session logs `dispatch_retry` and is not blocked. The tool and all arguments must match. The comparison ignores desk ids, blank lines, letter case and spacing within lines; line breaks still count.
+  - **Retries.** An id-less retry of a launch registered with a desk id earlier in the same session logs `dispatch_retry` and is not blocked. The tool and all arguments must match. The comparison ignores desk ids, blank lines, letter case and spacing within lines; line breaks still count. Registered launches are held in memory, up to 256 per process.
   - **Finished wakes.** A `pulse` cancel, pause or off for the wake of a closed or parked row logs `wake_change_ok` instead of `wake_change_untracked`, unless an open row shares the wake. This changes logging only.
   - **Source keys.** Six turn events (`promise_unrecorded`, `promise_covered`, `ask_unrecorded`, `awaited_unwatched`, `file_unattached`, `stale_voice`) carry `source = hermes:<session_id>:<hash>:<ms>:a`.
     - `<hash>` is the first 12 hex characters of SHA-256 over the reply's role and content.
