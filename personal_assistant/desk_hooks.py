@@ -67,7 +67,7 @@ SHELL_PREFIX = (
 )
 SHELL_PATH = r"(?:[^\s;|&()<>'\"\\]*/)?"
 DISPATCH_CMD_RE = re.compile(
-    r"(?:\A|(?<=\n)|(?<=(?<!\\)[;&|(])(?<!>\|)(?<![<>]&))" + SHELL_PREFIX + "(?!#)" + SHELL_PATH
+    r"(?:\A|(?<=(?<!\\)[;&|\n(])(?<!>\|)(?<![<>]&))" + SHELL_PREFIX + "(?!#)" + SHELL_PATH
     + rf"(?P<launch>codex{CODEX_OPTIONS}[ \t]+exec|(?:agy|claude)[ \t]+-p|"
     rf"""(?:(?:bash|sh)[ \t]+-l?c|tmux[ \t]+new(?:-session)?{TMUX_OPTIONS})[ \t]+"""
     rf"""(?P<script>{SHELL_QUOTED}))(?=$|[\s;|&()<>])"""
@@ -76,8 +76,6 @@ BACKTICK = r"\x60(?:\\[\s\S]|[^\x60\\])*\x60"
 BODY_SUB_RE = re.compile(r"\\[\s\S]|\$\(\(|\$\(|" + BACKTICK)
 SUB_PAREN_RE = re.compile(rf"{SHELL_QUOTED}|{SHELL_COMMENT}|{BACKTICK}|[()]")
 SHELL_LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")
-SHELL_LINE_TOKEN_RE = re.compile(r"""[ \t;&|()<>#'"\n]|\\[\s\S]""")
-SHELL_DOUBLE_TOKEN_RE = re.compile(r'"|\\[\s\S]')
 PATCH_PATH_RE = re.compile(r"^(?:\*\*\* (?:Update|Add|Delete) File: |--- a/|\+\+\+ b/)([^\t\r\n]+)", re.M)
 OWED_ID_RE = re.compile(r"\b(pa:[\w-]+|d_[a-z0-9]{4,}|ask-owner-[\w-]+|ask-[a-z]+-[\w-]+)\b")
 DEFAULT_OWNER_NAMES = ("the owner", "owner", "the user", "user")
@@ -162,63 +160,24 @@ def _body_substitutions(command: str, pos: int, end: int):
                 return
 
 
-def _shell_line(command: str, pos: int) -> tuple[str, int]:
-    """Read one logical shell line, removing unescaped continuations along the way."""
-    parts = []
-    start = pos
-    word_start = True
-    tokens = SHELL_LINE_TOKEN_RE
-    while match := tokens.search(command, pos):
-        word_start = word_start and match.start() == pos
-        token = match[0]
-        pos = match.end()
-        if token == "\\\n":
-            # Escapes are consumed in pairs, so this backslash is unescaped.
-            parts.append(command[start:match.start()])
-            start = pos
-        elif token == "\n":
-            break
-        elif token == "#" and word_start:
-            end = command.find("\n", pos)
-            pos = len(command) if end == -1 else end + 1
-            break
-        elif token == "'":
-            end = command.find("'", pos)
-            pos = len(command) if end == -1 else end + 1
-            word_start = False
-        elif token == '"':
-            tokens = SHELL_DOUBLE_TOKEN_RE if tokens is SHELL_LINE_TOKEN_RE else SHELL_LINE_TOKEN_RE
-            word_start = False
-        else:
-            word_start = token in " \t;&|()<>"
-    else:
-        pos = len(command)
-    parts.append(command[start:pos])
-    return "".join(parts), pos
-
-
 def _heredoc_commands(command: str):
-    if "<<" not in command and "\\\n" not in command:
+    if "<<" not in command:
         yield command
         return
     markers, parts = [], []
-    pos = arithmetic = 0
-    while pos < len(command):
-        line, pos = _shell_line(command, pos)
-        parts.append(line)
-        if not arithmetic and "<<" not in line and "$((" not in line:
-            continue
-        for match in SHELL_HEREDOC_RE.finditer(line):
-            token = match[0]
-            if token == "$((":
-                arithmetic += 2
-            elif arithmetic:
-                arithmetic += (token == "(") - (token == ")")
-            elif token.startswith("<<"):
-                word = next(match[k] for k in ("plain", "single", "double") if match[k] is not None)
-                markers.append((match["tabs"], word, match["plain"] is None))
-        if markers and not arithmetic and line.endswith("\n"):
-            # Look for closers in the original text so body lines are never joined.
+    start = pos = arithmetic = 0
+    while match := SHELL_HEREDOC_RE.search(command, pos):
+        pos = match.end()
+        token = match[0]
+        if token == "$((":
+            arithmetic += 2
+        elif arithmetic:
+            arithmetic += (token == "(") - (token == ")")
+        elif token.startswith("<<"):
+            word = next(match[k] for k in ("plain", "single", "double") if match[k] is not None)
+            markers.append((match["tabs"], word, match["plain"] is None))
+        elif token == "\n" and markers:
+            parts.append(command[start:pos])
             for tabs, word, quoted in markers:
                 for line in SHELL_LINE_RE.finditer(command, pos):
                     closer = line[0].removesuffix("\n").removesuffix("\r")
@@ -232,11 +191,14 @@ def _heredoc_commands(command: str):
                         yield from _body_substitutions(command, pos, len(command))
                     yield "".join(parts)
                     return
+            start = pos
             markers.clear()
+    parts.append(command[start:])
     yield "".join(parts)
 
 
 def _shell_dispatch(command: str) -> bool:
+    command = command.replace("\\\n", "")
     matches = (match for script in _heredoc_commands(command) for match in DISPATCH_CMD_RE.finditer(script))
     for match in matches:
         if match["launch"] is None:  # Skip quotes and comments elsewhere in the command.
