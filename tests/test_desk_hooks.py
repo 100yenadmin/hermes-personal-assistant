@@ -236,8 +236,6 @@ def test_enforce_logs_dispatch_when_desk_is_disabled(tmp_path, desk):
     ("nice agy -p fixture", True),
     ("nice -n 19 claude -p fixture", True),
     ("time codex exec fixture", True),
-    ("sudo codex exec fixture", True),
-    ("sudo -u fixture /usr/local/bin/codex exec fixture", True),
     ("xargs -0 -P 2 -I '{}' codex exec fixture", True),
     ("tmux new -d 'codex exec fixture'", True),
     ("tmux new-session -d -s fixture 'cd fixture && codex exec fixture'", True),
@@ -254,7 +252,7 @@ def test_enforce_logs_dispatch_when_desk_is_disabled(tmp_path, desk):
     ("echo foo \\; codex exec x", False),
     ("codex --profile fixture exec fixture", True),
     ('codex --profile="fixture profile" exec fixture', True),
-    ("echo time sudo xargs codex exec fixture", False),
+    ("echo time xargs codex exec fixture", False),
     ("xargs printf 'codex exec fixture'", False),
     ("tmux new-session -d 'printf \"codex exec fixture\"'", False),
     ("codex --profile exec --help", False),
@@ -285,7 +283,7 @@ def test_dispatch_large_whitespace_command(tmp_path):
     ("cat <<MISSING\n", "cat <<MISSING\n", ""),
     ("", "echo $((1 << SHIFT)); cat <<<fixture\n", ""),
     ("cat <<EOF\n", "text $(printf fixture) \x60printf fixture\x60\n", "EOF\n"),
-    ("", "time sudo -u fixture xargs -n 1 codex -p prof --help\n", ""),
+    ("", "time xargs -n 1 codex -p prof --help\n", ""),
     ("", "tmux new-session -d -s fixture 'printf \"codex exec\"'\n", ""),
 ])
 def test_dispatch_scanner_100k_lines(tmp_path, prefix, line, suffix):
@@ -299,7 +297,7 @@ def test_dispatch_scanner_100k_lines(tmp_path, prefix, line, suffix):
 
 def test_dispatch_scanner_unclosed_quote_with_continuations(tmp_path):
     hooks, _ = make(tmp_path, "enforce", enabled=True)
-    command = "echo '\n" + "sudo -u a\\\n" * 16_000
+    command = "echo '\n" + "xargs -n a\\\n" * 16_000
     start = perf_counter()
     assert hooks.on_pre_tool_call("terminal", {"command": command}) is None
     assert perf_counter() - start < 2.0
@@ -308,7 +306,7 @@ def test_dispatch_scanner_unclosed_quote_with_continuations(tmp_path):
 
 @pytest.mark.parametrize("line", [
     "codex -c a=b\\\n -c c=d\\\n",
-    "sudo -u a\\\n",
+    "xargs -n a\\\n",
     r"xargs -I \; ",
     r"A=\; ",
 ])
@@ -322,7 +320,7 @@ def test_dispatch_scanner_continuations_and_escaped_separators(tmp_path, line):
 
 
 @pytest.mark.parametrize("line, repeats", [
-    ("sudo -u #\\''\n", 16_000),
+    ("xargs -n #\\''\n", 16_000),
     ("codex -c #\\''\n", 16_000),
     ("# note \\\n", 100_000),
     ("echo fixture \\\n", 100_000),

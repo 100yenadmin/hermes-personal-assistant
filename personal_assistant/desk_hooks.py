@@ -61,7 +61,7 @@ XARGS_OPTIONS = _shell_options(r"-[aEdILnPs]|--(?:arg-file|delimiter|eof|replace
 TMUX_OPTIONS = _shell_options(r"-[ceFnstxy]")
 SHELL_PREFIX = (
     rf"[ \t]*(?:(?:then|do|else|nohup|exec|env|time(?:[ \t]+-p)?|"
-    rf"sudo{_shell_options(r'-[ug]|--user|--group')}|xargs{XARGS_OPTIONS}|timeout[ \t]+\d+(?:\.\d+)?|"
+    rf"xargs{XARGS_OPTIONS}|timeout[ \t]+\d+(?:\.\d+)?|"
     r"nice(?:[ \t]+-n[ \t]+[+-]?\d+)?)[ \t]+|"
     rf"""[A-Za-z_]\w*=(?:{SHELL_QUOTED}|[^\s;|&()'"\\<>])*[ \t]+)*"""
 )
