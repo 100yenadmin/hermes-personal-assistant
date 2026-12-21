@@ -1349,6 +1349,14 @@ def test_dispatch_retry_normalizes_multiline_nested_args(tmp_path):
     assert events(hooks)[0]["event"] == "dispatch_retry"
 
 
+def test_dispatch_retry_keeps_line_breaks_as_separators(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    assert hooks.on_pre_tool_call("terminal", {"command": f"codex exec fixture pwd desk:{PRECISION_ID}"}) is None
+    assert hooks.on_pre_tool_call("terminal", {"command": "codex exec fixture\npwd"})["action"] == "block"
+    assert hooks.on_pre_tool_call("terminal", {"command": "codex exec   fixture pwd"}) is None
+    assert [e["event"] for e in events(hooks)] == ["dispatch_unregistered", "dispatch_retry"]
+
+
 @pytest.mark.parametrize(("tool", "original", "changed"), [
     ("delegate_task", {"tasks": [{"goal": "Fixture A"}]}, {"tasks": [{"goal": "Fixture A"}, {"goal": "Fixture C"}]}),
     ("delegate_task", {"goal": "Fixture A"}, {"goal": "Fixture C"}),

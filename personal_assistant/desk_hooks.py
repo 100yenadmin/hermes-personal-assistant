@@ -783,7 +783,10 @@ class DeskHooks:
     def _dispatch_key(self, tool_name, args) -> str | None:
         def walk(value):
             if isinstance(value, str):
-                return " ".join(self._strip_launch_ids(value).split()).casefold()
+                # Keep line breaks (a shell separator); collapse spaces within lines and drop empty lines,
+                # so an id removed from its own line still matches the id-less retry.
+                lines = (" ".join(line.split()) for line in self._strip_launch_ids(value).splitlines())
+                return "\n".join(line for line in lines if line).casefold()
             if isinstance(value, dict):
                 return {key: walk(item) for key, item in value.items()}
             if isinstance(value, (list, tuple)):
