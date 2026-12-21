@@ -525,7 +525,9 @@ def _call_control(handler, ledger, data):
         if separator:
             raise ValueError(f"{key} is not an automation field") from None
         if missing := _MISSING_FIELDS_RE.search(message):
-            raise ValueError(f"automation field {missing[1]} is required") from None
+            fields = missing[1]
+            plural = " and " in fields
+            raise ValueError(f"automation field{'s' if plural else ''} {fields} {'are' if plural else 'is'} required") from None
         raise
 
 

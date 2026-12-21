@@ -356,3 +356,10 @@ def test_type_error_inside_a_control_is_not_reported_as_input(tmp_path, monkeypa
     monkeypatch.setattr(workflow.auto, "routine_health", broken)
     with pytest.raises(TypeError):
         workflow.dispatch(Ledger(tmp_path), {"action": "health"})
+
+
+def test_several_missing_fields_read_as_a_plural(tmp_path):
+    from personal_assistant.automation_workflow import dispatch
+
+    with pytest.raises(ValueError, match=r"^automation fields 'occurrence_id' and 'receipt' are required$"):
+        dispatch(Ledger(tmp_path), {"action": "receipt"})
