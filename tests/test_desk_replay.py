@@ -508,3 +508,32 @@ def test_replay_allocator_skips_ids_a_fixture_already_used(tmp_path):
     desk.rows[seeded] = {"action_id": seeded}
     assert desk._next_id() == "pa:desk:0000000000000002"
     assert desk.rows[seeded] == {"action_id": seeded}
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_labelled_fixture_cli(as_json):
+    fixture = ROOT / "tests" / "fixtures" / "desk_labelled_sample.jsonl"
+    command = [sys.executable, str(SCRIPT), "--labelled", str(fixture)]
+    if as_json:
+        command.append("--json")
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+    assert "DESK_FIXTURE_PRIVATE_SENTINEL" not in result.stdout + result.stderr
+    assert result.stderr == ""
+    if not as_json:
+        assert "- Total — n=8, tp=3, fp=1, fn=1, tn=3, precision=0.75, recall=0.75" in result.stdout
+        assert '- Unsupported: {"fixture_unsupported": 1}' in result.stdout
+        assert "- Errors: 1 (lines [7])" in result.stdout
+        return
+    assert json.loads(result.stdout) == {
+        "hooks": {
+            "ask_unrecorded": dict(n=1, tp=0, fp=1, fn=0, tn=0, precision=0.0, recall=None),
+            "delivery_failed": dict(n=1, tp=1, fp=0, fn=0, tn=0, precision=1.0, recall=1.0),
+            "dispatch_unregistered": dict(n=2, tp=1, fp=0, fn=0, tn=1, precision=1.0, recall=1.0),
+            "promise_unrecorded": dict(n=2, tp=1, fp=0, fn=0, tn=1, precision=1.0, recall=1.0),
+            "stale_voice": dict(n=1, tp=0, fp=0, fn=1, tn=0, precision=None, recall=0.0),
+            "wake_change_untracked": dict(n=1, tp=0, fp=0, fn=0, tn=1, precision=None, recall=None),
+        },
+        "totals": dict(n=8, tp=3, fp=1, fn=1, tn=3, precision=0.75, recall=0.75),
+        "unsupported": {"fixture_unsupported": 1},
+        "errors": {"count": 1, "lines": [7]},
+    }

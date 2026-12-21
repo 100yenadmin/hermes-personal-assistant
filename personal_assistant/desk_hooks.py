@@ -25,8 +25,12 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from functools import wraps
+from contextlib import suppress
+from contextvars import ContextVar
+from datetime import datetime, timezone
+from functools import cache, wraps
 from pathlib import Path
+from string import Formatter
 from typing import Any, Callable
 
 MODES = ("off", "shadow", "enforce")
@@ -107,6 +111,30 @@ def _fail_open(hook: Callable) -> Callable:
         except Exception:
             return None
 
+    return wrapped
+
+
+TURN_SOURCE = ContextVar("desk_turn_source", default=None)
+# truncated_helper already uses `source` for the helper kind, so it keeps that field and gets no turn key.
+SOURCE_EVENTS = {"promise_unrecorded", "promise_covered", "ask_unrecorded", "awaited_unwatched",
+                 "file_unattached", "stale_voice"}
+
+
+def _turn_source(hook):
+    @wraps(hook)
+    def wrapped(self, session_id="", user_message="", conversation_history=None, *args, **kwargs):
+        @cache
+        def source():
+            with suppress(Exception):
+                _, turn = _last_turn(conversation_history)
+                reply = next(m for m in reversed(turn) if m.get("role") == "assistant")
+                return self._source_key(session_id, reply, "a")
+
+        token = TURN_SOURCE.set(source if session_id else None)
+        try:
+            return hook(self, session_id, user_message, conversation_history, *args, **kwargs)
+        finally:
+            TURN_SOURCE.reset(token)
     return wrapped
 
 
@@ -334,7 +362,77 @@ class DeskHooks:
         self.plans_dir = Path(plans_dir) if plans_dir else self.root / "workspace" / ".hermes" / "plans"
         self._pending: dict[tuple[str, str] | tuple[str, str, frozenset[Path]], dict[Path, str | None]] = {}
         self._warned_files: OrderedDict[tuple[str, str], None] = OrderedDict()
+        self._dispatches: OrderedDict[tuple[str, str], str] = OrderedDict()
         self._lock = threading.Lock()
+        self._clock = lambda: datetime.now(timezone.utc)
+
+    def _desk_rows(self) -> list[dict]:
+        try:
+            from . import desk
+            from .state import Ledger
+
+            return [dict(id=row["action_id"], **{key: row[key] for key in ("state", "created_at", "updated_at")},
+                         **{key: row["fields"].get(key) for key in ("title", "project", "source_ref", "wake", "loop_kind")})
+                    for row in desk._rows(Ledger(self.root, read_only=True))]
+        except Exception:
+            return []
+
+    def _desk_setting(self, key, default):
+        desk = self.get_config("desk", {})
+        return desk.get(key, default) if isinstance(desk, dict) else default
+
+    def _covering_row(self, text, rows, *, recent_kinds):
+        rows = [row for row in rows if row["state"] == "open"]
+        folded = text.casefold()
+        ids = {match[0].removeprefix("desk:") for match in DESK_ID_RE.finditer(text)}
+        for row in rows:
+            if row["id"].removeprefix("desk:") in ids:
+                return row["id"], "id"
+        def collapse(value):
+            return " ".join(value.split())
+
+        for field, minimum, haystack in (("title", 12, collapse(folded)), ("source_ref", 6, folded)):
+            for row in rows:
+                value = (row.get(field) or "").casefold()
+                if field == "title":
+                    value = collapse(value)
+                if len(value) >= minimum and value in haystack:
+                    return row["id"], field
+        minutes = self._desk_setting("cover_recent_minutes", 10)
+        if type(minutes) not in (int, float) or not minutes > 0:
+            return None
+        for row in (r for r in rows if r.get("loop_kind") in recent_kinds):
+            try:
+                created = datetime.fromisoformat(row.get("created_at") or "")
+            except (TypeError, ValueError):
+                continue
+            if 0 <= (self._clock() - created.replace(tzinfo=created.tzinfo or timezone.utc)).total_seconds() <= minutes * 60:
+                return row["id"], "recent"
+        return None
+
+    def _source_key(self, session_id, message, direction) -> str:
+        content = message.get("content")
+        if isinstance(content, (dict, list)):
+            content = json.dumps(content, ensure_ascii=False, sort_keys=True)
+        digest = hashlib.sha256(f"{message['role']}\n{'' if content is None else content}".encode("utf-8"))
+        return f"hermes:{session_id}:{digest.hexdigest()[:12]}:{int(self._clock().timestamp() * 1000)}:{direction}"
+
+    def _with_suffix(self, warning, event, session_id):
+        class Fields(dict):
+            def __missing__(self, key):
+                return "{" + key + "}"
+
+        with suppress(Exception):
+            templates = self._desk_setting("warning_suffix", {})
+            template = templates.get(event) if isinstance(templates, dict) else None
+            if isinstance(template, str) and template:
+                at = self._clock().astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+                source = TURN_SOURCE.get()
+                fields = Fields(source=(source() or "") if source else "", session_id=session_id, at=at, event=event)
+                suffix = " ".join(Formatter().vformat(template, (), fields).split())[:240]
+                if suffix:
+                    return warning + " " + suffix
+        return warning
 
     # ---- config / logging -------------------------------------------------
     @property
@@ -352,6 +450,9 @@ class DeskHooks:
 
     def log(self, event: str, **fields: Any) -> None:
         try:
+            if event in SOURCE_EVENTS and (source := TURN_SOURCE.get()):
+                if key := source():
+                    fields["source"] = key
             record = {"at": _now(), "mode": self.mode, "event": event, **fields}
             for name, value in record.items():
                 if isinstance(value, str):
@@ -367,6 +468,7 @@ class DeskHooks:
 
     # ---- pre_llm_call: inbox capture + promise check ----------------------
     @_fail_open
+    @_turn_source
     def on_pre_llm_call(self, session_id: str = "", user_message: Any = "",
                         conversation_history: Any = None, platform: str = "", sender_id: str = "",
                         parent_session_id: str = "", **_: Any) -> dict[str, str] | None:
@@ -408,7 +510,10 @@ class DeskHooks:
                     ))
         except Exception:
             pass
-        if mode == "enforce" and (context := "\n".join(warning for warning in warnings if warning)):
+        # warnings are appended in this order and only trailing ones can be missing, so zip pairs them correctly.
+        names = ("promise_unrecorded", "awaited_unwatched", "file_unattached")
+        if mode == "enforce" and (context := "\n".join(self._with_suffix(w, e, session_id)
+                                                       for e, w in zip(names, warnings) if w)):
             return {"context": context}
         return None
 
@@ -440,6 +545,10 @@ class DeskHooks:
             # The incoming turn may already answer the question.
             self.log("ask_unrecorded", questions=asks[:4], would="create ask row (owner reply pending)")
             return None
+        with suppress(Exception):
+            if match := self._covering_row(final, self._desk_rows(), recent_kinds={"our_promise", "task"}):
+                self.log("promise_covered", row=match[0], by=match[1], phrases=promises[:6])
+                return None
         self.log("promise_unrecorded", phrases=promises[:6], excerpt=final[:240])
         return ("Desk check: your last reply promised something (" + ", ".join(promises[:3]) +
                 ") but no pa_desk create or update was recorded this turn. Record it or say it's dropped.")
@@ -609,20 +718,24 @@ class DeskHooks:
             return None
         args = args if isinstance(args, dict) else {}
         verdict = None
-        unregistered = self._is_dispatch(tool_name, args) and not self._has_desk_id(args)
+        dispatch = self._is_dispatch(tool_name, args)
+        row_id = self._first_desk_id(args) if dispatch else None
+        unregistered = dispatch and row_id is None
         if unregistered and mode == "enforce":
             desk = self.get_config("desk", {})
             if isinstance(desk, dict) and desk.get("enabled") is True:
                 verdict = {"action": "block", "message": "Desk: register this helper with pa_desk operation task, "
                            "then include desk:<action_id> (the returned pa:desk:… id) in the launch."}
         try:
-            if unregistered:
-                self.log("dispatch_unregistered", tool=tool_name, summary=self._dispatch_summary(tool_name, args))
+            match = self._dispatch_match(tool_name, args, kwargs.get("session_id", ""), row_id) if dispatch else None
+            if match or unregistered:
+                event, fields = match or ("dispatch_unregistered", {})
+                self.log(event, tool=tool_name, summary=self._dispatch_summary(tool_name, args), **fields)
+                if match:
+                    verdict = None
             if tool_name == "pulse" and str(args.get("action", "")) in ("cancel", "pause", "off") \
                     and "pa:" not in json.dumps(args, ensure_ascii=False):
-                self.log("wake_change_untracked", action=args.get("action"), wake_id=args.get("id") or args.get("wake_id"),
-                         reason=str(args.get("reason", ""))[:160],
-                         would="confirm no open desk row/promise depends on this wake before it stops")
+                self._wake_change(args)
             self._save_before(tool_name, args, kwargs.get("session_id", ""), kwargs.get("tool_call_id"))
         except Exception:
             pass
@@ -635,22 +748,57 @@ class DeskHooks:
             return _shell_dispatch(str(args.get("command", "")))
         return False
 
-    def _has_desk_id(self, value: Any) -> bool:
+    def _first_desk_id(self, value: Any) -> str | None:
         if isinstance(value, str):
-            return bool(DESK_ID_RE.search(value))
+            match = DESK_ID_RE.search(value)
+            return match[0].removeprefix("desk:") if match else None
         if isinstance(value, dict):
-            return any(self._has_desk_id(item) for item in value.values())
+            value = list(value.values())
         if isinstance(value, list):
-            return any(self._has_desk_id(item) for item in value)
-        return False
+            return next((row for item in value if (row := self._first_desk_id(item))), None)
+        return None
 
-    def _dispatch_summary(self, tool_name: str, args: dict) -> str:
+    def _dispatch_summary(self, tool_name: str, args: dict, limit=160) -> str:
         if tool_name == "terminal":
-            return str(args.get("command", ""))[:160]
+            return str(args.get("command", ""))[:limit]
         tasks = args.get("tasks") or []
         goal = (tasks[0].get("goal", "") if isinstance(tasks, (list, tuple)) and tasks
                 and isinstance(tasks[0], dict) else args.get("message", ""))
-        return str(goal)[:160]
+        return str(goal)[:limit]
+
+    def _dispatch_key(self, tool_name, args) -> str:
+        text = DESK_ID_RE.sub("", self._dispatch_summary(tool_name, args, limit=None))
+        text = re.sub(r"(?<![\w:-])desk:(?![\w:-])", "", text, flags=re.I)
+        normalized = " ".join(text.split()).casefold()[:300]
+        return f"{tool_name}:{normalized}"
+
+    def _dispatch_match(self, tool_name, args, session_id, row_id):
+        with suppress(Exception):
+            if row_id is None and (match := self._covering_row(
+                json.dumps(args, ensure_ascii=False), self._desk_rows(), recent_kinds={"task"}
+            )):
+                return "dispatch_covered", {"row": match[0], "by": match[1]}
+            key = (session_id, self._dispatch_key(tool_name, args))
+            with self._lock:
+                if row_id:
+                    self._dispatches[key] = row_id
+                elif row := self._dispatches.get(key):
+                    return "dispatch_retry", {"row": row}
+                if len(self._dispatches) > 256:
+                    self._dispatches.popitem(last=False)
+
+    def _wake_change(self, args):
+        action, wake_id = args.get("action"), args.get("id") or args.get("wake_id")
+        try:
+            row = next((r for r in self._desk_rows() if r.get("wake") == wake_id), None) if wake_id else None
+            if row and row["state"] != "open":
+                self.log("wake_change_ok", action=action, wake_id=wake_id, row=row["id"], state=row["state"])
+                return
+            fields = {"row": row["id"]} if row else {}
+        except Exception:
+            fields = {}
+        self.log("wake_change_untracked", action=action, wake_id=wake_id, reason=str(args.get("reason", ""))[:160],
+                 would="confirm no open desk row/promise depends on this wake before it stops", **fields)
 
     # ---- post_tool_call: delivery check + plan guard (after) ---------------
     @_fail_open

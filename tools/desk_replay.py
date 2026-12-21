@@ -23,6 +23,7 @@ import re
 import statistics
 import sys
 import tempfile
+from collections import Counter
 from copy import deepcopy
 from typing import Any
 from urllib.parse import urlparse
@@ -31,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from personal_assistant.desk_hooks import DeskHooks, OWED_ID_RE, _json_object  # noqa: E402
+from personal_assistant.desk_hooks import DeskHooks, OWED_ID_RE, _assistant_calls, _json_object  # noqa: E402
 
 # Evidence (an audit's REPORT.md / ROOT-CAUSE.md) is private to each profile: pass --evidence or set
 # DESK_REPLAY_EVIDENCE. Without it, the register summary is skipped.
@@ -1251,6 +1252,77 @@ def _resolve_cases_path(cases_arg: str | None, evidence_dir: Path) -> Path:
     return DEFAULT_SAMPLE_CASES
 
 
+LABELLED_LLM = {"promise_unrecorded", "ask_unrecorded", "awaited_unwatched",
+                "file_unattached", "stale_voice", "truncated_helper"}
+LABELLED_TOOL = {"dispatch_unregistered", "wake_change_untracked"}
+
+
+def _labelled_fired(row, hook):
+    with tempfile.TemporaryDirectory(prefix="pa-desk-labelled-") as root:
+        hooks = DeskHooks(Path(root), lambda key, default: "shadow" if key == "desk_hooks" else default)
+        rows = [dict(item, id=item["action_id"]) for item in row.get("open_rows", [])]
+        hooks._desk_rows = lambda: rows
+        if "at" in row:
+            at = _parse_moment(row["at"])
+            if at is None:
+                raise ValueError("invalid replay time")
+            hooks._clock = lambda: at
+        history, session = row.get("messages", []), row.get("session_id", "labelled")
+        start = 0
+        if hook in LABELLED_LLM:
+            hooks.on_pre_llm_call(session_id=session, conversation_history=history,
+                                  platform=row.get("platform", "telegram"))
+        else:
+            call = row["tool_call"]
+            if hook == "delivery_failed":
+                hooks.on_post_tool_call(call["name"], call["args"], row["result"], session_id=session)
+            else:
+                for _, call_id, name, args in _assistant_calls(history):
+                    hooks.on_pre_tool_call(name, args, session_id=session, tool_call_id=call_id)
+                start = len(hooks.log_path.read_bytes().splitlines()) if hooks.log_path.exists() else 0
+                hooks.on_pre_tool_call(call["name"], call["args"], session_id=session, tool_call_id="labelled")
+        if hooks.log_path.exists():
+            return any(json.loads(line)["event"] == hook for line in hooks.log_path.read_bytes().splitlines()[start:])
+        return False
+
+
+def _labelled_metrics(counts):
+    tp, fp, fn, tn = (counts[key] for key in ("tp", "fp", "fn", "tn"))
+    return dict(n=tp + fp + fn + tn, tp=tp, fp=fp, fn=fn, tn=tn,
+                precision=tp / (tp + fp) if tp + fp else None,
+                recall=tp / (tp + fn) if tp + fn else None)
+
+
+def run_labelled(path):
+    scores, total, unsupported, errors = {}, Counter(), Counter(), []
+    with Path(path).open("rb") as stream:
+        for line_no, line in enumerate(stream, 1):
+            try:
+                row = json.loads(line)
+                hook, label = row["hook"], row["label"]
+                if not isinstance(hook, str) or not hook or type(label) is not bool:
+                    raise ValueError("invalid hook or label")
+                if hook not in LABELLED_LLM | LABELLED_TOOL | {"delivery_failed"}:
+                    unsupported[hook] += 1
+                    continue
+                fired = _labelled_fired(row, hook)
+                key = ("tp" if label else "fp") if fired else ("fn" if label else "tn")
+                scores.setdefault(hook, Counter())[key] += 1
+                total[key] += 1
+            except Exception:
+                errors.append(line_no)
+    return {"hooks": {hook: _labelled_metrics(score) for hook, score in sorted(scores.items())},
+            "totals": _labelled_metrics(total), "unsupported": dict(sorted(unsupported.items())),
+            "errors": {"count": len(errors), "lines": errors}}
+
+
+def format_labelled(report):
+    lines = ["- " + hook + " — " + ", ".join(f"{key}={json.dumps(value)}" for key, value in score.items())
+             for hook, score in [*report["hooks"].items(), ("Total", report["totals"])]]
+    return "\n".join([*lines, f"- Unsupported: {json.dumps(report['unsupported'])}",
+                      f"- Errors: {report['errors']['count']} (lines {report['errors']['lines']})"]) + "\n"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Replay fixture cases against desk hooks and desk gates.")
     parser.add_argument(
@@ -1266,11 +1338,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--from", dest="date_from", help="Replay window start YYYY-MM-DD (default: earliest case)")
     parser.add_argument("--to", dest="date_to", help="Replay window end YYYY-MM-DD (default: latest case)")
     parser.add_argument("--json", dest="as_json", action="store_true", help="Emit machine-readable JSON to stdout")
+    parser.add_argument("--labelled", metavar="JSONL", help="Score labelled hook examples without printing their content")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.labelled:
+        report = run_labelled(args.labelled)
+        sys.stdout.write(json.dumps(report, indent=2) + "\n" if args.as_json else format_labelled(report))
+        return 0
     explicit_evidence = args.evidence is not None
     evidence_dir = Path(args.evidence).expanduser().resolve() if explicit_evidence else DEFAULT_EVIDENCE_DIR
     cases_path = _resolve_cases_path(args.cases, evidence_dir)

@@ -1,0 +1,10 @@
+{"hook":"promise_unrecorded","label":true,"messages":[{"role":"user","content":"DESK_FIXTURE_PRIVATE_SENTINEL"},{"role":"assistant","content":"I'll send the fixture report tomorrow."}]}
+{"hook":"promise_unrecorded","label":false,"messages":[{"role":"user","content":"Any update?"},{"role":"assistant","content":"I'll complete the Synthetic Fixture Report."}],"open_rows":[{"action_id":"pa:desk:0000000000000001","state":"open","title":"Synthetic fixture report"}]}
+{"hook":"dispatch_unregistered","label":true,"tool_call":{"name":"delegate_task","args":{"tasks":[{"goal":"Inspect DESK_FIXTURE_PRIVATE_SENTINEL"}]}}}
+{"hook":"dispatch_unregistered","label":false,"session_id":"fixture-s1","messages":[{"role":"assistant","content":null,"tool_calls":[{"id":"earlier-unregistered","function":{"name":"terminal","arguments":"{\"command\":\"codex exec earlier-fixture\"}"}},{"id":"earlier-registered","function":{"name":"terminal","arguments":"{\"command\":\"codex exec fixture desk:pa:desk:0000000000000002\"}"}}]}],"tool_call":{"name":"terminal","args":{"command":"codex exec fixture"}}}
+{"hook":"wake_change_untracked","label":false,"tool_call":{"name":"pulse","args":{"action":"cancel","id":"fixture-wake"}},"open_rows":[{"action_id":"pa:desk:0000000000000003","state":"closed","wake":"fixture-wake"}],"at":"2026-12-21T10:00:00+07:00"}
+{"hook":"fixture_unsupported","label":false,"messages":[{"role":"assistant","content":"DESK_FIXTURE_PRIVATE_SENTINEL"}]}
+{"hook":
+{"hook":"delivery_failed","label":true,"tool_call":{"name":"birdie_send_message","args":{"to":"example.invalid"}},"result":"{\"error\":\"DESK_FIXTURE_PRIVATE_SENTINEL\"}"}
+{"hook":"stale_voice","label":true,"messages":[{"role":"assistant","content":"Synthetic fixture reply."}]}
+{"hook":"ask_unrecorded","label":false,"messages":[{"role":"assistant","content":"Did the fixture report arrive?"}]}
