@@ -1219,6 +1219,51 @@ def test_dispatch_cover_precision(tmp_path, monkeypatch, fields, by):
     assert "source" not in event
 
 
+@pytest.mark.parametrize("registered", [False, True])
+def test_dispatch_recent_task_covers_at_most_one_launch(tmp_path, monkeypatch, registered):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    hooks._clock = lambda: PRECISION_AT
+    row = {"id": PRECISION_ID, "state": "open", "loop_kind": "task", "created_at": "2026-12-21T02:59:00Z"}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+
+    if registered:
+        assert hooks.on_pre_tool_call("delegate_task", {"goal": f"Check fixture A {PRECISION_ID}"}) is None
+    else:
+        assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture A"}) is None
+        covered, = events(hooks)
+        assert (covered["event"], covered["row"], covered["by"]) == ("dispatch_covered", PRECISION_ID, "recent")
+
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture B"})["action"] == "block"
+    assert events(hooks)[-1]["event"] == "dispatch_unregistered"
+
+    for reply in ("I'll check fixture C.", "I'll check fixture D."):
+        assert hooks.on_pre_llm_call(conversation_history=_history(reply)) is None
+    assert [(event["event"], event["row"], event["by"]) for event in events(hooks)[-2:]] == [
+        ("promise_covered", PRECISION_ID, "recent"),
+        ("promise_covered", PRECISION_ID, "recent"),
+    ]
+
+
+@pytest.mark.parametrize(("source_ref", "by"), [("github", None), ("lcm:646887", "source_ref")])
+def test_source_ref_precision_applies_to_dispatch_and_promise(tmp_path, monkeypatch, source_ref, by):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    row = {"id": PRECISION_ID, "state": "open", "source_ref": source_ref}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+    text = "check github.com for lcm:646887"
+
+    launch = hooks.on_pre_tool_call("delegate_task", {"goal": text})
+    promise = hooks.on_pre_llm_call(conversation_history=_history(f"I'll {text}."))
+    dispatch_event, promise_event = events(hooks)
+    if by:
+        assert launch is None and promise is None
+        assert (dispatch_event["event"], dispatch_event["by"]) == ("dispatch_covered", by)
+        assert (promise_event["event"], promise_event["by"]) == ("promise_covered", by)
+    else:
+        assert launch["action"] == "block" and promise["context"]
+        assert dispatch_event["event"] == "dispatch_unregistered"
+        assert promise_event["event"] == "promise_unrecorded"
+
+
 def test_registered_dispatch_retry_is_session_and_command_specific(tmp_path):
     hooks, _ = make(tmp_path, "enforce", enabled=True)
     hooks.on_pre_tool_call("terminal", {"command": f"codex exec Fixture desk: {PRECISION_ID}"},
@@ -1229,6 +1274,32 @@ def test_registered_dispatch_retry_is_session_and_command_specific(tmp_path):
     retry, *unregistered = events(hooks)
     assert (retry["event"], retry["row"]) == ("dispatch_retry", PRECISION_ID)
     assert [event["event"] for event in unregistered] == ["dispatch_unregistered"] * 2
+
+
+@pytest.mark.parametrize(("tool", "original", "changed"), [
+    ("delegate_task", {"tasks": [{"goal": "Fixture A"}]}, {"tasks": [{"goal": "Fixture A"}, {"goal": "Fixture C"}]}),
+    ("delegate_task", {"goal": "Fixture A"}, {"goal": "Fixture C"}),
+    ("terminal", {"command": "codex exec " + "x" * 400 + "a"}, {"command": "codex exec " + "x" * 400 + "c"}),
+])
+def test_dispatch_retry_requires_the_whole_launch(tmp_path, tool, original, changed):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    assert hooks.on_pre_tool_call(tool, {**original, "desk_id": PRECISION_ID}) is None
+    assert hooks.on_pre_tool_call(tool, original) is None
+    assert hooks.on_pre_tool_call(tool, changed)["action"] == "block"
+    assert [event["event"] for event in events(hooks)] == ["dispatch_retry", "dispatch_unregistered"]
+
+
+def test_dispatch_key_hashes_sorted_normalized_json_and_ignores_empty_keys(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    args = {"z": "CAFÉ  fixture", "a": f"desk: {PRECISION_ID} done"}
+    normalized = '{"a": " done", "z": "café fixture"}'
+    digest = hashlib.sha256(normalized.encode()).hexdigest()
+    assert hooks._dispatch_key("delegate_task", args) == f"delegate_task:{digest}"
+    assert hooks._dispatch_key("delegate_task", {}) is None
+    assert hooks._dispatch_key("delegate_task", {"!": PRECISION_ID}) is None
+    assert hooks.on_pre_tool_call("delegate_task", {"desk_id": PRECISION_ID}) is None
+    assert not hooks._dispatches
+    assert hooks.on_pre_tool_call("delegate_task", {})["action"] == "block"
 
 
 def test_dispatch_retry_cache_bound_and_full_summary(tmp_path):
@@ -1259,6 +1330,18 @@ def test_wake_precision(tmp_path, monkeypatch, state, wake, event_name):
     )
     if event_name == "wake_change_ok":
         assert event["state"] == state
+
+
+def test_wake_precision_prefers_open_row_with_same_stringified_id(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path, "enforce")
+    rows = [
+        {"id": "pa:desk:1111111111111111", "state": "closed", "wake": "123"},
+        {"id": PRECISION_ID, "state": "open", "wake": 123},
+    ]
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: rows)
+    assert hooks.on_pre_tool_call("pulse", {"action": "cancel", "id": "123"}) is None
+    event, = events(hooks)
+    assert (event["event"], event["row"]) == ("wake_change_untracked", PRECISION_ID)
 
 
 @pytest.mark.parametrize(("content", "canonical"), [

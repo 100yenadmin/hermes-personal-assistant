@@ -363,6 +363,7 @@ class DeskHooks:
         self._pending: dict[tuple[str, str] | tuple[str, str, frozenset[Path]], dict[Path, str | None]] = {}
         self._warned_files: OrderedDict[tuple[str, str], None] = OrderedDict()
         self._dispatches: OrderedDict[tuple[str, str], str] = OrderedDict()
+        self._recent_dispatch_rows: OrderedDict[str, None] = OrderedDict()
         self._lock = threading.Lock()
         self._clock = lambda: datetime.now(timezone.utc)
 
@@ -381,7 +382,7 @@ class DeskHooks:
         desk = self.get_config("desk", {})
         return desk.get(key, default) if isinstance(desk, dict) else default
 
-    def _covering_row(self, text, rows, *, recent_kinds):
+    def _covering_row(self, text, rows, *, recent_kinds, recent_filter=None):
         rows = [row for row in rows if row["state"] == "open"]
         folded = text.casefold()
         ids = {match[0].removeprefix("desk:") for match in DESK_ID_RE.finditer(text)}
@@ -396,6 +397,8 @@ class DeskHooks:
                 value = (row.get(field) or "").casefold()
                 if field == "title":
                     value = collapse(value)
+                elif len(value) < 12 and not re.search(r"[:/#\d]", value):
+                    continue
                 if len(value) >= minimum and value in haystack:
                     return row["id"], field
         minutes = self._desk_setting("cover_recent_minutes", 10)
@@ -407,7 +410,8 @@ class DeskHooks:
             except (TypeError, ValueError):
                 continue
             if 0 <= (self._clock() - created.replace(tzinfo=created.tzinfo or timezone.utc)).total_seconds() <= minutes * 60:
-                return row["id"], "recent"
+                if recent_filter is None or recent_filter(row["id"]):
+                    return row["id"], "recent"
         return None
 
     def _source_key(self, session_id, message, direction) -> str:
@@ -766,19 +770,56 @@ class DeskHooks:
                 and isinstance(tasks[0], dict) else args.get("message", ""))
         return str(goal)[:limit]
 
-    def _dispatch_key(self, tool_name, args) -> str:
-        text = DESK_ID_RE.sub("", self._dispatch_summary(tool_name, args, limit=None))
-        text = re.sub(r"(?<![\w:-])desk:(?![\w:-])", "", text, flags=re.I)
-        normalized = " ".join(text.split()).casefold()[:300]
-        return f"{tool_name}:{normalized}"
+    @staticmethod
+    def _strip_launch_ids(text):
+        text = DESK_ID_RE.sub("", text)
+        return re.sub(r"(?<![\w:-])desk:(?![\w:-])", "", text, flags=re.I)
+
+    def _dispatch_key(self, tool_name, args) -> str | None:
+        if not args:
+            return None
+        text = self._strip_launch_ids(json.dumps(args, ensure_ascii=False, sort_keys=True, default=str))
+        normalized = " ".join(text.split()).casefold()
+        if re.search(r"\w", normalized):
+            return f"{tool_name}:{hashlib.sha256(normalized.encode('utf-8')).hexdigest()}"
+
+    def _registered_launch_args(self, args):
+        # Removing an inline annotation can leave whitespace at the edge of a JSON string.
+        def strip_annotations(value):
+            if isinstance(value, str) and DESK_ID_RE.search(value):
+                return self._strip_launch_ids(value).strip()
+            if isinstance(value, dict):
+                return {key: strip_annotations(item) for key, item in value.items()}
+            if isinstance(value, (list, tuple)):
+                return [strip_annotations(item) for item in value]
+            return value
+
+        launch_args = strip_annotations(args)
+        if launch_args.get("desk_id") == "" and args["desk_id"]:
+            del launch_args["desk_id"]
+        return launch_args
+
+    def _claim_recent_dispatch_row(self, row_id):
+        with self._lock:
+            if row_id in self._recent_dispatch_rows or row_id in self._dispatches.values():
+                return False
+            self._recent_dispatch_rows[row_id] = None
+            if len(self._recent_dispatch_rows) > 256:
+                self._recent_dispatch_rows.popitem(last=False)
+            return True
 
     def _dispatch_match(self, tool_name, args, session_id, row_id):
         with suppress(Exception):
             if row_id is None and (match := self._covering_row(
-                json.dumps(args, ensure_ascii=False), self._desk_rows(), recent_kinds={"task"}
+                json.dumps(args, ensure_ascii=False), self._desk_rows(),
+                recent_kinds={"task"}, recent_filter=self._claim_recent_dispatch_row,
             )):
                 return "dispatch_covered", {"row": match[0], "by": match[1]}
-            key = (session_id, self._dispatch_key(tool_name, args))
+            retry_args = self._registered_launch_args(args) if row_id else args
+            launch_key = self._dispatch_key(tool_name, retry_args)
+            if launch_key is None:
+                return None
+            key = (session_id, launch_key)
             with self._lock:
                 if row_id:
                     self._dispatches[key] = row_id
@@ -788,13 +829,26 @@ class DeskHooks:
                     self._dispatches.popitem(last=False)
 
     def _wake_change(self, args):
-        action, wake_id = args.get("action"), args.get("id") or args.get("wake_id")
+        action, wake_id = args.get("action"), args.get("id")
+        if wake_id in (None, ""):
+            wake_id = args.get("wake_id")
+        fields = {}
         try:
-            row = next((r for r in self._desk_rows() if r.get("wake") == wake_id), None) if wake_id else None
-            if row and row["state"] != "open":
-                self.log("wake_change_ok", action=action, wake_id=wake_id, row=row["id"], state=row["state"])
-                return
-            fields = {"row": row["id"]} if row else {}
+            if wake_id not in (None, ""):
+                finished = None
+                for row in self._desk_rows():
+                    if row.get("wake") is None or str(row["wake"]) != str(wake_id):
+                        continue
+                    if row["state"] == "open":
+                        fields = {"row": row["id"]}
+                        break
+                    if finished is None and row["state"] in ("closed", "parked"):
+                        finished = row
+                else:
+                    if finished is not None:
+                        self.log("wake_change_ok", action=action, wake_id=wake_id,
+                                 row=finished["id"], state=finished["state"])
+                        return
         except Exception:
             fields = {}
         self.log("wake_change_untracked", action=action, wake_id=wake_id, reason=str(args.get("reason", ""))[:160],

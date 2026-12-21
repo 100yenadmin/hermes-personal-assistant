@@ -1255,12 +1255,12 @@ def _resolve_cases_path(cases_arg: str | None, evidence_dir: Path) -> Path:
 LABELLED_LLM = {"promise_unrecorded", "ask_unrecorded", "awaited_unwatched",
                 "file_unattached", "stale_voice", "truncated_helper"}
 LABELLED_TOOL = {"dispatch_unregistered", "wake_change_untracked"}
+LABELLED_HOOK_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
 
 
-def _labelled_fired(row, hook):
+def _labelled_fired(row, hook, rows):
     with tempfile.TemporaryDirectory(prefix="pa-desk-labelled-") as root:
         hooks = DeskHooks(Path(root), lambda key, default: "shadow" if key == "desk_hooks" else default)
-        rows = [dict(item, id=item["action_id"]) for item in row.get("open_rows", [])]
         hooks._desk_rows = lambda: rows
         if "at" in row:
             at = _parse_moment(row["at"])
@@ -1300,12 +1300,13 @@ def run_labelled(path):
             try:
                 row = json.loads(line)
                 hook, label = row["hook"], row["label"]
-                if not isinstance(hook, str) or not hook or type(label) is not bool:
+                if not isinstance(hook, str) or type(label) is not bool:
                     raise ValueError("invalid hook or label")
+                rows = [dict(item, id=item["action_id"], state=item["state"]) for item in row.get("open_rows", [])]
                 if hook not in LABELLED_LLM | LABELLED_TOOL | {"delivery_failed"}:
-                    unsupported[hook] += 1
+                    unsupported[hook if LABELLED_HOOK_NAME.fullmatch(hook) else "other"] += 1
                     continue
-                fired = _labelled_fired(row, hook)
+                fired = _labelled_fired(row, hook, rows)
                 key = ("tp" if label else "fp") if fired else ("fn" if label else "tn")
                 scores.setdefault(hook, Counter())[key] += 1
                 total[key] += 1

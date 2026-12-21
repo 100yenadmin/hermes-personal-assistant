@@ -7,7 +7,7 @@ from time import perf_counter
 
 import pytest
 
-from tools.desk_replay import DeskHooks, InMemoryDesk, _safe_http_url, load_cases, replay_case, run_replay
+from tools.desk_replay import DeskHooks, InMemoryDesk, _safe_http_url, load_cases, replay_case, run_labelled, run_replay
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "desk_replay.py"
@@ -537,3 +537,27 @@ def test_labelled_fixture_cli(as_json):
         "unsupported": {"fixture_unsupported": 1},
         "errors": {"count": 1, "lines": [7]},
     }
+
+
+def test_labelled_output_groups_unsafe_unsupported_hook_names(tmp_path):
+    fixture = tmp_path / "labelled.jsonl"
+    names = ["fixture_unsupported", "a" * 40, "", "a" * 41, "a\n", "/Users/fixture/PRIVATE_SENTINEL"]
+    fixture.write_text("\n".join(json.dumps({"hook": name, "label": False}) for name in names))
+    for options in ([], ["--json"]):
+        result = subprocess.run([sys.executable, str(SCRIPT), "--labelled", str(fixture), *options],
+                                cwd=ROOT, capture_output=True, text=True, check=True)
+        assert "PRIVATE_SENTINEL" not in result.stdout + result.stderr
+        if options:
+            assert json.loads(result.stdout)["unsupported"] == {"fixture_unsupported": 1, "a" * 40: 1, "other": 4}
+        else:
+            assert '"other": 4' in result.stdout
+
+
+def test_labelled_open_rows_require_state_and_action_id(tmp_path):
+    fixture = tmp_path / "labelled.jsonl"
+    entries = [{"action_id": FIXTURE_ID}, {"state": "open"}, {"action_id": FIXTURE_ID, "state": "open"}]
+    fixture.write_text("\n".join(json.dumps({"hook": "promise_unrecorded", "label": False, "open_rows": [row]})
+                                 for row in entries))
+    report = run_labelled(fixture)
+    assert report["errors"] == {"count": 2, "lines": [1, 2]}
+    assert report["totals"] == dict(n=1, tp=0, fp=0, fn=0, tn=1, precision=None, recall=None)
