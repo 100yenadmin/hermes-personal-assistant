@@ -135,6 +135,18 @@ def _json_object(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _delegate_truncated(result: Any) -> bool:
+    data = _json_object(result)
+
+    def hit_limit(entry: dict) -> bool:
+        return entry.get("truncated") is True or entry.get("exit_reason") == "max_iterations"
+
+    entries = data.get("results")
+    return hit_limit(data) or (isinstance(entries, list) and any(
+        hit_limit(entry) for entry in entries if isinstance(entry, dict)
+    ))
+
+
 def _underlying_calls(call: dict) -> list[dict]:
     if call.get("name") != "tool_call":
         return [call]
@@ -368,8 +380,10 @@ class DeskHooks:
         return {name for name in names if isinstance(name, str)} if isinstance(names, list) else {default}
 
     def _awaited_warning(self, calls) -> str | None:
+        wait_tools = self._turn_tool_names("reply_wait_tools", "birdie_wait_for_reply")
         if any(ok and ((name == "pulse" and str(args.get("action", "")).lower() == "create")
-                       or (name == "pa_desk" and args.get("operation") == "wait"))
+                       or (name == "pa_desk" and args.get("operation") == "wait")
+                       or name in wait_tools)
                for _, name, args, _, ok in calls):
             return None
         send_tools = self._turn_tool_names("awaited_send_tools", "birdie_send_message")
@@ -379,7 +393,11 @@ class DeskHooks:
             if not ok or name not in send_tools:
                 continue
             kind, priority = args.get("kind"), args.get("priority")
-            if str(kind).lower() not in ("decision", "question") and str(priority).lower() != "p1":
+            is_reply = bool(args.get("in_reply_to") or args.get("reply_to"))
+            is_awaited = str(kind).lower() in ("decision", "question") or (
+                str(priority).lower() == "p1" and not is_reply
+            )
+            if not is_awaited:
                 continue
             target = {"to": args["to"]} if "to" in args else {}
             self.log("awaited_unwatched", tool=name, kind=kind, priority=priority, **target,
@@ -397,14 +415,18 @@ class DeskHooks:
     def _stale_voice(self, final: str, calls) -> None:
         speech_tools = self._turn_tool_names("speech_tools", "text_to_speech")
         produced = [result for _, name, _, result, ok in calls if ok and name in speech_tools]
+        seen = set()
         stale = []
         for match in MEDIA_RE.finditer(final):
-            if path := match[1]:
-                basename = Path(path).name
-                if not any(path in result or basename in result for result in produced):
-                    stale.append(path)
-                    if len(stale) == 4:
-                        break
+            path = match[1]
+            if not path or path in seen:
+                continue
+            seen.add(path)
+            basename = Path(path).name
+            if not any(path in result or basename in result for result in produced):
+                stale.append(path)
+            if len(stale) == 4 or len(seen) == 32:
+                break
         if stale:
             self.log("stale_voice", paths=stale, would="generate a fresh voice note for this reply")
 
@@ -421,7 +443,9 @@ class DeskHooks:
                     continue
                 index, result = results[call_id]
                 result_text = _text(result)
-                if (marker is None or index < marker[0]) and TRUNCATED_RE.search(result_text):
+                if (marker is None or index < marker[0]) and (
+                    TRUNCATED_RE.search(result_text) or _delegate_truncated(result)
+                ):
                     marker = (index, result_text)
         if marker is None:
             return
