@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from functools import wraps
 from pathlib import Path
 from typing import Any, Callable
@@ -42,8 +44,11 @@ PROMISE_RE = re.compile(
 MEDIA_RE = re.compile(r"MEDIA:\s*(\S+)", re.I)
 MEDIA_SUFFIX_RE = re.compile(r"[?#]")
 # Consume URLs as a unit so slashes in their paths and query strings are skipped.
-LOCAL_PATH_RE = re.compile(r"(?<![\w.+/~%-])(?:[a-z][a-z0-9+.-]*://\S*|//\S*|(?P<path>~?/\S+))", re.I)
-PATH_TRAILING = "`\"'.,;:!?)]}>"
+LOCAL_PATH_RE = re.compile(
+    r"(?<![\w.+/~%*-])[*_]*(?:[a-z][a-z0-9+.-]*://\S*|//\S*|(?P<path>~?/[^\s`]+))", re.I,
+)
+PATH_TRAILING = "`\"'.,;:!?)]}>*_"
+INLINE_MARKER_RE = re.compile(r"`+|[\r\n]")
 FILE_ATTACH_EXTENSIONS = ("md", "html", "png", "pdf", "txt", "json", "csv", "ogg")
 TRUNCATED_RE = re.compile(r"TRUNCATED: hit max_iterations", re.I)
 PARTIAL_RE = re.compile(
@@ -194,12 +199,15 @@ def _without_fences(reply: str) -> str:
     lines = []
     fence = ""
     for line in reply.splitlines(keepends=True):
+        marker = line.lstrip(" ")
+        if len(line) - len(marker) > 3:
+            marker = line
         if fence:
-            if line.startswith(fence) and not line[len(fence):].lstrip(fence[0]).strip():
+            if marker.startswith(fence) and not marker[len(fence):].lstrip(fence[0]).strip():
                 fence = ""
-        elif line.startswith(("```", "~~~")):
-            length = len(line) - len(line.lstrip(line[0]))
-            fence = line[:length]
+        elif marker.startswith(("```", "~~~")):
+            length = len(marker) - len(marker.lstrip(marker[0]))
+            fence = marker[:length]
         else:
             lines.append(line)
     return "".join(lines)
@@ -208,11 +216,25 @@ def _without_fences(reply: str) -> str:
 def _media_paths(reply: str) -> dict[str, None]:
     paths = {}
     for match in MEDIA_RE.finditer(reply):
-        token = match[1].lstrip("`\"'").rstrip(PATH_TRAILING)
+        token = match[1].lstrip("`\"'*_").rstrip(PATH_TRAILING)
         path = MEDIA_SUFFIX_RE.split(token, maxsplit=1)[0]
         if path:
             paths[path] = None
     return paths
+
+
+def _inline_code_spans(reply: str):
+    start = None
+    for match in INLINE_MARKER_RE.finditer(reply):
+        marker = match[0]
+        if marker in ("\r", "\n"):
+            start = None
+        elif marker == "`":
+            if start is None:
+                start = match.end()
+            else:
+                yield start, match.start()
+                start = None
 
 
 def _body_substitutions(command: str, pos: int, end: int):
@@ -295,6 +317,7 @@ class DeskHooks:
         self.history_dir = self.data_dir / "plan-history"
         self.plans_dir = Path(plans_dir) if plans_dir else self.root / "workspace" / ".hermes" / "plans"
         self._pending: dict[tuple[str, str] | tuple[str, str, frozenset[Path]], dict[Path, str | None]] = {}
+        self._warned_files: OrderedDict[tuple[str, str], None] = OrderedDict()
         self._lock = threading.Lock()
 
     # ---- config / logging -------------------------------------------------
@@ -363,7 +386,10 @@ class DeskHooks:
             if final.strip():
                 self._truncated_helper(opening, final, calls, results)
                 if not parent_session_id and "[SILENT]" not in final:
-                    warnings.append(self._file_warning(visible_reply, attachments, platform, sender_id))
+                    warnings.append(self._file_warning(
+                        visible_reply, attachments, platform, sender_id, session_id,
+                        _text(opening.get("content")) if opening else "",
+                    ))
         except Exception:
             pass
         if mode == "enforce" and (context := "\n".join(warning for warning in warnings if warning)):
@@ -448,7 +474,7 @@ class DeskHooks:
         return warning
 
     def _file_warning(self, reply: str, attachments: dict[str, None],
-                      platform: str, sender_id: str) -> str | None:
+                      platform: str, sender_id: str, session_id: str, opening_text: str) -> str | None:
         desk = self.get_config("desk", {})
         desk = desk if isinstance(desk, dict) else {}
         if desk.get("file_attach_check") is False:
@@ -467,9 +493,15 @@ class DeskHooks:
         extensions = list_setting("file_attach_extensions", FILE_ATTACH_EXTENSIONS)
         extensions = {ext.lower().removeprefix(".") for ext in extensions if isinstance(ext, str)}
 
+        attached_paths = {os.path.expanduser(path) for path in attachments}
+        spans = _inline_code_spans(reply)
+        span = None
         seen = set()
         paths = []
+        reasons = []
         for match in LOCAL_PATH_RE.finditer(reply):
+            if len(seen) == 32:
+                break
             if not (token := match["path"]):
                 continue
             path = token.rstrip(PATH_TRAILING)
@@ -477,18 +509,40 @@ class DeskHooks:
             if not dot or extension.lower() not in extensions or path in seen:
                 continue
             seen.add(path)
-            attached = path in attachments or (
-                path.startswith("~/") and any(media.endswith(path[1:]) for media in attachments)
-            )
-            if not attached:
-                paths.append(path)
-            if len(paths) == 4 or len(seen) == 32:
+            expanded = os.path.expanduser(path)
+            if expanded in attached_paths or path in opening_text:
+                continue
+            start = match.start("path")
+            if span is None:
+                span = next(spans, None)
+            while span is not None and span[1] <= start:
+                span = next(spans, None)
+            if span is not None and span[0] <= start:
+                reason = "inline_code"
+            else:
+                try:
+                    if os.path.isfile(expanded):
+                        continue
+                except Exception:
+                    pass
+                reason = "missing_on_disk"
+            key = (session_id, path)
+            with self._lock:
+                if key in self._warned_files:
+                    continue
+                self._warned_files[key] = None
+                if len(self._warned_files) > 512:
+                    self._warned_files.popitem(last=False)
+            paths.append(path)
+            reasons.append(reason)
+            if len(paths) == 4:
                 break
         if paths:
-            self.log("file_unattached", paths=paths, platform=platform,
+            self.log("file_unattached", paths=paths, reasons=reasons, platform=platform,
                      would="attach each file with a MEDIA: line, or say why not")
-            return ("Desk check: your last reply named a file the owner can't open "
-                    f"({paths[0]}) with no MEDIA: line for it. Attach it, or say why not.")
+            detail = "in code" if reasons[0] == "inline_code" else "no file on disk"
+            return ("Desk check: your last reply named a file the owner did not receive "
+                    f"({paths[0]}: {detail}). Attach it with a MEDIA: line, fix the path, or say why not.")
         return None
 
     def _stale_voice(self, attachments: dict[str, None], calls) -> None:

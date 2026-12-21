@@ -120,10 +120,10 @@ def test_replay_scores_new_turn_checks_as_warnings():
 
 @pytest.mark.parametrize("platform", [None, "telegram", "cli"])
 @pytest.mark.parametrize("next_turn", [False, True])
-def test_replay_file_unattached(platform, next_turn):
+def test_replay_file_unattached(tmp_path, platform, next_turn):
     events = [
         {"type": "user_message", "text": "Show the fixture report."},
-        {"type": "assistant_reply", "text": "See /fixture/report.md"},
+        {"type": "assistant_reply", "text": f"See {tmp_path / 'report.md'}"},
     ]
     if next_turn:
         events.append({"type": "user_message", "text": "Thanks."})

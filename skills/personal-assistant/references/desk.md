@@ -71,9 +71,12 @@ disclosing the partial result. Of these three checks, only
 `desk.reply_wait_tools` defaults to `[birdie_wait_for_reply]`, and
 `desk.speech_tools` defaults to `[text_to_speech]`.
 
-`file_unattached` logs local paths in the last reply that lack a matching `MEDIA:`
-attachment. Configure it under `desk` with `file_attach_check` (default `true`),
+`file_unattached` logs local paths in inline code or with no file on disk when
+the last reply lacks a matching `MEDIA:` attachment. Each path is logged once per
+session while it remains in the recent warning history. Configure it under `desk`
+with `file_attach_check` (default `true`),
 `file_attach_extensions` (default `[md, html, png, pdf, txt, json, csv, ogg]`),
 `file_attach_platforms` (default `[telegram]`), and `file_attach_senders` (empty
-allows all senders). It skips fenced blocks, `[SILENT]` replies, child sessions,
-and platforms outside the list. Only enforce adds a warning on the next turn.
+allows all senders). It skips fenced blocks, paths quoted from the owner's opening
+message, `[SILENT]` replies, child sessions, and platforms outside the list.
+Only enforce adds a warning on the next turn.
