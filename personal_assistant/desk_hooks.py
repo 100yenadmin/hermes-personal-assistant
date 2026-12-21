@@ -43,20 +43,39 @@ RECORD_OPS = ("owe", "ask", "wait", "task", "update")
 SHELL_QUOTED = r"""(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])"""
 SHELL_COMMENT = r"(?<![^\s;&|()])#[^\n]*"
 SHELL_HEREDOC_RE = re.compile(
-    rf"""{SHELL_QUOTED}|{SHELL_COMMENT}|(?<!<)<<[-~]?[ \t]*(?P<quote>['"]?)(?P<word>\w+)(?P=quote)"""
-    r"(?=$|[\s;|&()<>])"
+    rf"""{SHELL_QUOTED}|{SHELL_COMMENT}|\$\(\(|[()\n]|(?<!<)<<(?!<)(?P<tabs>-)?~?[ \t]*"""
+    r"""(?:(?P<plain>[\w.+:-]+)|'(?P<single>[^'\n]*)'|"(?P<double>[^"\n]*)")(?=$|[\s;|&()<>])"""
 )
+SHELL_WORD = rf"""(?!#)(?:{SHELL_QUOTED}|[^\s;|&()<>'"\\])+"""
+
+
+def _shell_options(values: str) -> str:
+    # Value-taking options and standalone flags have disjoint alternatives.
+    valued = rf"(?:{values})(?=[ \t])"
+    return rf"(?:[ \t]+(?:{valued}[ \t]+{SHELL_WORD}|(?!{valued})-{SHELL_WORD}))*"
+
+
+CODEX_OPTIONS = _shell_options(
+    r"-[pcmsCa]|--(?:profile|config|model|sandbox|cd|ask-for-approval|add-dir|enable|disable|local-provider)")
+XARGS_OPTIONS = _shell_options(r"-[aEdILnPs]|--(?:arg-file|delimiter|eof|replace|max-lines|max-args|max-procs|max-chars)")
+TMUX_OPTIONS = _shell_options(r"-[ceFnstxy]")
 SHELL_PREFIX = (
-    r"[ \t]*(?:(?:then|do|else|nohup|exec|env|timeout[ \t]+\d+(?:\.\d+)?|"
+    rf"[ \t]*(?:(?:then|do|else|nohup|exec|env|time(?:[ \t]+-p)?|"
+    rf"xargs{XARGS_OPTIONS}|timeout[ \t]+\d+(?:\.\d+)?|"
     r"nice(?:[ \t]+-n[ \t]+[+-]?\d+)?)[ \t]+|"
     rf"""[A-Za-z_]\w*=(?:{SHELL_QUOTED}|[^\s;|&()'"\\<>])*[ \t]+)*"""
 )
 SHELL_PATH = r"(?:[^\s;|&()<>'\"\\]*/)?"
 DISPATCH_CMD_RE = re.compile(
-    r"(?:\A|(?<=[;&|\n(])(?<!>\|)(?<![<>]&))" + SHELL_PREFIX + "(?!#)" + SHELL_PATH
-    + r"(?P<launch>codex[ \t]+exec|(?:agy|claude)[ \t]+-p|"
-    rf"""(?:bash|sh)[ \t]+-l?c[ \t]+(?P<script>{SHELL_QUOTED}))(?=$|[\s;|&()<>])"""
+    r"(?:\A|(?<=(?<!\\)[;&|\n(])(?<!>\|)(?<![<>]&))" + SHELL_PREFIX + "(?!#)" + SHELL_PATH
+    + rf"(?P<launch>codex{CODEX_OPTIONS}[ \t]+exec|(?:agy|claude)[ \t]+-p|"
+    rf"""(?:(?:bash|sh)[ \t]+-l?c|tmux[ \t]+new(?:-session)?{TMUX_OPTIONS})[ \t]+"""
+    rf"""(?P<script>{SHELL_QUOTED}))(?=$|[\s;|&()<>])"""
     rf"|{SHELL_QUOTED}|{SHELL_COMMENT}")
+BACKTICK = r"\x60(?:\\[\s\S]|[^\x60\\])*\x60"
+BODY_SUB_RE = re.compile(r"\\[\s\S]|\$\(\(|\$\(|" + BACKTICK)
+SUB_PAREN_RE = re.compile(rf"{SHELL_QUOTED}|{SHELL_COMMENT}|{BACKTICK}|[()]")
+SHELL_LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")
 PATCH_PATH_RE = re.compile(r"^(?:\*\*\* (?:Update|Add|Delete) File: |--- a/|\+\+\+ b/)([^\t\r\n]+)", re.M)
 OWED_ID_RE = re.compile(r"\b(pa:[\w-]+|d_[a-z0-9]{4,}|ask-owner-[\w-]+|ask-[a-z]+-[\w-]+)\b")
 DEFAULT_OWNER_NAMES = ("the owner", "owner", "the user", "user")
@@ -114,38 +133,74 @@ def _underlying_calls(call: dict) -> list[dict]:
         return [call]
     args = _json_object(call.get("arguments"))
     calls = args.get("calls")
+    if isinstance(calls, str):
+        try:
+            calls = json.loads(calls)
+        except ValueError:
+            return [args]
+    if isinstance(calls, dict):
+        return [calls]
     return [_json_object(item) for item in calls] if isinstance(calls, list) else [args]
 
 
-def _without_heredoc_bodies(command: str) -> str:
+def _body_substitutions(command: str, pos: int, end: int):
+    while match := BODY_SUB_RE.search(command, pos, end):
+        pos = match.end()
+        if match[0].startswith("\x60"):
+            yield command[match.start() + 1:pos - 1]
+        elif match[0] == "$(":
+            depth = 1
+            for token in SUB_PAREN_RE.finditer(command, pos, end):
+                depth += (token[0] == "(") - (token[0] == ")")
+                if not depth:
+                    yield command[pos:token.start()]
+                    pos = token.end()
+                    break
+            else:
+                return
+
+
+def _heredoc_commands(command: str):
     if "<<" not in command:
-        return command
-    parts = []
-    start = pos = 0
+        yield command
+        return
+    markers, parts = [], []
+    start = pos = arithmetic = 0
     while match := SHELL_HEREDOC_RE.search(command, pos):
         pos = match.end()
-        if match["word"] is None:  # Skip quotes and comments containing literal markers.
-            continue
-        line_end = command.find("\n", pos)
-        if line_end == -1:
-            break
-        parts.append(command[start:line_end + 1])
-        words = [match["word"]]
-        words.extend(token["word"] for token in SHELL_HEREDOC_RE.finditer(command, pos, line_end)
-                     if token["word"] is not None)
-        pos = line_end + 1
-        for word in words:
-            end = re.compile(rf"^{re.escape(word)}(?:\n|\Z)", re.M).search(command, pos)
-            if end is None:
-                return "".join(parts)
-            pos = end.end()
-        start = pos
+        token = match[0]
+        if token == "$((":
+            arithmetic += 2
+        elif arithmetic:
+            arithmetic += (token == "(") - (token == ")")
+        elif token.startswith("<<"):
+            word = next(match[k] for k in ("plain", "single", "double") if match[k] is not None)
+            markers.append((match["tabs"], word, match["plain"] is None))
+        elif token == "\n" and markers:
+            parts.append(command[start:pos])
+            for tabs, word, quoted in markers:
+                for line in SHELL_LINE_RE.finditer(command, pos):
+                    closer = line[0].removesuffix("\n").removesuffix("\r")
+                    if (closer.lstrip("\t") if tabs else closer) == word:
+                        if not quoted:
+                            yield from _body_substitutions(command, pos, line.start())
+                        pos = line.end()
+                        break
+                else:
+                    if not quoted:
+                        yield from _body_substitutions(command, pos, len(command))
+                    yield "".join(parts)
+                    return
+            start = pos
+            markers.clear()
     parts.append(command[start:])
-    return "".join(parts)
+    yield "".join(parts)
 
 
 def _shell_dispatch(command: str) -> bool:
-    for match in DISPATCH_CMD_RE.finditer(_without_heredoc_bodies(command)):
+    command = command.replace("\\\n", "")
+    matches = (match for script in _heredoc_commands(command) for match in DISPATCH_CMD_RE.finditer(script))
+    for match in matches:
         if match["launch"] is None:  # Skip quotes and comments elsewhere in the command.
             continue
         script = match["script"]
@@ -167,7 +222,7 @@ class DeskHooks:
         self.log_path = self.data_dir / "desk-shadow.jsonl"
         self.history_dir = self.data_dir / "plan-history"
         self.plans_dir = Path(plans_dir) if plans_dir else self.root / "workspace" / ".hermes" / "plans"
-        self._pending: dict[tuple[str | None, Path], str] = {}
+        self._pending: dict[tuple[str, str] | tuple[str, str, frozenset[Path]], dict[Path, str | None]] = {}
         self._lock = threading.Lock()
 
     # ---- config / logging -------------------------------------------------
@@ -284,8 +339,7 @@ class DeskHooks:
                 self.log("wake_change_untracked", action=args.get("action"), wake_id=args.get("id") or args.get("wake_id"),
                          reason=str(args.get("reason", ""))[:160],
                          would="confirm no open desk row/promise depends on this wake before it stops")
-            for path in self._plan_paths(tool_name, args):
-                self._save_before(path, kwargs.get("tool_call_id"))
+            self._save_before(tool_name, args, kwargs.get("session_id", ""), kwargs.get("tool_call_id"))
         except Exception:
             pass
         return verdict
@@ -321,10 +375,18 @@ class DeskHooks:
             return None
         args = args if isinstance(args, dict) else {}
         if self._is_delivery(tool_name, args) and self._failed(result):
+            target = {key: args[key] for key in ("to", "recipient", "chat_id") if args.get(key) is not None}
             self.log("delivery_failed", tool=tool_name, detail=_text(result)[:240],
-                     would="reopen linked row as delivery_failed")
-        for path in self._plan_paths(tool_name, args):
-            self._compare_after(path, kwargs.get("tool_call_id"))
+                     would="reopen linked row as delivery_failed", **target)
+        if paths := list(self._plan_paths(tool_name, args)):
+            session_id = kwargs.get("session_id", "")
+            call_id = kwargs.get("tool_call_id")
+            key = (session_id, call_id) if call_id else (session_id, tool_name, frozenset(paths))
+            with self._lock:
+                snapshots = self._pending.pop(key, {})
+            for path in paths:
+                if (before := snapshots.get(path)) is not None:
+                    self._compare_after(path, before)
         return None
 
     def _is_delivery(self, tool_name: str, args: dict) -> bool:
@@ -365,15 +427,18 @@ class DeskHooks:
             return
         raw = args.get("path")
         patch = args.get("patch") if tool_name == "patch" and args.get("mode") == "patch" else None
-        paths = [raw] if raw else PATCH_PATH_RE.findall(str(patch or ""))
-        for raw in dict.fromkeys(paths):
+        paths = ([raw] if raw else []) + PATCH_PATH_RE.findall(str(patch or ""))
+        seen = set()
+        for raw in dict.fromkeys(str(path).strip() for path in paths):
             try:
-                path = Path(str(raw).strip()).expanduser()
+                path = Path(raw).expanduser()
                 if not path.is_absolute():
                     path = Path(args.get("cwd") or args.get("workdir") or ".").expanduser() / path
                 path = path.resolve()
-                if path.suffix == ".md" and ("/.hermes/plans/" in path.as_posix()
-                                             or path.is_relative_to(self.plans_dir.resolve())):
+                if path not in seen and path.suffix == ".md" and (
+                    "/.hermes/plans/" in path.as_posix() or path.is_relative_to(self.plans_dir.resolve())
+                ):
+                    seen.add(path)
                     yield path
             except (OSError, RuntimeError, ValueError):
                 continue
@@ -385,13 +450,14 @@ class DeskHooks:
         except (OSError, UnicodeError):
             return None
 
-    def _save_before(self, path: Path, call_id: str | None) -> None:
-        before = self._read_plan(path)
-        if before is None:
+    def _save_before(self, tool_name: str, args: dict, session_id: str, call_id: str | None) -> None:
+        snapshots = {path: self._read_plan(path) for path in self._plan_paths(tool_name, args)}
+        if not snapshots:
             return
-        key = (call_id, path)
+        key = (session_id, call_id) if call_id else (session_id, tool_name, frozenset(snapshots))
         with self._lock:
-            self._pending[key] = before
+            self._pending.pop(key, None)
+            self._pending[key] = snapshots
             if len(self._pending) > 32:
                 self._pending.pop(next(iter(self._pending)))
 
@@ -405,11 +471,9 @@ class DeskHooks:
                 copy.write_text(before, encoding="utf-8")
         return copy
 
-    def _compare_after(self, path: Path, call_id: str | None) -> None:
-        with self._lock:
-            before = self._pending.pop((call_id, path), None)
-        after = self._read_plan(path) if before is not None else None
-        if before is None or after is None:
+    def _compare_after(self, path: Path, before: str) -> None:
+        after = self._read_plan(path)
+        if after is None:
             return
         lost = sorted(_sections(before) - _sections(after))
         before_bytes, after_bytes = len(before.encode()), len(after.encode())

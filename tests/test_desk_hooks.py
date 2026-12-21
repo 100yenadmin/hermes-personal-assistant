@@ -91,19 +91,22 @@ def test_promise_requires_successful_desk_write(tmp_path, tool, op, result, resu
     assert [entry["event"] for entry in events(hooks)] == ([] if recorded else ["promise_unrecorded"])
 
 
-@pytest.mark.parametrize("batched", [False, True])
+@pytest.mark.parametrize("shape", ["direct", "list", "dict", "json-list", "json-dict"])
 @pytest.mark.parametrize("outer_json", [False, True])
 @pytest.mark.parametrize("inner_json", [False, True])
 @pytest.mark.parametrize(("op", "ok", "recorded"), [
     ("owe", True, True), ("list", True, False), ("owe", False, False),
 ])
 def test_promise_recognizes_desk_write_through_tool_call(
-    tmp_path, batched, outer_json, inner_json, op, ok, recorded
+    tmp_path, shape, outer_json, inner_json, op, ok, recorded
 ):
     hooks, _ = make(tmp_path, "enforce")
     args = {"operation": op}
     desk_call = {"name": "pa_desk", "arguments": json.dumps(args) if inner_json else args}
-    bridge_args = {"calls": [desk_call]} if batched else desk_call
+    calls = [desk_call] if shape.endswith("list") else desk_call
+    bridge_args = desk_call if shape == "direct" else {
+        "calls": json.dumps(calls) if shape.startswith("json-") else calls,
+    }
     history = _history("I'll check tomorrow.")
     history[1:1] = [
         {"role": "assistant", "tool_calls": [{"id": "tc1", "function": {
@@ -185,12 +188,31 @@ def test_enforce_logs_dispatch_when_desk_is_disabled(tmp_path, desk):
     ("echo then codex exec fixture", False),
     ("printf fixture >| codex exec", False),
     ("cat <<EOF\ncodex exec fixture\nEOF", False),
+    ("x=\"$(grep \"don't\" f)\"\ncat <<EOF\nclaude -p literal\nEOF", False),
     ("git commit -F - <<'EOF'\nclaude -p fixture\nEOF", False),
-    ('cat <<~"EOF"\nagy -p fixture', False),
+    ('cat <<~"EOF"\nagy -p fixture\nEOF', False),
     ("cat <<-EOF\nEOF suffix\nclaude -p fixture\nEOF", False),
     ("cat <<FIRST <<SECOND\ncodex exec fixture\nFIRST\nclaude -p fixture\nSECOND", False),
     ("codex exec fixture <<'EOF'\nfixture body\nEOF", True),
     ("cat <<EOF\nfixture body\nEOF\ncodex exec fixture", True),
+    ("cat <<-EOF\ncodex exec literal\n\tEOF", False),
+    ("cat <<-EOF\nfixture\n\tEOF\ncodex exec fixture", True),
+    ("cat <<EOF\r\nfixture\r\nEOF\r\ncodex exec fixture", True),
+    ("cat <<EOF\ncat <<INNER\ncodex exec fixture\nINNER", False),
+    ("cat <<EOF\ncodex exec literal\n EOF", False),
+    ("cat <<EOF\n$(codex exec fixture)", True),
+    ("cat <<EOF\n\x60codex exec fixture\x60", True),
+    ("cat <<'EOF'\n$(codex exec literal)\n\x60codex exec literal\x60", False),
+    ('cat <<"E F"\ncodex exec literal\nE F', False),
+    ("cat <<'E F'\ncodex exec literal\nE F\ncodex exec fixture", True),
+    ("echo $((1 << SHIFT))\ncodex exec fixture\nSHIFT", True),
+    ("cat <<<EOF\ncodex exec fixture\nEOF", True),
+    ("cat <<EOF\nsome text $(codex exec fixture)\nEOF", True),
+    ("cat <<END-OF-TEXT\nsome text \x60codex exec fixture\x60\nEND-OF-TEXT", True),
+    ("cat <<'EOF'\n$(codex exec literal)\nEOF", False),
+    ('cat <<"EOF"\n\x60codex exec literal\x60\nEOF', False),
+    (r"cat <<EOF" + "\n" + r"\$(codex exec literal)" + "\nEOF", False),
+    ("cat <<EOF\n$(printf 'codex exec literal')\nEOF", False),
     ("printf '%s' '<<EOF'\ncodex exec fixture", True),
     ("printf fixture # <<EOF\ncodex exec fixture", True),
     ('codex exec -p x "fixture"', True),
@@ -213,6 +235,27 @@ def test_enforce_logs_dispatch_when_desk_is_disabled(tmp_path, desk):
     ("timeout 10 codex exec fixture", True),
     ("nice agy -p fixture", True),
     ("nice -n 19 claude -p fixture", True),
+    ("time codex exec fixture", True),
+    ("xargs -0 -P 2 -I '{}' codex exec fixture", True),
+    ("tmux new -d 'codex exec fixture'", True),
+    ("tmux new-session -d -s fixture 'cd fixture && codex exec fixture'", True),
+    ("codex -p prof exec fixture", True),
+    ("codex -p a \\\n exec y", True),
+    ("echo foo \\\ncodex exec x", False),
+    # These three continuation misses are tracked in #398.
+    ("# note \\\ncodex exec x", False),
+    ("cat <<'EOF'\nline \\\nEOF\ncodex exec x", False),
+    ("echo a\\\\\ncodex exec x", False),
+    ("echo a" + "\\" * 3 + "\ncodex exec x", False),
+    ("echo word#note \\\ncodex exec x", False),
+    ("cat <\\\n<'EOF'\ncodex exec literal\nEOF", False),
+    ("echo foo \\; codex exec x", False),
+    ("codex --profile fixture exec fixture", True),
+    ('codex --profile="fixture profile" exec fixture', True),
+    ("echo time xargs codex exec fixture", False),
+    ("xargs printf 'codex exec fixture'", False),
+    ("tmux new-session -d 'printf \"codex exec fixture\"'", False),
+    ("codex --profile exec --help", False),
     ("/opt/homebrew/bin/codex exec fixture", True),
     ("./fixture/bin/codex exec fixture", True),
     ("bash -c 'codex exec fixture'", True),
@@ -228,6 +271,63 @@ def test_dispatch_command_position(tmp_path, command, dispatch):
 def test_dispatch_large_whitespace_command(tmp_path):
     hooks, _ = make(tmp_path, "enforce", enabled=True)
     command = "\n" * 20_000 + " \t\n" * 20_000
+    start = perf_counter()
+    assert hooks.on_pre_tool_call("terminal", {"command": command}) is None
+    assert perf_counter() - start < 0.5
+    assert not events(hooks)
+
+
+@pytest.mark.parametrize(("prefix", "line", "suffix"), [
+    ("cat <<-EOF\n", "codex exec literal\n", "\tEOF\r\n"),
+    ('cat <<"E F"\n', "codex exec literal\n", "E F\n"),
+    ("cat <<MISSING\n", "cat <<MISSING\n", ""),
+    ("", "echo $((1 << SHIFT)); cat <<<fixture\n", ""),
+    ("cat <<EOF\n", "text $(printf fixture) \x60printf fixture\x60\n", "EOF\n"),
+    ("", "time xargs -n 1 codex -p prof --help\n", ""),
+    ("", "tmux new-session -d -s fixture 'printf \"codex exec\"'\n", ""),
+])
+def test_dispatch_scanner_100k_lines(tmp_path, prefix, line, suffix):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    command = prefix + line * 100_000 + suffix
+    start = perf_counter()
+    assert hooks.on_pre_tool_call("terminal", {"command": command}) is None
+    assert perf_counter() - start < 2.0
+    assert not events(hooks)
+
+
+def test_dispatch_scanner_unclosed_quote_with_continuations(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    command = "echo '\n" + "xargs -n a\\\n" * 16_000
+    start = perf_counter()
+    assert hooks.on_pre_tool_call("terminal", {"command": command}) is None
+    assert perf_counter() - start < 2.0
+    assert not events(hooks)
+
+
+@pytest.mark.parametrize("line", [
+    "codex -c a=b\\\n -c c=d\\\n",
+    "xargs -n a\\\n",
+    r"xargs -I \; ",
+    r"A=\; ",
+])
+def test_dispatch_scanner_continuations_and_escaped_separators(tmp_path, line):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    command = line * 8000
+    start = perf_counter()
+    assert hooks.on_pre_tool_call("terminal", {"command": command}) is None
+    assert perf_counter() - start < 0.5
+    assert not events(hooks)
+
+
+@pytest.mark.parametrize("line, repeats", [
+    ("xargs -n #\\''\n", 16_000),
+    ("codex -c #\\''\n", 16_000),
+    ("# note \\\n", 100_000),
+    ("echo fixture \\\n", 100_000),
+])
+def test_dispatch_scanner_comment_and_continuation_timing(tmp_path, line, repeats):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    command = line * repeats
     start = perf_counter()
     assert hooks.on_pre_tool_call("terminal", {"command": command}) is None
     assert perf_counter() - start < 0.5
@@ -293,6 +393,14 @@ def test_delivery_check(tmp_path):
     hooks.on_post_tool_call("birdie_send_message", {}, json.dumps({"error": "recipient_session_ended"}))
     fails = [e for e in events(hooks) if e["event"] == "delivery_failed"]
     assert len(fails) == 2
+
+
+@pytest.mark.parametrize("field", ["to", "recipient", "chat_id"])
+def test_delivery_failure_keeps_target(tmp_path, field):
+    hooks, _ = make(tmp_path)
+    hooks.on_post_tool_call("birdie_send_message", {field: "fixture-target"}, '{"error":"failed"}')
+    record, = events(hooks)
+    assert record[field] == "fixture-target"
 
 
 def test_delivery_tools_from_config(tmp_path):
@@ -395,16 +503,28 @@ def test_plan_guard_section_loss(tmp_path):
     assert any(e["event"] == "plan_shrunk" for e in events(hooks))
 
 
-def test_patch_guard_checks_all_header_paths(tmp_path):
+def test_patch_guard_checks_all_header_paths(tmp_path, monkeypatch):
     hooks, plans = make(tmp_path)
     for name in ("update.md", "delete.md", "diff.md", "unreadable.md"):
         (plans / name).write_text("- tell Fixture Owner about the fixture\n")
     (plans / "unreadable.md").write_bytes(b"\xff")
-    args = {"mode": "patch", "workdir": str(plans), "patch": (
+    args = {"mode": "patch", "path": str(plans / "update.md"), "workdir": str(plans), "patch": (
         "*** Update File: unreadable.md\n"
         "*** Update File: update.md\n*** Add File: add.md\n*** Delete File: delete.md\n"
         "--- a/diff.md\n+++ b/diff.md\n"
     )}
+    resolve = Path.resolve
+    resolved = []
+
+    def track_resolve(path, *args, **kwargs):
+        resolved.append(path)
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", track_resolve)
+    assert [path.name for path in hooks._plan_paths("patch", args)] == [
+        "update.md", "unreadable.md", "add.md", "delete.md", "diff.md",
+    ]
+    assert resolved.count(plans / "diff.md") == 1
     hooks.on_pre_tool_call("patch", args, tool_call_id="fixture-patch")
     (plans / "update.md").write_text("# Fixture\n")
     (plans / "delete.md").unlink()
@@ -459,6 +579,71 @@ def test_plan_pending_evicts_oldest(tmp_path):
     assert not events(hooks)
     hooks.on_post_tool_call("write_file", args, "{}", tool_call_id="1")
     assert [e["event"] for e in events(hooks)] == ["owed_line_dropped"]
+
+
+@pytest.mark.parametrize("sessions, call_id", [
+    (("same", "same"), None),
+    (("same", "same"), ""),
+    (("first", "second"), "shared-call"),
+])
+def test_interleaved_plan_writes_preserve_both_snapshots(tmp_path, sessions, call_id):
+    hooks, plans = make(tmp_path)
+    writes = []
+    for i, session in enumerate(sessions):
+        path = plans / f"plan-{i}.md"
+        path.write_text("- tell Fixture Owner about the fixture\n")
+        args = {"path": str(path)}
+        ids = {"session_id": session}
+        if call_id is not None:
+            ids["tool_call_id"] = call_id
+        hooks.on_pre_tool_call("write_file", args, **ids)
+        path.write_text("# Fixture\n")
+        writes.append((args, ids))
+
+    for args, ids in reversed(writes):
+        hooks.on_post_tool_call("write_file", args, "{}", **ids)
+
+    assert [(e["event"], e["file"]) for e in events(hooks)] == [
+        ("owed_line_dropped", "plan-1.md"), ("owed_line_dropped", "plan-0.md"),
+    ]
+    assert not hooks._pending
+
+
+@pytest.mark.parametrize("call_id", ["", None])
+def test_idless_plan_write_replaces_snapshot_when_post_is_missing(tmp_path, call_id):
+    hooks, plans = make(tmp_path)
+    path = plans / "plan.md"
+    args = {"path": str(path)}
+    ids = {"session_id": "same", "tool_call_id": call_id}
+    path.write_text("## A\n## B\n## C\n")
+    hooks.on_pre_tool_call("write_file", args, **ids)
+    path.write_text("## A\n")
+
+    hooks.on_pre_tool_call("write_file", args, **ids)
+    path.write_text("## A\nFixture update\n")
+    hooks.on_post_tool_call("write_file", args, "{}", **ids)
+
+    assert not events(hooks)
+    assert not hooks._pending
+
+
+def test_plan_pending_keeps_every_snapshot_for_a_large_patch(tmp_path):
+    hooks, plans = make(tmp_path)
+    files = [plans / f"plan-{i}.md" for i in range(40)]
+    for path in files:
+        path.write_text("- tell Fixture Owner about the fixture\n")
+    args = {"mode": "patch", "cwd": str(plans),
+            "patch": "".join(f"*** Update File: {path.name}\n" for path in files)}
+    for i in range(32):
+        hooks.on_pre_tool_call("write_file", {"path": str(files[0])}, tool_call_id=f"old-{i}")
+    hooks.on_pre_tool_call("patch", args, tool_call_id="large")
+    assert len(hooks._pending) == 32
+    assert len(hooks._pending[("", "large")]) == 40
+    for path in files:
+        path.write_text("# Fixture\n")
+    hooks.on_post_tool_call("patch", args, "{}", tool_call_id="large")
+    assert [entry["file"] for entry in events(hooks)] == [path.name for path in files]
+    assert ("", "large") not in hooks._pending
 
 
 @pytest.mark.parametrize("path", ["~draft.md", "~$lock.docx", "~nosuchuser/x.md"])

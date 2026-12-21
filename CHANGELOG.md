@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desk hooks recognize more helper launches, preserve multi-plan snapshots, and log failed delivery targets. Desk replay uses fixture dates, normalizes legacy IDs, and checks failed operations without changing rows (#398).
 
 ## 0.34.0-rc.1 — 2026-12-21
 
