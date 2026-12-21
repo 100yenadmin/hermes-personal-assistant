@@ -1,9 +1,35 @@
 # Changelog
 
 ## Unreleased
-- Desk hooks recognize covered promises and launches, dispatch retries and finished wakes, stamp turn sources, and support warning templates and labelled replay.
 
-- **Desk hooks.** Log local paths in inline code or with no file on disk when they lack a `MEDIA:` attachment in Telegram replies, and warn on the next turn in enforce mode. Voice checks now use the same attachment parser and skip fenced blocks.
+## 0.36.0-rc.1 — 2026-12-23
+
+The desk hooks add a check for files the owner did not get, and drop the false alarms the owner's labelled review found in the first day of shadow logs. Everything is still shadow-first. A profile that leaves `desk_hooks` off sees no change.
+
+- **`file_unattached` (#407, for #398).** At the start of the next turn, the hook reads the previous final reply in a top-level Telegram session.
+  - **What it flags:** an absolute or `~/` path with a configured extension (md, html, png, pdf, txt, json, csv, ogg) that the owner did not receive. That means a path in inline code, or a path with no file on disk, without a matching `MEDIA:` line. Hermes already attaches a bare path to a file that exists, so those are not flagged.
+  - **What it skips:**
+    - fenced blocks;
+    - `[SILENT]` replies;
+    - URLs;
+    - child sessions;
+    - paths quoted from the owner's own message.
+  - **How often:** each path is flagged once per session.
+  - **Enforce:** adds a one-line warning on the next turn.
+  - **Settings:** `desk.file_attach_check`, `desk.file_attach_extensions`, `desk.file_attach_platforms` and `desk.file_attach_senders`.
+  - **`MEDIA:` parsing:** `MEDIA:` lines are now parsed once, ignoring code fences, bold markers, trailing punctuation and any query or fragment. `stale_voice` uses the same parser.
+- **Precision fixes (#408, for #398).** These come from the owner's labels on the first shadow day: 12 of 25 promise flags and 9 of 19 launch flags were real.
+  - **Covered by an open desk row.** An open row can cover a promise or a helper launch. Coverage is by its desk id, its title (12 characters or more), its `source_ref`, or creation in the last `desk.cover_recent_minutes` (default 10). Only tasks cover launches; our promises, tasks and waits cover promises. The hook then logs `promise_covered` or `dispatch_covered` instead of warning or blocking. A recent row covers one launch at most, and never one a registered launch already used.
+  - **Retries.** An id-less retry of a launch registered earlier in the same session logs `dispatch_retry` and is not blocked. The whole launch must match, line breaks included.
+  - **Finished wakes.** Cancelling the wake of a delivered or parked row logs `wake_change_ok`.
+  - **Source keys.** Turn events carry `source = hermes:<session_id>:<hash>:<ms>:a`, the format agreed for LCM-X's planned resolver to `lcm:<store_id>`.
+  - **Warning suffix.** `desk.warning_suffix` appends an owner-written template to enforce warnings. It can use `{source}`, `{session_id}`, `{at}` and `{event}`.
+  - **Labelled replay.** `python tools/desk_replay.py --labelled <file.jsonl>` scores labelled hook events per hook. It prints counts only.
+- **Open follow-ups** (they log less; they never block more than before) are tracked on #398. They include:
+  - double-backtick code spans;
+  - titles containing quotes or newlines;
+  - owner-quoted paths matched as substrings.
+
 ## 0.35.0-rc.1 — 2026-12-22
 
 The desk hooks catch more of what they were built for, and three new checks join them, all still shadow-first. A profile that leaves `desk_hooks` off sees no change apart from a clearer `action_upsert` error.
