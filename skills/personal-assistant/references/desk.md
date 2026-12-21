@@ -58,3 +58,15 @@ Launch detection covers `time`, `xargs`, and quoted `tmux new-session` commands,
 
 `desk.owner_names` lists extra names the plan guard recognizes as the owner.
 `desk.delivery_tools` lists terminal delivery command names (default `[speak-tool]`).
+
+Both active modes log `awaited_unwatched` for successful decision or question sends
+and for other P1 sends when both `in_reply_to` and `reply_to` are empty or absent.
+A successful desk wait, pulse create, or configured reply-wait tool in the same
+turn suppresses the event. The hooks also log `stale_voice` for Ogg attachments
+without a matching speech result that turn, and `truncated_helper`
+when the turn ends without a dispatch after the latest truncation or a note
+disclosing the partial result. Of these three checks, only
+`awaited_unwatched` adds a warning in enforce mode, on the next turn.
+`desk.awaited_send_tools` defaults to `[birdie_send_message]`,
+`desk.reply_wait_tools` defaults to `[birdie_wait_for_reply]`, and
+`desk.speech_tools` defaults to `[text_to_speech]`.

@@ -125,6 +125,269 @@ def test_promise_enforce_injects(tmp_path):
     assert "no pa_desk create or update was recorded this turn" in out["context"]
 
 
+def _tool_messages(call_id, name, args, result="{}"):
+    messages = [{"role": "assistant", "tool_calls": [
+        {"id": call_id, "function": {"name": name, "arguments": json.dumps(args)}},
+    ]}]
+    if result is not None:
+        messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
+    return messages
+
+
+@pytest.mark.parametrize(("kind", "priority", "send_result", "watch", "logged"), [
+    ("decision", "p3", "{}", None, True),
+    ("Question", "p3", "{}", None, True),
+    ("fyi", "P1", "{}", None, True),
+    ("fyi", "p3", "{}", None, False),
+    ("decision", "p3", '{"error": "failed"}', None, False),
+    ("decision", "p3", None, None, False),
+    ("decision", "p3", "{}", ("pa_desk", {"operation": "wait"}, '{"ok": true}'), False),
+    ("decision", "p3", "{}", ("pa_desk", {"operation": "wait"}, '{"ok": false}'), True),
+    ("decision", "p3", "{}", ("pulse", {"action": "Create"}, '{"success": true}'), False),
+    ("decision", "p3", "{}", ("pulse", {"action": "create"}, '{"success": false}'), True),
+    ("decision", "p3", "{}", ("birdie_wait_for_reply", {}, '{"success": true}'), False),
+    ("decision", "p3", "{}", ("birdie_wait_for_reply", {}, '{"success": false}'), True),
+])
+def test_awaited_unwatched(tmp_path, kind, priority, send_result, watch, logged):
+    hooks, _ = make(tmp_path)
+    history = _history("Message sent.")
+    history[1:1] = _tool_messages("send", "birdie_send_message", {
+        "kind": kind, "priority": priority, "to": "fixture",
+    }, send_result)
+    if watch:
+        history[-1:-1] = _tool_messages("watch", *watch)
+    assert hooks.on_pre_llm_call(conversation_history=history) is None
+    records = events(hooks)
+    assert len(records) == int(logged)
+    if logged:
+        assert records[0] == {
+            "at": records[0]["at"], "mode": "shadow", "event": "awaited_unwatched",
+            "tool": "birdie_send_message", "to": "fixture", "kind": kind, "priority": priority,
+            "would": "register a pa_desk wait or a pulse create for the reply",
+        }
+
+
+@pytest.mark.parametrize(("kind", "priority", "reply_args", "logged"), [
+    ("fyi", "p1", {"in_reply_to": "msg_fixture"}, False),
+    ("fyi", "p1", {"reply_to": "msg_fixture"}, False),
+    ("fyi", "p1", {"in_reply_to": "", "reply_to": ""}, True),
+    ("question", "p3", {"in_reply_to": "msg_fixture"}, True),
+])
+def test_awaited_unwatched_reply(tmp_path, kind, priority, reply_args, logged):
+    hooks, _ = make(tmp_path)
+    history = _history("Message sent.")
+    history[1:1] = _tool_messages("send", "birdie_send_message", {
+        "kind": kind, "priority": priority, **reply_args,
+    })
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
+
+
+@pytest.mark.parametrize(("setting", "tool", "logged"), [
+    ([None, "fixture_wait"], "fixture_wait", False),
+    ([None, "fixture_wait"], "birdie_wait_for_reply", True),
+    ("fixture_wait", "birdie_wait_for_reply", False),
+])
+def test_awaited_unwatched_reply_wait_setting(tmp_path, setting, tool, logged):
+    hooks, _ = make(tmp_path, reply_wait_tools=setting)
+    history = _history("Message sent.")
+    history[1:1] = _tool_messages("send", "birdie_send_message", {"kind": "question"})
+    history[-1:-1] = _tool_messages("watch", tool, {}, '{"ok": true}')
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
+
+
+def test_awaited_unwatched_enforce_override_with_promise(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", awaited_send_tools=[None, "fixture_send"])
+    history = _history("I'll check tomorrow.")
+    history[1:1] = _tool_messages("wrapped", "tool_call", {"calls": [
+        {"name": "birdie_send_message", "arguments": {"kind": "decision", "to": "ignored"}},
+        {"name": "fixture_send", "arguments": {"priority": "p1"}},
+    ]})
+    out = hooks.on_pre_llm_call(conversation_history=history)
+    promise, awaited = out["context"].splitlines()
+    assert "no pa_desk create or update was recorded this turn" in promise
+    assert awaited == (
+        "Desk check: you sent a message that expects an answer (to someone, p1) but set no wait "
+        "(pa_desk wait or pulse create). Register one, or say why none is needed."
+    )
+    promise_record, awaited_record = events(hooks)
+    assert promise_record["event"] == "promise_unrecorded"
+    assert awaited_record["event"] == "awaited_unwatched"
+    assert awaited_record["tool"] == "fixture_send"
+    assert "to" not in awaited_record
+
+
+def test_awaited_unwatched_caps_logs_and_uses_one_warning(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", awaited_send_tools=("fixture_send",))
+    history = _history("Messages sent.")
+    for index in range(6):
+        history[-1:-1] = _tool_messages(str(index), "birdie_send_message", {
+            "kind": "question", "to": f"fixture-{index}",
+        })
+    out = hooks.on_pre_llm_call(conversation_history=history)
+    assert len(out["context"].splitlines()) == 1
+    assert "(to fixture-0, question)" in out["context"]
+    assert [entry["to"] for entry in events(hooks)] == [f"fixture-{index}" for index in range(4)]
+
+
+def test_new_turn_check_failure_preserves_promise_warning(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path, "enforce")
+
+    def broken(*args):
+        raise RuntimeError("fixture failure")
+
+    monkeypatch.setattr(hooks, "_turn_calls", broken)
+    assert "no pa_desk create or update was recorded" in hooks.on_pre_llm_call(
+        conversation_history=_history("I'll check tomorrow."),
+    )["context"]
+
+
+@pytest.mark.parametrize(("reply", "speech", "stale"), [
+    ("MEDIA:/fixture/voice.ogg", "/fixture/voice.ogg", []),
+    ("MEDIA:/fixture/voice.ogg", "Saved voice.ogg", []),
+    ("MEDIA:/fixture/voice.ogg", "/fixture/not-voice.ogg", ["/fixture/voice.ogg"]),
+    ("MEDIA:/fixture/voice.ogg", None, ["/fixture/voice.ogg"]),
+    ("MEDIA:/fixture/voice.ogg", '{"error": "failed voice.ogg"}', ["/fixture/voice.ogg"]),
+    ("MEDIA:/fixture/voice.mp3 MEDIA:/fixture/voice.ogg.bak", None, []),
+    ("MEDIA:/fixture/voice.ogg/notes.mp3 MEDIA:/x/a.ogg", None, ["/x/a.ogg"]),
+    ("MEDIA:/fixture/voice.ogg\nMEDIA:/fixture/other.OGG", "voice.ogg", ["/fixture/other.OGG"]),
+    ("MEDIA:/fixture/voice.ogg MEDIA:/fixture/voice.ogg", None, ["/fixture/voice.ogg"]),
+])
+@pytest.mark.parametrize("mode", ["shadow", "enforce"])
+def test_stale_voice(tmp_path, mode, reply, speech, stale):
+    hooks, _ = make(tmp_path, mode)
+    history = _history(reply)
+    if speech is not None:
+        history[1:1] = _tool_messages("speech", "text_to_speech", {}, speech)
+    assert hooks.on_pre_llm_call(conversation_history=history) is None
+    assert [(e["event"], e["paths"], e["would"]) for e in events(hooks)] == (
+        [("stale_voice", stale, "generate a fresh voice note for this reply")] if stale else []
+    )
+
+
+def test_stale_voice_override_and_cap(tmp_path):
+    hooks, _ = make(tmp_path, speech_tools=["fixture_speech", None])
+    history = _history(" ".join(f"MEDIA:/fixture/voice-{i}.ogg" for i in range(7)))
+    history[1:1] = _tool_messages("ignored", "text_to_speech", {}, "voice-1.ogg")
+    history[1:1] = _tool_messages("speech", "fixture_speech", {}, "voice-0.ogg")
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert events(hooks)[0]["paths"] == [f"/fixture/voice-{i}.ogg" for i in range(1, 5)]
+
+
+def test_stale_voice_bounds_speech_result_search(tmp_path):
+    hooks, _ = make(tmp_path)
+    paths = [f"/fixture/voice-{i}.ogg" for i in range(33)]
+    attachments = [paths[i % 31] for i in range(19_998)] + paths[31:]
+    history = _history(" ".join(f"MEDIA:{path}" for path in attachments))
+    names = " ".join(paths[:31])
+    speech = "x" * (2_000_000 - len(names) - 1) + " " + names
+    history[1:1] = _tool_messages("speech", "text_to_speech", {}, speech)
+    started = perf_counter()
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert perf_counter() - started < 0.5
+    assert [e["paths"] for e in events(hooks)] == [[paths[31]]]
+
+
+TRUNCATED = "[ASYNC DELEGATION BATCH COMPLETE — deleg_ab12cd]\nTruncated: hit MAX_ITERATIONS"
+
+
+@pytest.mark.parametrize(("result", "followup", "reply", "logged"), [
+    (TRUNCATED, None, "Finished.", True),
+    (TRUNCATED, "spawn", "Finished.", False),
+    (TRUNCATED, "status", "Finished.", True),
+    (TRUNCATED, None, "Implemented partial refunds. Everything is complete.", True),
+    (TRUNCATED, None, "The result is partial.", False),
+    (TRUNCATED, None, "partially done", False),
+    (TRUNCATED, None, None, False),
+    ("Finished.", None, "Finished.", False),
+])
+def test_truncated_helper_delegate(tmp_path, result, followup, reply, logged):
+    hooks, _ = make(tmp_path, "enforce")
+    history = _history(reply) if reply is not None else _history("")[:1]
+    history[1:1] = _tool_messages("helper", "delegate_task", {"action": "spawn"}, result)
+    if followup:
+        history[-1:-1] = _tool_messages("followup", "delegate_task", {"action": followup})
+    assert hooks.on_pre_llm_call(conversation_history=history) is None
+    assert [(e["event"], e["source"], e["key"], e["would"]) for e in events(hooks)] == (
+        [("truncated_helper", "delegate_task", "deleg_ab12cd",
+          "re-dispatch the remainder or tell the owner the result is partial")] if logged else []
+    )
+
+
+@pytest.mark.parametrize(("result", "logged"), [
+    ({"results": [{"truncated": True, "exit_reason": "max_iterations"}]}, True),
+    ({"truncated": True}, True),
+    ({"exit_reason": "max_iterations"}, True),
+    ({"results": [None, {"truncated": False}, {"truncated": True}]}, True),
+    ({"results": [None, {"exit_reason": "max_iterations"}]}, True),
+    ({"truncated": 1, "results": [{"truncated": "true", "exit_reason": "complete"}]}, False),
+    ({"results": {"truncated": True}}, False),
+])
+def test_truncated_helper_delegate_json(tmp_path, result, logged):
+    hooks, _ = make(tmp_path)
+    history = _history("Finished.")
+    history[1:1] = _tool_messages("helper", "delegate_task", {}, json.dumps(result))
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert [(e["event"], e["source"], e["key"]) for e in events(hooks)] == (
+        [("truncated_helper", "delegate_task", None)] if logged else []
+    )
+
+
+def test_truncated_helper_async_opening_not_incoming_message(tmp_path):
+    hooks, _ = make(tmp_path)
+    history = _history("Finished.")
+    history[0]["content"] = TRUNCATED
+    history.append({"role": "user", "content": "Thanks."})
+    assert hooks.on_pre_llm_call(conversation_history=history) is None
+    assert [(e["event"], e["source"], e["key"]) for e in events(hooks)] == [
+        ("truncated_helper", "async", "deleg_ab12cd"),
+    ]
+
+
+@pytest.mark.parametrize("opening_async", [False, True])
+@pytest.mark.parametrize("retry_truncated", [False, True])
+def test_truncated_helper_uses_latest_marker(tmp_path, opening_async, retry_truncated):
+    hooks, _ = make(tmp_path)
+    history = _history("Finished.")
+    if opening_async:
+        history[0]["content"] = TRUNCATED
+    else:
+        history[1:1] = _tool_messages("helper", "delegate_task", {"action": "spawn"}, TRUNCATED)
+    retry_result = TRUNCATED.replace("deleg_ab12cd", "deleg_ef34ab") if retry_truncated else "Finished."
+    history[-1:-1] = _tool_messages("retry", "delegate_task", {"action": "spawn"}, retry_result)
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert [(e["event"], e["source"], e["key"]) for e in events(hooks)] == (
+        [("truncated_helper", "delegate_task", "deleg_ef34ab")] if retry_truncated else []
+    )
+
+
+def test_truncated_helper_does_not_count_dispatch_before_tool_result(tmp_path):
+    hooks, _ = make(tmp_path)
+    call, result = _tool_messages("helper", "delegate_task", {}, "TRUNCATED: hit max_iterations")
+    other_call, other_result = _tool_messages("other", "delegate_task", {})
+    call["tool_calls"].extend(other_call["tool_calls"])
+    history = _history("Finished.")
+    history[1:1] = [call, other_result, result]
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert [(e["event"], e["key"]) for e in events(hooks)] == [("truncated_helper", None)]
+
+
+def test_turn_checks_large_turn_timing(tmp_path):
+    hooks, _ = make(tmp_path)
+    reply = "MEDIA:" * 166_667 + "\n< MEDIA:/fixture/voice.ogg"
+    history = _history(reply)
+    call_messages = []
+    for index in range(10_000):
+        call_messages.extend(_tool_messages(f"call-{index}", "fixture_tool", {}))
+    history[1:1] = call_messages
+    started = perf_counter()
+    hooks.on_pre_llm_call(conversation_history=history)
+    elapsed = perf_counter() - started
+    assert elapsed < 2.0
+    assert [e["paths"] for e in events(hooks)] == [["/fixture/voice.ogg"]]
+
+
 def test_dispatch_gate(tmp_path):
     hooks, _ = make(tmp_path, "enforce", enabled=True)
     args = {"tasks": [{"goal": "map the fixture"}]}
