@@ -1,6 +1,8 @@
 """Native suggestion integration and the script gate for two optional routines."""
 import datetime as dt
 import os
+import re
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -505,13 +507,25 @@ def cron_precheck(ledger, kind, *, enabled, moment=None):
     return result
 
 
+_MISSING_FIELDS_RE = re.compile(r"missing \d+ required (?:positional|keyword-only) arguments?: (.+)$")
+
+
 def _call_control(handler, ledger, data):
     try:
         return handler(ledger, **data)
     except TypeError as exc:
-        _, separator, key = str(exc).partition(" got an unexpected keyword argument ")
-        if exc.__traceback__.tb_next is None and separator:
+        # Only a binding error at this call is an input error; a TypeError raised inside the handler is a bug.
+        if exc.__traceback__.tb_next is not None:
+            raise
+        message = str(exc)
+        _, separator, key = message.partition(" got an unexpected keyword argument ")
+        if separator:
             raise ValueError(f"unknown automation field {key}") from None
+        _, separator, key = message.partition(" got multiple values for argument ")
+        if separator:
+            raise ValueError(f"{key} is not an automation field") from None
+        if missing := _MISSING_FIELDS_RE.search(message):
+            raise ValueError(f"automation field {missing[1]} is required") from None
         raise
 
 
@@ -523,7 +537,7 @@ def dispatch(ledger, data, *, get_config=None):
         return _call_control(auto.routine_health, ledger, data)
     if action == "suggest":
         data.pop("get_config", None)
-        return prepare_suggestions(ledger, get_config=get_config, **data)
+        return _call_control(partial(prepare_suggestions, get_config=get_config), ledger, data)
     if action == "rule":
         if not isinstance(data.get("rule"), dict):
             raise ValueError('rule must be an object, e.g. {"kind": "daily_brief"}')
@@ -539,7 +553,7 @@ def dispatch(ledger, data, *, get_config=None):
         else:
             rule.pop("timezone_pinned", None); rule.pop("timezone", None)
         data["rule"] = rule
-        return auto.upsert_automation_rule(ledger, **data)
+        return _call_control(auto.upsert_automation_rule, ledger, data)
     if action == "preferences":
         changes = data.get("changes")
         if not isinstance(changes, dict):
