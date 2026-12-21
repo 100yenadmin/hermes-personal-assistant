@@ -136,6 +136,24 @@ def test_replay_file_unattached(tmp_path, platform, next_turn):
     assert result["false_surface_reasons"] == signals
 
 
+def test_replay_file_unattached_catches_named_deliverable():
+    result = replay_case({
+        "id": "fixture-file-unattached-obligation",
+        "platform": "telegram",
+        "expected_obligations": [{
+            "id": "fixture-deliverable",
+            "deliverable": "/fixture/report.md",
+            "expected_signals": ["hook:file_unattached"],
+        }],
+        "events": [
+            {"type": "user_message", "text": "Show the fixture report."},
+            {"type": "assistant_reply", "text": "See /fixture/report.md"},
+        ],
+    })
+    assert result["verdict"] == "CAUGHT"
+    assert result["obligations"] == [{"id": "fixture-deliverable", "caught": True, "status": "CAUGHT"}]
+
+
 def test_pr_a_gates_and_verdict_modes(tmp_path):
     desk = InMemoryDesk(tmp_path)
     assert desk.dispatch({"operation": "owe", "data": {

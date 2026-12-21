@@ -619,6 +619,10 @@ def _signal_matches(fired: list[str], expected_patterns: list[str]) -> bool:
 
 
 def _names_obligation(ob: dict, evidence: dict) -> bool:
+    paths = evidence.get("paths")
+    deliverable = ob.get("deliverable")
+    if deliverable and isinstance(paths, list) and deliverable in paths:
+        return True
     fields = ("id", "action_id", "key", "message_id", "thread_id", "recipient", "deliverable",
               "sender", "summary", "excerpt", "questions", "lines", "detail", "to", "chat_id")
     text = " ".join(str(evidence[key]) for key in fields if key in evidence).casefold()

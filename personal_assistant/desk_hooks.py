@@ -205,11 +205,13 @@ def _without_fences(reply: str) -> str:
         if fence:
             if marker.startswith(fence) and not marker[len(fence):].lstrip(fence[0]).strip():
                 fence = ""
-        elif marker.startswith(("```", "~~~")):
+            continue
+        if marker.startswith(("```", "~~~")):
             length = len(marker) - len(marker.lstrip(marker[0]))
-            fence = marker[:length]
-        else:
-            lines.append(line)
+            if marker[0] == "~" or marker.find("`", length) == -1:
+                fence = marker[:length]
+                continue
+        lines.append(line)
     return "".join(lines)
 
 
@@ -225,16 +227,30 @@ def _media_paths(reply: str) -> dict[str, None]:
 
 def _inline_code_spans(reply: str):
     start = None
+    line_start = skip_before = 0
     for match in INLINE_MARKER_RE.finditer(reply):
+        if match.start() < skip_before:
+            continue
         marker = match[0]
         if marker in ("\r", "\n"):
             start = None
+            line_start = match.end()
         elif marker == "`":
             if start is None:
                 start = match.end()
             else:
                 yield start, match.start()
                 start = None
+        elif (marker.startswith("```") and match.start() - line_start <= 3
+              and not reply[line_start:match.start()].strip(" ")):
+            # A line that looks like a fence can be a same-line code span.
+            for closing in INLINE_MARKER_RE.finditer(reply, match.end()):
+                if closing[0] in ("\r", "\n"):
+                    break
+                if closing[0] == marker:
+                    skip_before = closing.end()
+                    yield match.end(), closing.start()
+                    break
 
 
 def _body_substitutions(command: str, pos: int, end: int):

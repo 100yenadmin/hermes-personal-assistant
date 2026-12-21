@@ -343,6 +343,15 @@ def test_file_unattached_paths(tmp_path, reply, paths):
     assert [entry["paths"] for entry in _file_events(hooks)] == ([paths] if paths else [])
 
 
+def test_file_unattached_triple_backtick_span(tmp_path):
+    hooks, _ = make(tmp_path)
+    path = "/Users/fixture/missing.md"
+    hooks.on_pre_llm_call(conversation_history=_history(f"```{path}```"), platform="telegram")
+    event, = _file_events(hooks)
+    assert event["paths"] == [path]
+    assert event["reasons"] == ["inline_code"]
+
+
 def test_file_unattached_existing_file(tmp_path):
     hooks, _ = make(tmp_path, "enforce")
     path = tmp_path / "notes.md"
