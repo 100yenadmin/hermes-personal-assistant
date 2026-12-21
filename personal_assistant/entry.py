@@ -331,6 +331,13 @@ def dispatch(profile_root, args, *, runtime_scope=None):
     if op == "action_upsert":
         supplied_id = data.pop("action_id", None)
         source_id, kind, occurrence = data.pop("source_id", None), data.pop("action_kind", None), data.pop("occurrence", None)
+        if not supplied_id and source_id is not None:
+            missing = [name for name, value in (("action_kind", kind), ("occurrence", occurrence))
+                       if value is None or str(value) == ""]
+            if missing:
+                raise ValueError("action_upsert with source_id also needs " + " and ".join(missing) +
+                                 " (the stable id is built from source_id, action_kind and occurrence); "
+                                 "or pass action_id instead")
         identity = supplied_id or ledger.action_id(source_id, kind, occurrence)
         if data.get("action_type") == "browser_session" or str(identity).startswith("pa:browser-session:"):
             raise ValueError("browser_session records are lifecycle-owned")
