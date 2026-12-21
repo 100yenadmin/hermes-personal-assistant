@@ -64,7 +64,7 @@ WARNING_HOOK_EVENTS = {
 GENERIC_OWED_RE = re.compile(r"\b(tell|ask|show|owe|remind)\s+([A-Za-z][A-Za-z0-9_-]{1,30})\b", re.I)
 HEX_DELEG_RE = re.compile(r"^deleg_[0-9a-f]+$", re.I)
 HEX_PROC_RE = re.compile(r"^proc_[0-9a-f]+$", re.I)
-FIXTURE_DESK_REF_RE = re.compile(r"(?<![\w:-])(?:desk:(?:pa:desk:)?|pa:desk:)[\w-]+(?![\w:-])")
+FIXTURE_DESK_REF_RE = re.compile(r"(?<![\w:-])(?:desk:)?(pa:desk:[\w-]+)(?![\w:-])")
 
 
 def _is_iso_time(value: Any, *, timestamp: bool = False) -> bool:
@@ -164,6 +164,8 @@ class InMemoryDesk:
             op = "owe"
         payload = {k: v for k, v in raw.items() if k not in ("kind", "operation")}
         res = self.dispatch({"operation": op, "data": payload}, at=str(raw.get("opened_at") or ""), turn_index=turn_index)
+        if res.get("gate") == "gate:duplicate_id":
+            return str(raw.get("action_id") or raw.get("id")).strip()
         if not res.get("ok"):
             raise ValueError(f"Invalid initial_row {raw!r}: {res}")
         return str(res["action_id"])
@@ -971,12 +973,20 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
 
 def _normalize_fixture_ids(case: dict) -> dict:
     mapping = {}
+    skipped_keys = {"expected_signals", "allow_signals", "report_id"}
 
     def remember(value):
-        if value and not re.fullmatch(r"pa:desk:[0-9a-f]{16}", value):
+        if isinstance(value, str) and value and value not in mapping and not re.fullmatch(r"pa:desk:[0-9a-f]{16}", value):
             mapping[value] = "pa:desk:" + hashlib.sha256(value.encode()).hexdigest()[:16]
 
+    def remember_row_ids(row):
+        if isinstance(row, dict):
+            remember(row.get("id"))
+            remember(row.get("action_id"))
+
     def walk(value, key="", *, collect=False):
+        if key in skipped_keys:
+            return value
         if isinstance(value, dict):
             return {k: walk(v, k, collect=collect) for k, v in value.items()}
         if isinstance(value, list):
@@ -987,22 +997,25 @@ def _normalize_fixture_ids(case: dict) -> dict:
             normalized = walk(decoded, collect=collect)
             return json.dumps(normalized, ensure_ascii=False) if normalized != decoded else value
         if collect:
-            if key in ("action_id", "desk_id"):
-                remember(value.removeprefix("desk:") if key == "desk_id" else value)
-            for match in FIXTURE_DESK_REF_RE.finditer(value):
-                remember(match[0].removeprefix("desk:"))
+            if key == "desk_id":
+                remember(value.removeprefix("desk:"))
+            elif key not in ("id", "action_id"):
+                for match in FIXTURE_DESK_REF_RE.finditer(value):
+                    remember(match[1])
             return value
         return pattern.sub(lambda m: mapping[m[0]], value)
 
-    for row in [*(case.get("initial_rows") or []), *_normalize_obligations(case)]:
-        if isinstance(row, dict) and isinstance(row.get("id"), str):
-            remember(row["id"])
+    for row in case.get("initial_rows") or []:
+        remember_row_ids(row)
     for event in case.get("events") or []:
         if isinstance(event, dict) and (event.get("tool") or event.get("name") or event.get("tool_name")) == "pa_desk":
             args = _json_object(event.get("args") or event.get("arguments") or event.get("input"))
-            data = args.get("data") if isinstance(args.get("data"), dict) else args
-            if isinstance(data.get("id"), str):
-                remember(data["id"])
+            result = _json_object(event.get("result"))
+            for row in (args, args.get("data"), result, result.get("fields")):
+                remember_row_ids(row)
+            if isinstance(result.get("rows"), list):
+                for row in result["rows"]:
+                    remember_row_ids(row)
     walk(case, collect=True)
     if not mapping:
         return case

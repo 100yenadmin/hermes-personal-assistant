@@ -67,7 +67,7 @@ SHELL_PREFIX = (
 )
 SHELL_PATH = r"(?:[^\s;|&()<>'\"\\]*/)?"
 DISPATCH_CMD_RE = re.compile(
-    r"(?:\A|(?<=[;&|\n(])(?<!>\|)(?<![<>]&))" + SHELL_PREFIX + "(?!#)" + SHELL_PATH
+    r"(?:\A|(?<=(?<!\\)[;&|\n(])(?<!>\|)(?<![<>]&))" + SHELL_PREFIX + "(?!#)" + SHELL_PATH
     + rf"(?P<launch>codex{CODEX_OPTIONS}[ \t]+exec|(?:agy|claude)[ \t]+-p|"
     rf"""(?:(?:bash|sh)[ \t]+-l?c|tmux[ \t]+new(?:-session)?{TMUX_OPTIONS})[ \t]+"""
     rf"""(?P<script>{SHELL_QUOTED}))(?=$|[\s;|&()<>])"""
@@ -187,7 +187,9 @@ def _heredoc_commands(command: str):
                         pos = line.end()
                         break
                 else:
-                    yield "".join(parts) + command[pos:]
+                    if not quoted:
+                        yield from _body_substitutions(command, pos, len(command))
+                    yield "".join(parts)
                     return
             start = pos
             markers.clear()
@@ -196,6 +198,7 @@ def _heredoc_commands(command: str):
 
 
 def _shell_dispatch(command: str) -> bool:
+    command = command.replace("\\\n", "")
     matches = (match for script in _heredoc_commands(command) for match in DISPATCH_CMD_RE.finditer(script))
     for match in matches:
         if match["launch"] is None:  # Skip quotes and comments elsewhere in the command.
@@ -219,7 +222,8 @@ class DeskHooks:
         self.log_path = self.data_dir / "desk-shadow.jsonl"
         self.history_dir = self.data_dir / "plan-history"
         self.plans_dir = Path(plans_dir) if plans_dir else self.root / "workspace" / ".hermes" / "plans"
-        self._pending: dict[str | None, dict[Path, str]] = {}
+        self._pending: dict[tuple[str, str | int], tuple[str, dict[Path, str | None]]] = {}
+        self._pending_seq = 0
         self._lock = threading.Lock()
 
     # ---- config / logging -------------------------------------------------
@@ -336,7 +340,7 @@ class DeskHooks:
                 self.log("wake_change_untracked", action=args.get("action"), wake_id=args.get("id") or args.get("wake_id"),
                          reason=str(args.get("reason", ""))[:160],
                          would="confirm no open desk row/promise depends on this wake before it stops")
-            self._save_before(tool_name, args, kwargs.get("tool_call_id"))
+            self._save_before(tool_name, args, kwargs.get("session_id", ""), kwargs.get("tool_call_id"))
         except Exception:
             pass
         return verdict
@@ -376,11 +380,22 @@ class DeskHooks:
             self.log("delivery_failed", tool=tool_name, detail=_text(result)[:240],
                      would="reopen linked row as delivery_failed", **target)
         if paths := list(self._plan_paths(tool_name, args)):
+            session_id = kwargs.get("session_id", "")
+            call_id = kwargs.get("tool_call_id")
             with self._lock:
-                snapshots = self._pending.pop(kwargs.get("tool_call_id"), {})
+                if call_id is None:
+                    # Match id-less calls by tool and paths, oldest first when indistinguishable.
+                    path_set = set(paths)
+                    call_id = next(
+                        (key[1] for key, (tool, before) in self._pending.items()
+                         if key[0] == session_id and isinstance(key[1], int)
+                         and tool == tool_name and before.keys() == path_set),
+                        None,
+                    )
+                _, snapshots = self._pending.pop((session_id, call_id), ("", {}))
             for path in paths:
-                if path in snapshots:
-                    self._compare_after(path, snapshots[path])
+                if (before := snapshots.get(path)) is not None:
+                    self._compare_after(path, before)
         return None
 
     def _is_delivery(self, tool_name: str, args: dict) -> bool:
@@ -423,9 +438,9 @@ class DeskHooks:
         patch = args.get("patch") if tool_name == "patch" and args.get("mode") == "patch" else None
         paths = ([raw] if raw else []) + PATCH_PATH_RE.findall(str(patch or ""))
         seen = set()
-        for raw in paths:
+        for raw in dict.fromkeys(str(path).strip() for path in paths):
             try:
-                path = Path(str(raw).strip()).expanduser()
+                path = Path(raw).expanduser()
                 if not path.is_absolute():
                     path = Path(args.get("cwd") or args.get("workdir") or ".").expanduser() / path
                 path = path.resolve()
@@ -444,14 +459,17 @@ class DeskHooks:
         except (OSError, UnicodeError):
             return None
 
-    def _save_before(self, tool_name: str, args: dict, call_id: str | None) -> None:
-        snapshots = {path: before for path in self._plan_paths(tool_name, args)
-                     if (before := self._read_plan(path)) is not None}
+    def _save_before(self, tool_name: str, args: dict, session_id: str, call_id: str | None) -> None:
+        snapshots = {path: self._read_plan(path) for path in self._plan_paths(tool_name, args)}
         if not snapshots:
             return
         with self._lock:
-            self._pending.pop(call_id, None)
-            self._pending[call_id] = snapshots
+            if call_id is None:
+                self._pending_seq += 1
+                call_id = self._pending_seq
+            key = (session_id, call_id)
+            self._pending.pop(key, None)
+            self._pending[key] = (tool_name, snapshots)
             if len(self._pending) > 32:
                 self._pending.pop(next(iter(self._pending)))
 
