@@ -7,7 +7,7 @@ from time import perf_counter
 
 import pytest
 
-from tools.desk_replay import DeskHooks, InMemoryDesk, _safe_http_url, load_cases, replay_case, run_replay
+from tools.desk_replay import DeskHooks, InMemoryDesk, _safe_http_url, load_cases, replay_case, run_labelled, run_replay
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "desk_replay.py"
@@ -508,3 +508,66 @@ def test_replay_allocator_skips_ids_a_fixture_already_used(tmp_path):
     desk.rows[seeded] = {"action_id": seeded}
     assert desk._next_id() == "pa:desk:0000000000000002"
     assert desk.rows[seeded] == {"action_id": seeded}
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_labelled_fixture_cli(as_json):
+    fixture = ROOT / "tests" / "fixtures" / "desk_labelled_sample.jsonl"
+    command = [sys.executable, str(SCRIPT), "--labelled", str(fixture)]
+    if as_json:
+        command.append("--json")
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+    assert "DESK_FIXTURE_PRIVATE_SENTINEL" not in result.stdout + result.stderr
+    assert result.stderr == ""
+    if not as_json:
+        assert "- Total — n=8, tp=3, fp=1, fn=1, tn=3, precision=0.75, recall=0.75" in result.stdout
+        assert '- Unsupported: {"fixture_unsupported": 1}' in result.stdout
+        assert "- Errors: 1 (lines [7])" in result.stdout
+        return
+    assert json.loads(result.stdout) == {
+        "hooks": {
+            "ask_unrecorded": dict(n=1, tp=0, fp=1, fn=0, tn=0, precision=0.0, recall=None),
+            "delivery_failed": dict(n=1, tp=1, fp=0, fn=0, tn=0, precision=1.0, recall=1.0),
+            "dispatch_unregistered": dict(n=2, tp=1, fp=0, fn=0, tn=1, precision=1.0, recall=1.0),
+            "promise_unrecorded": dict(n=2, tp=1, fp=0, fn=0, tn=1, precision=1.0, recall=1.0),
+            "stale_voice": dict(n=1, tp=0, fp=0, fn=1, tn=0, precision=None, recall=0.0),
+            "wake_change_untracked": dict(n=1, tp=0, fp=0, fn=0, tn=1, precision=None, recall=None),
+        },
+        "totals": dict(n=8, tp=3, fp=1, fn=1, tn=3, precision=0.75, recall=0.75),
+        "unsupported": {"fixture_unsupported": 1},
+        "errors": {"count": 1, "lines": [7]},
+    }
+
+
+def test_labelled_output_groups_unsafe_unsupported_hook_names(tmp_path):
+    fixture = tmp_path / "labelled.jsonl"
+    names = ["fixture_unsupported", "a" * 40, "", "a" * 41, "a\n", "/Users/fixture/PRIVATE_SENTINEL"]
+    fixture.write_text("\n".join(json.dumps({"hook": name, "label": False}) for name in names))
+    for options in ([], ["--json"]):
+        result = subprocess.run([sys.executable, str(SCRIPT), "--labelled", str(fixture), *options],
+                                cwd=ROOT, capture_output=True, text=True, check=True)
+        assert "PRIVATE_SENTINEL" not in result.stdout + result.stderr
+        if options:
+            assert json.loads(result.stdout)["unsupported"] == {"fixture_unsupported": 1, "a" * 40: 1, "other": 4}
+        else:
+            assert '"other": 4' in result.stdout
+
+
+def test_labelled_delivery_failed_serializes_object_results(tmp_path):
+    fixture = tmp_path / "labelled.jsonl"
+    call = {"name": "birdie_send_message", "args": {"to": "example.invalid"}}
+    entries = [{"hook": "delivery_failed", "label": label, "tool_call": call, "result": {"error": error}}
+               for label, error in [(True, "failed"), (False, "")]]
+    fixture.write_text("\n".join(json.dumps(entry) for entry in entries))
+    report = run_labelled(fixture)
+    assert report["hooks"]["delivery_failed"] == dict(n=2, tp=1, fp=0, fn=0, tn=1, precision=1.0, recall=1.0)
+
+
+def test_labelled_open_rows_require_state_and_action_id(tmp_path):
+    fixture = tmp_path / "labelled.jsonl"
+    entries = [{"action_id": FIXTURE_ID}, {"state": "open"}, {"action_id": FIXTURE_ID, "state": "open"}]
+    fixture.write_text("\n".join(json.dumps({"hook": "promise_unrecorded", "label": False, "open_rows": [row]})
+                                 for row in entries))
+    report = run_labelled(fixture)
+    assert report["errors"] == {"count": 2, "lines": [1, 2]}
+    assert report["totals"] == dict(n=1, tp=0, fp=0, fn=0, tn=1, precision=None, recall=None)

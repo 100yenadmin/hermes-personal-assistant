@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desk hooks recognize covered promises and launches, dispatch retries and finished wakes, stamp turn sources, and support warning templates and labelled replay.
 
 - **Desk hooks.** Log local paths in inline code or with no file on disk when they lack a `MEDIA:` attachment in Telegram replies, and warn on the next turn in enforce mode. Voice checks now use the same attachment parser and skip fenced blocks.
 ## 0.35.0-rc.1 — 2026-12-22

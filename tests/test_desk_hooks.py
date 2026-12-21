@@ -1,4 +1,6 @@
+import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import perf_counter
 
@@ -1128,3 +1130,384 @@ def test_plan_guard_non_utf8_fails_open_before_and_after_write(tmp_path):
     plan.write_bytes(b"\xff")
     assert hooks.on_post_tool_call("patch", args) is None
     assert not hooks.history_dir.exists()
+
+
+PRECISION_ID = "pa:desk:0123456789abcdef"
+PRECISION_AT = datetime(2026, 12, 21, 3, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(("fields", "settings", "by"), [
+    ({"id": PRECISION_ID}, {}, "id"),
+    ({"title": "Synthetic    report"}, {}, "title"),
+    ({"title": "Synthetic report", "loop_kind": "waiting_on_them"}, {}, "title"),
+    ({"title": "Synthetic report", "loop_kind": "ask_owner"}, {}, None),
+    ({"source_ref": "EXAMPLE.INVALID"}, {}, "source_ref"),
+    ({"loop_kind": "our_promise", "created_at": "2026-12-21T09:55:00+07:00"}, {}, "recent"),
+    ({"loop_kind": "task", "created_at": "2026-12-21T02:50:00Z"}, {}, "recent"),
+    ({"loop_kind": "waiting_on_them", "created_at": "2026-12-21T02:55:00Z"}, {}, "recent"),
+    ({"title": "report"}, {}, None),
+    ({"title": "Synthetic report", "state": "closed"}, {}, None),
+    ({"title": "Synthetic report", "state": "parked"}, {}, None),
+    ({"loop_kind": "task", "created_at": "2026-12-21T02:55:00Z"}, {"cover_recent_minutes": 0}, None),
+    ({"loop_kind": "task", "created_at": "2026-12-21T02:55:00Z"}, {"cover_recent_minutes": "10"}, None),
+    ({"loop_kind": "task", "created_at": "2026-12-21T03:01:00Z"}, {}, None),
+    ({"loop_kind": "task", "created_at": "invalid"}, {}, None),
+])
+def test_promise_cover_precision(tmp_path, monkeypatch, fields, settings, by):
+    hooks, _ = make(tmp_path, "enforce", **settings)
+    hooks._clock = lambda: PRECISION_AT
+    row = {"state": "open", "id": "pa:desk:1111111111111111", "loop_kind": "our_promise", **fields}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+    history = _history(f"I'll send the SYNTHETIC report from example.invalid: desk:{PRECISION_ID}.")
+    warning = hooks.on_pre_llm_call(conversation_history=history, session_id="fixture")
+    event, = events(hooks)
+    if by:
+        assert warning is None
+        assert (event["event"], event["row"], event["by"], event["phrases"]) == (
+            "promise_covered", row["id"], by, ["i'll"],
+        )
+    else:
+        assert warning and event["event"] == "promise_unrecorded"
+    assert event["source"] == hooks._source_key("fixture", history[-1], "a")
+
+
+def test_precision_lookup_failures_preserve_warning_and_gate(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+
+    def broken():
+        raise RuntimeError("fixture failure")
+
+    monkeypatch.setattr(hooks, "_desk_rows", broken)
+    assert hooks.on_pre_llm_call(conversation_history=_history("I'll check this."))
+    assert hooks.on_pre_tool_call("terminal", {"command": "codex exec fixture"})["action"] == "block"
+    hooks.on_pre_tool_call("pulse", {"action": "cancel", "id": "wake-fixture"})
+    assert [event["event"] for event in events(hooks)] == [
+        "promise_unrecorded", "dispatch_unregistered", "wake_change_untracked",
+    ]
+
+
+def test_precision_ledger_normalizes_rows_read_only(tmp_path):
+    from personal_assistant.state import Ledger
+
+    hooks, _ = make(tmp_path)
+    ledger = Ledger(tmp_path)
+    fields = {"desk": True, "loop_kind": "task", "title": "Fixture report", "project": "Fixture",
+              "source_ref": "example.invalid", "wake": "wake-fixture", "next_at": "2026-12-22",
+              "next_actor": "us"}
+    written = ledger.put("action", PRECISION_ID, fields, action_type="commitment", status="active")
+    row, = hooks._desk_rows()
+    assert row == {"id": PRECISION_ID, "state": "open", "created_at": written["created_at"],
+                   "updated_at": written["updated_at"], **{key: fields[key] for key in
+                       ("title", "project", "source_ref", "wake", "loop_kind")}}
+
+
+@pytest.mark.parametrize(("fields", "by"), [
+    ({"title": "Synthetic report"}, "title"),
+    ({"title": "Synthetic report", "loop_kind": "our_promise"}, None),
+    ({"loop_kind": "task", "created_at": "2026-12-21T02:55:00Z"}, "recent"),
+    ({"loop_kind": "our_promise", "created_at": "2026-12-21T02:55:00Z"}, None),
+])
+def test_dispatch_cover_precision(tmp_path, monkeypatch, fields, by):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    hooks._clock = lambda: PRECISION_AT
+    row = {"state": "open", "id": PRECISION_ID, "loop_kind": "task", **fields}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+    verdict = hooks.on_pre_tool_call("delegate_task", {"tasks": [{"goal": "Check the synthetic report"}]})
+    event, = events(hooks)
+    if by:
+        assert verdict is None
+        assert (event["event"], event["row"], event["by"]) == ("dispatch_covered", PRECISION_ID, by)
+    else:
+        assert verdict["action"] == "block"
+        assert event["event"] == "dispatch_unregistered"
+    assert "source" not in event
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_dispatch_recent_task_covers_at_most_one_launch(tmp_path, monkeypatch, registered):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    hooks._clock = lambda: PRECISION_AT
+    row = {"id": PRECISION_ID, "state": "open", "loop_kind": "task", "created_at": "2026-12-21T02:59:00Z"}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+
+    if registered:
+        assert hooks.on_pre_tool_call("delegate_task", {"goal": f"Check fixture A {PRECISION_ID}"}) is None
+    else:
+        assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture A"}) is None
+        covered, = events(hooks)
+        assert (covered["event"], covered["row"], covered["by"]) == ("dispatch_covered", PRECISION_ID, "recent")
+
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture B"})["action"] == "block"
+    assert events(hooks)[-1]["event"] == "dispatch_unregistered"
+
+    for reply in ("I'll check fixture C.", "I'll check fixture D."):
+        assert hooks.on_pre_llm_call(conversation_history=_history(reply)) is None
+    assert [(event["event"], event["row"], event["by"]) for event in events(hooks)[-2:]] == [
+        ("promise_covered", PRECISION_ID, "recent"),
+        ("promise_covered", PRECISION_ID, "recent"),
+    ]
+
+
+def test_dispatch_registration_overwrite_does_not_release_used_row(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    hooks._clock = lambda: PRECISION_AT
+    row = {"id": PRECISION_ID, "state": "open", "loop_kind": "task", "created_at": PRECISION_AT.isoformat()}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+    for row_id in (PRECISION_ID, "pa:desk:1111111111111111"):
+        assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture A", "desk_id": row_id}) is None
+
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture B"})["action"] == "block"
+    assert events(hooks)[-1]["event"] == "dispatch_unregistered"
+
+
+def test_dispatch_claim_cap_preserves_used_rows(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    hooks._clock = lambda: PRECISION_AT
+    row = {"id": PRECISION_ID, "state": "open", "loop_kind": "task", "created_at": PRECISION_AT.isoformat()}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture A"}) is None
+    for index in range(4094):
+        assert hooks._claim_recent_dispatch_row(f"pa:desk:{index:016x}")
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture B"})["action"] == "block"
+    assert hooks._claim_recent_dispatch_row("pa:desk:1111111111111111")
+
+    row["id"] = "pa:desk:2222222222222222"
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture C"})["action"] == "block"
+    assert [event["event"] for event in events(hooks)] == [
+        "dispatch_covered", "dispatch_unregistered", "dispatch_unregistered",
+    ]
+
+
+def test_dispatch_used_row_expires_from_first_use(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path, "enforce", enabled=True, cover_recent_minutes=1500)
+    now = PRECISION_AT
+    hooks._clock = lambda: now
+    row = {"id": PRECISION_ID, "state": "open", "loop_kind": "task", "created_at": now.isoformat()}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+    original = {"goal": "Check fixture A", "desk_id": PRECISION_ID}
+    assert hooks.on_pre_tool_call("delegate_task", original) is None
+    now += timedelta(days=1)
+    assert hooks.on_pre_tool_call("delegate_task", original) is None
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture B"})["action"] == "block"
+
+    now += timedelta(seconds=1)
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture B"}) is None
+    assert events(hooks)[-1]["by"] == "recent"
+
+
+@pytest.mark.parametrize(("source_ref", "by"), [("github", None), ("lcm:646887", "source_ref")])
+def test_source_ref_precision_applies_to_dispatch_and_promise(tmp_path, monkeypatch, source_ref, by):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    row = {"id": PRECISION_ID, "state": "open", "loop_kind": "task", "source_ref": source_ref}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+    text = "check github.com for lcm:646887"
+
+    launch = hooks.on_pre_tool_call("delegate_task", {"goal": text})
+    promise = hooks.on_pre_llm_call(conversation_history=_history(f"I'll {text}."))
+    dispatch_event, promise_event = events(hooks)
+    if by:
+        assert launch is None and promise is None
+        assert (dispatch_event["event"], dispatch_event["by"]) == ("dispatch_covered", by)
+        assert (promise_event["event"], promise_event["by"]) == ("promise_covered", by)
+    else:
+        assert launch["action"] == "block" and promise["context"]
+        assert dispatch_event["event"] == "dispatch_unregistered"
+        assert promise_event["event"] == "promise_unrecorded"
+
+
+def test_registered_dispatch_retry_is_session_and_command_specific(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    hooks.on_pre_tool_call("terminal", {"command": f"codex exec Fixture desk: {PRECISION_ID}"},
+                           session_id="fixture")
+    assert hooks.on_pre_tool_call("terminal", {"command": "codex exec  fixture"}, session_id="fixture") is None
+    assert hooks.on_pre_tool_call("terminal", {"command": "codex exec fixture"}, session_id="other")["action"] == "block"
+    assert hooks.on_pre_tool_call("terminal", {"command": "codex exec changed"}, session_id="fixture")["action"] == "block"
+    retry, *unregistered = events(hooks)
+    assert (retry["event"], retry["row"]) == ("dispatch_retry", PRECISION_ID)
+    assert [event["event"] for event in unregistered] == ["dispatch_unregistered"] * 2
+
+
+def test_dispatch_retry_leaves_recent_task_for_unrelated_launch(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    hooks._clock = lambda: PRECISION_AT
+    row = {"id": PRECISION_ID, "state": "open", "loop_kind": "task", "created_at": PRECISION_AT.isoformat()}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture A", "desk_id": "pa:desk:1111111111111111"}) is None
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture A"}) is None
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture B"}) is None
+    assert hooks.on_pre_tool_call("delegate_task", {"goal": "Check fixture C"})["action"] == "block"
+    assert [event["event"] for event in events(hooks)] == [
+        "dispatch_retry", "dispatch_covered", "dispatch_unregistered",
+    ]
+
+
+def test_dispatch_retry_normalizes_multiline_nested_args(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    original = {"tasks": [{"goal": f"A\ndesk:{PRECISION_ID}\nB"}]}
+    assert hooks.on_pre_tool_call("delegate_task", original) is None
+    assert hooks.on_pre_tool_call("delegate_task", {"tasks": [{"goal": "A\nB"}]}) is None
+    assert events(hooks)[0]["event"] == "dispatch_retry"
+
+
+def test_dispatch_retry_keeps_line_breaks_as_separators(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    assert hooks.on_pre_tool_call("terminal", {"command": f"codex exec fixture pwd desk:{PRECISION_ID}"}) is None
+    assert hooks.on_pre_tool_call("terminal", {"command": "codex exec fixture\npwd"})["action"] == "block"
+    assert hooks.on_pre_tool_call("terminal", {"command": "codex exec   fixture pwd"}) is None
+    assert [e["event"] for e in events(hooks)] == ["dispatch_unregistered", "dispatch_retry"]
+
+
+@pytest.mark.parametrize(("tool", "original", "changed"), [
+    ("delegate_task", {"tasks": [{"goal": "Fixture A"}]}, {"tasks": [{"goal": "Fixture A"}, {"goal": "Fixture C"}]}),
+    ("delegate_task", {"goal": "Fixture A"}, {"goal": "Fixture C"}),
+    ("terminal", {"command": "codex exec " + "x" * 400 + "a"}, {"command": "codex exec " + "x" * 400 + "c"}),
+])
+def test_dispatch_retry_requires_the_whole_launch(tmp_path, tool, original, changed):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    assert hooks.on_pre_tool_call(tool, {**original, "desk_id": PRECISION_ID}) is None
+    assert hooks.on_pre_tool_call(tool, original) is None
+    assert hooks.on_pre_tool_call(tool, changed)["action"] == "block"
+    assert [event["event"] for event in events(hooks)] == ["dispatch_retry", "dispatch_unregistered"]
+
+
+def test_dispatch_key_hashes_sorted_normalized_json_and_ignores_empty_keys(tmp_path):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    args = {"z": "CAFÉ  fixture", "A": f"desk: {PRECISION_ID} done"}
+    normalized = '{"A": "done", "z": "café fixture"}'
+    digest = hashlib.sha256(normalized.encode()).hexdigest()
+    assert hooks._dispatch_key("delegate_task", args) == f"delegate_task:{digest}"
+    assert hooks._dispatch_key("delegate_task", {}) is None
+    assert hooks._dispatch_key("delegate_task", {"!": PRECISION_ID}) is None
+    assert hooks.on_pre_tool_call("delegate_task", {"desk_id": PRECISION_ID}) is None
+    assert not hooks._dispatches
+    assert hooks.on_pre_tool_call("delegate_task", {})["action"] == "block"
+
+
+def test_dispatch_retry_cache_bound_and_full_summary(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    hooks._clock = lambda: PRECISION_AT
+    command = "codex exec " + "x" * 170
+    for index in range(257):
+        hooks.on_pre_tool_call("terminal", {"command": f"{command}{index}", "desk_id": f"pa:desk:{index:016x}"},
+                               session_id="fixture")
+    row = {"id": "pa:desk:0000000000000000", "state": "open", "loop_kind": "task",
+           "created_at": PRECISION_AT.isoformat()}
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [row])
+    assert len(hooks._dispatches) == 256
+    assert hooks.on_pre_tool_call("terminal", {"command": command + "0"}, session_id="fixture")["action"] == "block"
+    assert hooks.on_pre_tool_call("terminal", {"command": command + "1"}, session_id="fixture") is None
+
+
+@pytest.mark.parametrize(("state", "wake", "event_name"), [
+    ("closed", "wake-link", "wake_change_ok"),
+    ("parked", "wake-link", "wake_change_ok"),
+    ("open", "wake-link", "wake_change_untracked"),
+    ("open", "other", "wake_change_untracked"),
+    ("open", "", "wake_change_untracked"),
+])
+def test_wake_precision(tmp_path, monkeypatch, state, wake, event_name):
+    hooks, _ = make(tmp_path, "enforce")
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [{"id": PRECISION_ID, "state": state, "wake": "wake-link"}])
+    assert hooks.on_pre_tool_call("pulse", {"action": "pause", "wake_id": wake}) is None
+    event, = events(hooks)
+    assert (event["event"], event["wake_id"], event.get("row")) == (
+        event_name, wake, PRECISION_ID if wake == "wake-link" else None,
+    )
+    if event_name == "wake_change_ok":
+        assert event["state"] == state
+
+
+def test_wake_precision_prefers_open_row_with_same_stringified_id(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path, "enforce")
+    rows = [
+        {"id": "pa:desk:1111111111111111", "state": "closed", "wake": "123"},
+        {"id": PRECISION_ID, "state": "open", "wake": 123},
+    ]
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: rows)
+    assert hooks.on_pre_tool_call("pulse", {"action": "cancel", "id": "123"}) is None
+    event, = events(hooks)
+    assert (event["event"], event["row"]) == ("wake_change_untracked", PRECISION_ID)
+
+
+@pytest.mark.parametrize(("content", "canonical"), [
+    ("Plain fixture reply", "Plain fixture reply"),
+    ([{"z": 2, "a": "é"}], '[{"a": "é", "z": 2}]'),
+    ({"z": 2, "a": "é"}, '{"a": "é", "z": 2}'),
+    (None, ""),
+])
+def test_source_key_hashes_the_exact_message(tmp_path, content, canonical):
+    hooks, _ = make(tmp_path)
+    hooks._clock = lambda: PRECISION_AT
+    message = {"role": "assistant", "content": content}
+    digest = hashlib.sha256(f"assistant\n{canonical}".encode()).hexdigest()[:12]
+    assert hooks._source_key("fixture", message, "a") == f"hermes:fixture:{digest}:1797822000000:a"
+
+
+def test_turn_event_sources_use_final_assistant_message(tmp_path):
+    hooks, _ = make(tmp_path)
+    hooks._clock = lambda: PRECISION_AT
+    history = _history("I'll send `/Users/fixture/report.pdf`.\nMEDIA:/Users/fixture/voice.ogg")
+    history[1:1] = [
+        *_tool_messages("helper", "delegate_task", {}, TRUNCATED),
+        *_tool_messages("send", "birdie_send_message", {"kind": "question", "to": "fixture"}),
+    ]
+    assert hooks.on_pre_llm_call(session_id="fixture", conversation_history=history, platform="telegram") is None
+    logged = events(hooks)
+    assert {e["event"] for e in logged} == {
+        "promise_unrecorded", "awaited_unwatched", "file_unattached", "stale_voice", "truncated_helper",
+    }
+    key = hooks._source_key("fixture", history[-1], "a")
+    assert {e["source"] for e in logged if e["event"] != "truncated_helper"} == {key}
+    assert next(e for e in logged if e["event"] == "truncated_helper")["source"] == "delegate_task"
+    question = _history("Did the fixture report arrive?")
+    hooks.on_pre_llm_call(session_id="fixture", conversation_history=question)
+    assert events(hooks)[-1]["source"] == hooks._source_key("fixture", question[-1], "a")
+
+
+def test_source_error_omits_field_preserving_warning(tmp_path):
+    hooks, _ = make(tmp_path, "enforce")
+    assert hooks.on_pre_llm_call(session_id="fixture", conversation_history=_history("I'll check. \ud800"))
+    assert "source" not in events(hooks)[0]
+
+
+@pytest.mark.parametrize("event", ["promise_unrecorded", "awaited_unwatched", "file_unattached"])
+def test_warning_suffix_fields(tmp_path, event):
+    template = "  {source}\n {session_id} {at} {event} {unknown}  "
+    hooks, _ = make(tmp_path, "enforce", warning_suffix={event: template})
+    hooks._clock = lambda: PRECISION_AT
+    history = _history("I'll send `/Users/fixture/report.pdf`.")
+    history[1:1] = _tool_messages("send", "birdie_send_message", {"kind": "question", "to": "fixture"})
+    warning = hooks.on_pre_llm_call(session_id="fixture", conversation_history=history, platform="telegram")
+    source = hooks._source_key("fixture", history[-1], "a")
+    suffix = f" {source} fixture 2026-12-21T03:00:00Z {event} {{unknown}}"
+    assert sum(line.endswith(suffix) for line in warning["context"].splitlines()) == 1
+    assert len(warning["context"].splitlines()) == 3
+
+
+def test_warning_suffix_preserves_complex_unknown_fields(tmp_path):
+    unknown = "{x.y} {x:d} {x[0]} {x:>5} {x!r}"
+    template = "{source} " + unknown + " {session_id!r:.4}"
+    hooks, _ = make(tmp_path, "enforce", warning_suffix={"promise_unrecorded": template})
+    hooks._clock = lambda: PRECISION_AT
+    history = _history("I'll check the fixture.")
+    warning = hooks.on_pre_llm_call(session_id="fixture", conversation_history=history)
+    source = hooks._source_key("fixture", history[-1], "a")
+    assert warning["context"].endswith(f" {source} {unknown} 'fix")
+
+
+@pytest.mark.parametrize("settings", [{"promise_unrecorded": "{"}, {"promise_unrecorded": 1}, ["fixture"]])
+def test_warning_suffix_bad_settings_are_ignored(tmp_path, settings):
+    hooks, _ = make(tmp_path, "enforce", warning_suffix=settings)
+    warning = hooks.on_pre_llm_call(session_id="fixture", conversation_history=_history("I'll check."))
+    assert warning["context"].endswith("or say it's dropped.")
+
+
+@pytest.mark.parametrize("mode", ["enforce", "shadow"])
+def test_warning_suffix_is_capped_and_enforce_only(tmp_path, mode):
+    hooks, _ = make(tmp_path, mode, warning_suffix={"promise_unrecorded": "x" * 300})
+    warning = hooks.on_pre_llm_call(session_id="fixture", conversation_history=_history("I'll check."))
+    if mode == "enforce":
+        assert warning["context"].endswith(". " + "x" * 240)
+    else:
+        assert warning is None
+    assert "x" * 240 not in json.dumps(events(hooks))
