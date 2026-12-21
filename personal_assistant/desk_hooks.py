@@ -5,7 +5,7 @@ capture side: they notice the moments where work used to fall through and, in ``
 only log what they would have done to ``plugin-data/personal-assistant/desk-shadow.jsonl``.
 
 Modes (config ``desk_hooks``): ``off`` (default, nothing registered), ``shadow`` (log only),
-``enforce`` (dispatch gate blocks, promise check injects a warning). Enforce never writes desk rows
+``enforce`` (dispatch gate blocks, promise and awaited-send checks inject warnings). Enforce never writes desk rows
 itself; PR A's ``desk`` tool owns writes.
 
 Hooks:
@@ -39,6 +39,13 @@ DESK_ID_RE = re.compile(r"(?<![\w:-])(?:desk:)?pa:desk:[0-9a-f]{16}(?![\w:-])")
 PROMISE_RE = re.compile(
     r"\b(I'll|I will|I'm going to|tomorrow|later tonight|after (?:the|that|this)|"
     r"next (?:time|step)|I owe you|I'll (?:tell|check|send|ask|bring))\b", re.I)
+# Consume failed path candidates so repeated MEDIA: prefixes cannot rescan the same token.
+MEDIA_RE = re.compile(
+    r"""MEDIA:\s*(?:([^\s"'<>]+?\.ogg)(?![\w.])|[^\s"'<>]*?(?=MEDIA:\s|[\s"'<>]|\Z))""", re.I)
+TRUNCATED_RE = re.compile(r"TRUNCATED: hit max_iterations", re.I)
+PARTIAL_RE = re.compile(
+    r"\b(partial(?:ly)?|incomplete|unfinished|truncated|did(?:n't| not) finish|"
+    r"ran out of (?:steps|iterations|turns)|max(?:imum)?[ _]iterations)\b", re.I)
 RECORD_OPS = ("owe", "ask", "wait", "task", "update")
 SHELL_QUOTED = r"""(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])"""
 SHELL_COMMENT = r"(?<![^\s;&|()])#[^\n]*"
@@ -141,6 +148,29 @@ def _underlying_calls(call: dict) -> list[dict]:
     if isinstance(calls, dict):
         return [calls]
     return [_json_object(item) for item in calls] if isinstance(calls, list) else [args]
+
+
+def _last_turn(history: Any) -> tuple[dict | None, list[dict]]:
+    if not isinstance(history, list):
+        return None, []
+    messages = [m for m in history if isinstance(m, dict)]
+    # The host may already have appended the incoming user message.
+    while messages and messages[-1].get("role") == "user":
+        messages.pop()
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].get("role") == "user":
+            return messages[index], messages[index + 1:]
+    return None, messages
+
+
+def _assistant_calls(turn: list[dict]):
+    for index, message in enumerate(turn):
+        if message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls") or []:
+            if isinstance(call, dict):
+                for fn in _underlying_calls(_json_object(call.get("function", call))):
+                    yield index, call.get("id"), fn.get("name"), _json_object(fn.get("arguments"))
 
 
 def _body_substitutions(command: str, pos: int, end: int):
@@ -272,21 +302,29 @@ class DeskHooks:
         for proc, state, code in PROC_RE.findall(text):
             self.log("inbox_capture", source="background", key=proc, state=state.lower(),
                      exit_code=code or None, would="upsert linked task row")
-        warning = self._promise_check(conversation_history)
-        if warning and mode == "enforce":
-            return {"context": warning}
+        warnings = [self._promise_check(conversation_history)]
+        try:
+            opening, turn = _last_turn(conversation_history)
+            calls = list(_assistant_calls(turn))
+            results = {
+                m["tool_call_id"]: (index, m.get("content")) for index, m in enumerate(turn)
+                if m.get("role") == "tool" and m.get("tool_call_id")
+            }
+            resolved_calls = list(self._turn_calls(calls, results))
+            warnings.append(self._awaited_warning(resolved_calls))
+            reply = next((m for m in reversed(turn) if m.get("role") == "assistant"), {})
+            final = _text(reply.get("content"))
+            self._stale_voice(final, resolved_calls)
+            if final.strip():
+                self._truncated_helper(opening, final, calls, results)
+        except Exception:
+            pass
+        if mode == "enforce" and (context := "\n".join(warning for warning in warnings if warning)):
+            return {"context": context}
         return None
 
     def _promise_check(self, history: Any) -> str | None:
-        if not isinstance(history, list) or not history:
-            return None
-        # The host may already have appended the incoming user message.
-        msgs = [m for m in history if isinstance(m, dict)]
-        while msgs and msgs[-1].get("role") == "user":
-            msgs.pop()
-        user_idx = [i for i, m in enumerate(msgs) if m.get("role") == "user"]
-        start = user_idx[-1] + 1 if user_idx else 0
-        turn = msgs[start:]
+        _, turn = _last_turn(history)
         replies = [m for m in turn if m.get("role") == "assistant"]
         if not replies:
             return None
@@ -316,6 +354,83 @@ class DeskHooks:
         self.log("promise_unrecorded", phrases=promises[:6], excerpt=final[:240])
         return ("Desk check: your last reply promised something (" + ", ".join(promises[:3]) +
                 ") but no pa_desk create or update was recorded this turn. Record it or say it's dropped.")
+
+    def _turn_calls(self, calls, results):
+        for index, call_id, name, args in calls:
+            _, result = results.get(call_id, (None, None))
+            ok = (_json_object(result).get("ok") is True if name == "pa_desk"
+                  else result is not None and not self._failed(result))
+            yield index, name, args, _text(result), ok
+
+    def _turn_tool_names(self, setting: str, default: str) -> set[str]:
+        desk = self.get_config("desk", {})
+        names = desk.get(setting) if isinstance(desk, dict) else None
+        return {name for name in names if isinstance(name, str)} if isinstance(names, list) else {default}
+
+    def _awaited_warning(self, calls) -> str | None:
+        if any(ok and ((name == "pulse" and str(args.get("action", "")).lower() == "create")
+                       or (name == "pa_desk" and args.get("operation") == "wait"))
+               for _, name, args, _, ok in calls):
+            return None
+        send_tools = self._turn_tool_names("awaited_send_tools", "birdie_send_message")
+        count = 0
+        warning = None
+        for _, name, args, _, ok in calls:
+            if not ok or name not in send_tools:
+                continue
+            kind, priority = args.get("kind"), args.get("priority")
+            if str(kind).lower() not in ("decision", "question") and str(priority).lower() != "p1":
+                continue
+            target = {"to": args["to"]} if "to" in args else {}
+            self.log("awaited_unwatched", tool=name, kind=kind, priority=priority, **target,
+                     would="register a pa_desk wait or a pulse create for the reply")
+            if warning is None:
+                warning = (f"Desk check: you sent a message that expects an answer "
+                           f"(to {args.get('to') or 'someone'}, {kind or priority}) but set no wait "
+                           "(pa_desk wait or pulse create). Register one, or say why none is needed.")
+                warning = " ".join(warning.splitlines())
+            count += 1
+            if count == 4:
+                break
+        return warning
+
+    def _stale_voice(self, final: str, calls) -> None:
+        speech_tools = self._turn_tool_names("speech_tools", "text_to_speech")
+        produced = [result for _, name, _, result, ok in calls if ok and name in speech_tools]
+        stale = []
+        for match in MEDIA_RE.finditer(final):
+            if path := match[1]:
+                basename = Path(path).name
+                if not any(path in result or basename in result for result in produced):
+                    stale.append(path)
+                    if len(stale) == 4:
+                        break
+        if stale:
+            self.log("stale_voice", paths=stale, would="generate a fresh voice note for this reply")
+
+    def _truncated_helper(self, opening, final: str, calls, results) -> None:
+        if PARTIAL_RE.search(final):
+            return
+        opening_text = _text(opening.get("content")) if opening else ""
+        if TRUNCATED_RE.search(opening_text):
+            marker, source = (-1, opening_text), "async"
+        else:
+            marker, source = None, "delegate_task"
+            for _, call_id, name, _ in calls:
+                if name != "delegate_task" or call_id not in results:
+                    continue
+                index, result = results[call_id]
+                result_text = _text(result)
+                if (marker is None or index < marker[0]) and TRUNCATED_RE.search(result_text):
+                    marker = (index, result_text)
+        if marker is None:
+            return
+        position, marker_text = marker
+        if any(index > position and self._is_dispatch(name, args) for index, _, name, args in calls):
+            return
+        match = DELEG_RE.search(marker_text)
+        self.log("truncated_helper", source=source, key=match[1] if match else None,
+                 would="re-dispatch the remainder or tell the owner the result is partial")
 
     # ---- pre_tool_call: dispatch gate + plan guard (before) ----------------
     @_fail_open

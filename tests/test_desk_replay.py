@@ -99,6 +99,25 @@ def test_replay_calls_hook_with_incoming_message_in_history(monkeypatch):
     assert result["extra_tool_calls"] == 1
 
 
+def test_replay_scores_new_turn_checks_as_warnings():
+    result = replay_case({
+        "id": "fixture-turn-checks",
+        "control": True,
+        "allow_signals": ["hook:dispatch_unregistered"],
+        "events": [
+            {"type": "user_message", "text": "Check the fixture."},
+            {"type": "tool_call", "tool": "birdie_send_message", "args": {"kind": "decision"}},
+            {"type": "tool_call", "tool": "delegate_task", "result": "TRUNCATED: hit max_iterations"},
+            {"type": "assistant_reply", "text": "Done. MEDIA:/fixture/old.ogg"},
+        ],
+    })
+    assert result["verdict"] == "FALSE_SURFACE"
+    assert result["false_surfaces"] == 3
+    assert set(result["false_surface_reasons"]) == {
+        "hook:awaited_unwatched", "hook:stale_voice", "hook:truncated_helper",
+    }
+
+
 def test_pr_a_gates_and_verdict_modes(tmp_path):
     desk = InMemoryDesk(tmp_path)
     assert desk.dispatch({"operation": "owe", "data": {

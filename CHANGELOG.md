@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desk hooks log unwatched sends that expect a reply, stale voice attachments, and unaddressed helper truncation. Enforce mode also warns about the unwatched send on the next turn (#398).
 - Desk hooks recognize more helper launches, preserve multi-plan snapshots, and log failed delivery targets. Desk replay uses fixture dates, normalizes legacy IDs, and checks failed operations without changing rows (#398).
 
 ## 0.34.0-rc.1 — 2026-12-21
