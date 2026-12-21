@@ -22,7 +22,14 @@ from test_gateway_state_unavailable import Context, load_plugin_entrypoint
     ({"action": "preferences"}, "changes"),
     ({"action": "snooze"}, "until"),
     ({"action": "health", "unexpected_field": True}, "unexpected_field"),
-], ids=["missing-rule", "missing-changes", "missing-until", "health-unknown-key"])
+    ({"action": "receipt", "receipt": "delivered"}, "occurrence_id"),
+    ({"action": "health", "ledger": "fixture"}, "ledger"),
+    ({"action": "rule", "rule": {"kind": "daily_brief"}}, "rule_id"),
+    ({"action": "rule", "rule_id": "fixture", "rule": {"kind": "daily_brief"}, "unexpected_field": 1}, "unexpected_field"),
+    ({"action": "suggest", "unexpected_field": 1}, "unexpected_field"),
+    ({"action": "claim"}, "occurrence_id"),
+], ids=["missing-rule", "missing-changes", "missing-until", "health-unknown-key", "receipt-missing-occurrence",
+        "ledger-as-key", "rule-missing-id", "rule-unknown-key", "suggest-unknown-key", "claim-missing-occurrence"])
 def test_malformed_control_reports_input_error(tmp_path, monkeypatch, caplog, data, field):
     from personal_assistant.automation_workflow import dispatch
 
@@ -338,3 +345,21 @@ def test_reporting_routine_skill_lists(tmp_path):
 
     assert 'chase_action_ids' in jobs['due_source_check']['due_rule']
     assert 'end_of_day slot after eod_time' in jobs['daily_brief']['due_rule']
+
+
+def test_type_error_inside_a_control_is_not_reported_as_input(tmp_path, monkeypatch):
+    from personal_assistant import automation_workflow as workflow
+
+    def broken(ledger, **_):
+        raise TypeError("missing 1 required positional argument: 'internal'")
+
+    monkeypatch.setattr(workflow.auto, "routine_health", broken)
+    with pytest.raises(TypeError):
+        workflow.dispatch(Ledger(tmp_path), {"action": "health"})
+
+
+def test_several_missing_fields_read_as_a_plural(tmp_path):
+    from personal_assistant.automation_workflow import dispatch
+
+    with pytest.raises(ValueError, match=r"^automation fields 'occurrence_id' and 'receipt' are required$"):
+        dispatch(Ledger(tmp_path), {"action": "receipt"})
