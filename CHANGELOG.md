@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Desk hooks.** Log local paths without a `MEDIA:` attachment in Telegram replies and warn on the next turn in enforce mode. Voice checks now use the same attachment parser and skip fenced blocks.
 ## 0.35.0-rc.1 — 2026-12-22
 
 The desk hooks catch more of what they were built for, and three new checks join them, all still shadow-first. A profile that leaves `desk_hooks` off sees no change apart from a clearer `action_upsert` error.

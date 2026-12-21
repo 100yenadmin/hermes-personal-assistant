@@ -118,6 +118,24 @@ def test_replay_scores_new_turn_checks_as_warnings():
     }
 
 
+@pytest.mark.parametrize("platform", [None, "telegram", "cli"])
+@pytest.mark.parametrize("next_turn", [False, True])
+def test_replay_file_unattached(platform, next_turn):
+    events = [
+        {"type": "user_message", "text": "Show the fixture report."},
+        {"type": "assistant_reply", "text": "See /fixture/report.md"},
+    ]
+    if next_turn:
+        events.append({"type": "user_message", "text": "Thanks."})
+    case = {"id": "fixture-file-unattached", "control": True, "events": events}
+    if platform is not None:
+        case["platform"] = platform
+    result = replay_case(case)
+    signals = [] if platform == "cli" else ["hook:file_unattached"]
+    assert result["hooks_fired"] == signals
+    assert result["false_surface_reasons"] == signals
+
+
 def test_pr_a_gates_and_verdict_modes(tmp_path):
     desk = InMemoryDesk(tmp_path)
     assert desk.dispatch({"operation": "owe", "data": {

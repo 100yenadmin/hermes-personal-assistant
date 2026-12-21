@@ -5,7 +5,7 @@ capture side: they notice the moments where work used to fall through and, in ``
 only log what they would have done to ``plugin-data/personal-assistant/desk-shadow.jsonl``.
 
 Modes (config ``desk_hooks``): ``off`` (default, nothing registered), ``shadow`` (log only),
-``enforce`` (dispatch gate blocks, promise and awaited-send checks inject warnings). Enforce never writes desk rows
+``enforce`` (dispatch gate blocks, promise, awaited-send and file checks inject warnings). Enforce never writes desk rows
 itself; PR A's ``desk`` tool owns writes.
 
 Hooks:
@@ -39,7 +39,12 @@ DESK_ID_RE = re.compile(r"(?<![\w:-])(?:desk:)?pa:desk:[0-9a-f]{16}(?![\w:-])")
 PROMISE_RE = re.compile(
     r"\b(I'll|I will|I'm going to|tomorrow|later tonight|after (?:the|that|this)|"
     r"next (?:time|step)|I owe you|I'll (?:tell|check|send|ask|bring))\b", re.I)
-MEDIA_RE = re.compile(r"""MEDIA:\s*([^\s"'<>]+)""", re.I)
+MEDIA_RE = re.compile(r"MEDIA:\s*(\S+)", re.I)
+MEDIA_SUFFIX_RE = re.compile(r"[?#]")
+# Consume URLs as a unit so slashes in their paths and query strings are skipped.
+LOCAL_PATH_RE = re.compile(r"(?<![\w.+/~%-])(?:[a-z][a-z0-9+.-]*://\S*|//\S*|(?P<path>~?/\S+))", re.I)
+PATH_TRAILING = "`\"'.,;:!?)]}>"
+FILE_ATTACH_EXTENSIONS = ("md", "html", "png", "pdf", "txt", "json", "csv", "ogg")
 TRUNCATED_RE = re.compile(r"TRUNCATED: hit max_iterations", re.I)
 PARTIAL_RE = re.compile(
     r"\b(?:partial (?:results?|answer|output|work|scope|progress)|"
@@ -185,6 +190,31 @@ def _assistant_calls(turn: list[dict]):
                     yield index, call.get("id"), fn.get("name"), _json_object(fn.get("arguments"))
 
 
+def _without_fences(reply: str) -> str:
+    lines = []
+    fence = ""
+    for line in reply.splitlines(keepends=True):
+        if fence:
+            if line.startswith(fence) and not line[len(fence):].lstrip(fence[0]).strip():
+                fence = ""
+        elif line.startswith(("```", "~~~")):
+            length = len(line) - len(line.lstrip(line[0]))
+            fence = line[:length]
+        else:
+            lines.append(line)
+    return "".join(lines)
+
+
+def _media_paths(reply: str) -> dict[str, None]:
+    paths = {}
+    for match in MEDIA_RE.finditer(reply):
+        token = match[1].lstrip("`\"'").rstrip(PATH_TRAILING)
+        path = MEDIA_SUFFIX_RE.split(token, maxsplit=1)[0]
+        if path:
+            paths[path] = None
+    return paths
+
+
 def _body_substitutions(command: str, pos: int, end: int):
     while match := BODY_SUB_RE.search(command, pos, end):
         pos = match.end()
@@ -299,7 +329,8 @@ class DeskHooks:
     # ---- pre_llm_call: inbox capture + promise check ----------------------
     @_fail_open
     def on_pre_llm_call(self, session_id: str = "", user_message: Any = "",
-                        conversation_history: Any = None, **_: Any) -> dict[str, str] | None:
+                        conversation_history: Any = None, platform: str = "", sender_id: str = "",
+                        parent_session_id: str = "", **_: Any) -> dict[str, str] | None:
         mode = self.mode
         if mode == "off":
             return None
@@ -326,9 +357,13 @@ class DeskHooks:
             warnings.append(self._awaited_warning(resolved_calls))
             reply = next((m for m in reversed(turn) if m.get("role") == "assistant"), {})
             final = _text(reply.get("content"))
-            self._stale_voice(final, resolved_calls)
+            visible_reply = _without_fences(final)
+            attachments = _media_paths(visible_reply)
+            self._stale_voice(attachments, resolved_calls)
             if final.strip():
                 self._truncated_helper(opening, final, calls, results)
+                if not parent_session_id and "[SILENT]" not in final:
+                    warnings.append(self._file_warning(visible_reply, attachments, platform, sender_id))
         except Exception:
             pass
         if mode == "enforce" and (context := "\n".join(warning for warning in warnings if warning)):
@@ -412,20 +447,63 @@ class DeskHooks:
                 break
         return warning
 
-    def _stale_voice(self, final: str, calls) -> None:
-        speech_tools = self._turn_tool_names("speech_tools", "text_to_speech")
-        produced = [result for _, name, _, result, ok in calls if ok and name in speech_tools]
+    def _file_warning(self, reply: str, attachments: dict[str, None],
+                      platform: str, sender_id: str) -> str | None:
+        desk = self.get_config("desk", {})
+        desk = desk if isinstance(desk, dict) else {}
+        if desk.get("file_attach_check") is False:
+            return None
+
+        def list_setting(name, default):
+            value = desk.get(name)
+            return value if isinstance(value, list) else default
+
+        platforms = list_setting("file_attach_platforms", ("telegram",))
+        if platform.lower() not in {name.lower() for name in platforms if isinstance(name, str)}:
+            return None
+        senders = list_setting("file_attach_senders", ())
+        if senders and str(sender_id) not in {str(sender) for sender in senders}:
+            return None
+        extensions = list_setting("file_attach_extensions", FILE_ATTACH_EXTENSIONS)
+        extensions = {ext.lower().removeprefix(".") for ext in extensions if isinstance(ext, str)}
+
         seen = set()
-        stale = []
-        for match in MEDIA_RE.finditer(final):
-            path = match[1]
-            if not path.lower().endswith(".ogg") or path in seen:
+        paths = []
+        for match in LOCAL_PATH_RE.finditer(reply):
+            if not (token := match["path"]):
+                continue
+            path = token.rstrip(PATH_TRAILING)
+            _, dot, extension = path.rpartition(".")
+            if not dot or extension.lower() not in extensions or path in seen:
                 continue
             seen.add(path)
+            attached = path in attachments or (
+                path.startswith("~/") and any(media.endswith(path[1:]) for media in attachments)
+            )
+            if not attached:
+                paths.append(path)
+            if len(paths) == 4 or len(seen) == 32:
+                break
+        if paths:
+            self.log("file_unattached", paths=paths, platform=platform,
+                     would="attach each file with a MEDIA: line, or say why not")
+            return ("Desk check: your last reply named a file the owner can't open "
+                    f"({paths[0]}) with no MEDIA: line for it. Attach it, or say why not.")
+        return None
+
+    def _stale_voice(self, attachments: dict[str, None], calls) -> None:
+        speech_tools = self._turn_tool_names("speech_tools", "text_to_speech")
+        produced = [result for _, name, _, result, ok in calls if ok and name in speech_tools]
+        stale = []
+        checked = 0
+        for path in attachments:
+            if not path.lower().endswith(".ogg"):
+                continue
+            checked += 1
             basename = re.compile(rf"(?<![\w.-]){re.escape(Path(path).name)}(?![\w.-])")
             if not any(path in result or basename.search(result) for result in produced):
                 stale.append(path)
-            if len(stale) == 4 or len(seen) == 32:
+            if len(stale) == 4 or checked == 32:
                 break
         if stale:
             self.log("stale_voice", paths=stale, would="generate a fresh voice note for this reply")

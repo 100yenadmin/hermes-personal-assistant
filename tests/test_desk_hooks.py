@@ -253,6 +253,11 @@ def test_new_turn_check_failure_preserves_promise_warning(tmp_path, monkeypatch)
     ("MEDIA:/fixture/voice.ogg/notes.mp3 MEDIA:/x/a.ogg", None, ["/x/a.ogg"]),
     ("MEDIA:/fixture/voice.ogg\nMEDIA:/fixture/other.OGG", "voice.ogg", ["/fixture/other.OGG"]),
     ("MEDIA:/fixture/voice.ogg MEDIA:/fixture/voice.ogg", None, ["/fixture/voice.ogg"]),
+    ("MEDIA:/x/a.ogg.", None, ["/x/a.ogg"]),
+    ("`MEDIA:/x/a.ogg`", None, ["/x/a.ogg"]),
+    ("MEDIA:/x/a.ogg?x=1", None, ["/x/a.ogg"]),
+    ('MEDIA: "/x/a.ogg#part".', None, ["/x/a.ogg"]),
+    ("```text\nMEDIA:/x/a.ogg\n```", None, []),
 ])
 @pytest.mark.parametrize("mode", ["shadow", "enforce"])
 def test_stale_voice(tmp_path, mode, reply, speech, stale):
@@ -287,6 +292,103 @@ def test_stale_voice_bounds_speech_result_search(tmp_path):
     hooks.on_pre_llm_call(conversation_history=history)
     assert perf_counter() - started < 0.5
     assert [e["paths"] for e in events(hooks)] == [[paths[31]]]
+
+
+def _file_events(hooks):
+    return [entry for entry in events(hooks) if entry["event"] == "file_unattached"]
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "enforce"])
+def test_file_unattached_modes(tmp_path, mode):
+    hooks, _ = make(tmp_path, mode)
+    result = hooks.on_pre_llm_call(
+        conversation_history=_history("See /Users/fixture/notes.md"), platform="Telegram",
+    )
+    assert result == ({"context": (
+        "Desk check: your last reply named a file the owner can't open "
+        "(/Users/fixture/notes.md) with no MEDIA: line for it. Attach it, or say why not."
+    )} if mode == "enforce" else None)
+    assert [{key: entry[key] for key in ("paths", "platform", "would")} for entry in _file_events(hooks)] == (
+        [] if mode == "off" else [{
+            "paths": ["/Users/fixture/notes.md"], "platform": "Telegram",
+            "would": "attach each file with a MEDIA: line, or say why not",
+        }]
+    )
+
+
+@pytest.mark.parametrize(("reply", "paths"), [
+    ("See /Users/fixture/notes.md\nMEDIA:/Users/fixture/notes.md", []),
+    ('See /x/a.md\nMEDIA: `/x/a.md?x=1`.', []),
+    ("See ~/notes.md\nMEDIA:/home/fixture/notes.md", []),
+    ("See /x/a.md\n```\nMEDIA:/x/a.md\n```", ["/x/a.md"]),
+    ("```text\n/Users/fixture/notes.md\n```", []),
+    ("~~~~text\n/a.md\n~~~\n/b.md\n```\n/c.md\n~~~~\n/d.md", ["/d.md"]),
+    ("~~~text\n/a.md", []),
+    ("See `/Users/fixture/notes.md`", ["/Users/fixture/notes.md"]),
+    ("[SILENT]\nSee /Users/fixture/notes.md", []),
+    ("See /Users/fixture/video.mp4", []),
+    ("See https://example.invalid/a.png?record=/fixture/report.md or word/a.md", []),
+    ("See (/Users/fixture/a.md.)", ["/Users/fixture/a.md"]),
+    ("See /a.MD /a.MD /b.md /c.md /d.md /e.md", ["/a.MD", "/b.md", "/c.md", "/d.md"]),
+    ("", []),
+])
+def test_file_unattached_paths(tmp_path, reply, paths):
+    hooks, _ = make(tmp_path)
+    assert hooks.on_pre_llm_call(conversation_history=_history(reply), platform="telegram") is None
+    assert [entry["paths"] for entry in _file_events(hooks)] == ([paths] if paths else [])
+
+
+@pytest.mark.parametrize(("settings", "kwargs", "path", "logged"), [
+    ({}, {"platform": "cli"}, "/a.md", False),
+    ({}, {"parent_session_id": "fixture-parent"}, "/a.md", False),
+    ({"file_attach_senders": [42]}, {"sender_id": "42"}, "/a.md", True),
+    ({"file_attach_senders": [42]}, {"sender_id": "43"}, "/a.md", False),
+    ({"file_attach_check": False}, {}, "/a.md", False),
+    ({"file_attach_check": 0}, {}, "/a.md", True),
+    ({"file_attach_extensions": ["MP4"]}, {}, "/a.mp4", True),
+    ({"file_attach_extensions": ["MP4"]}, {}, "/a.md", False),
+    ({"file_attach_platforms": ["CLI"]}, {"platform": "cli"}, "/a.md", True),
+    ({"file_attach_platforms": ["CLI"]}, {}, "/a.md", False),
+    ({"file_attach_extensions": "mp4", "file_attach_platforms": "cli",
+      "file_attach_senders": "another-sender"}, {}, "/a.md", True),
+])
+def test_file_unattached_settings(tmp_path, settings, kwargs, path, logged):
+    hooks, _ = make(tmp_path, **settings)
+    kwargs = {"platform": "telegram", **kwargs}
+    hooks.on_pre_llm_call(conversation_history=_history(f"See {path}"), **kwargs)
+    assert bool(_file_events(hooks)) is logged
+
+
+def test_file_unattached_candidate_limit(tmp_path):
+    hooks, _ = make(tmp_path)
+    candidates = [f"/fixture/a{i}.md" for i in range(32)]
+    attachments = "\n".join(f"MEDIA:{path}" for path in candidates[:-1])
+    reply = " ".join([candidates[0]] * 40 + candidates + ["/fixture/outside.md"])
+    hooks.on_pre_llm_call(conversation_history=_history(f"{reply}\n{attachments}"), platform="telegram")
+    assert [entry["paths"] for entry in _file_events(hooks)] == [[candidates[-1]]]
+
+
+def test_file_unattached_warning_order(tmp_path):
+    hooks, _ = make(tmp_path, "enforce")
+    history = _history("I'll check tomorrow. See /fixture/a.md")
+    history[1:1] = _tool_messages("send", "birdie_send_message", {"kind": "question"})
+    result = hooks.on_pre_llm_call(conversation_history=history, platform="telegram")
+    promise, awaited, file_warning = result["context"].splitlines()
+    assert "no pa_desk create or update" in promise
+    assert "expects an answer" in awaited
+    assert "(/fixture/a.md) with no MEDIA: line" in file_warning
+
+
+def test_file_unattached_large_reply_timing(tmp_path):
+    hooks, _ = make(tmp_path)
+    paths = " ".join(f"/{index}.md" for index in range(100_000))
+    reply = f"{paths}\n" + "```text\n/hidden.md\n~~~text\n" * 1000
+    assert len(reply) >= 1_000_000
+    history = _history(reply)
+    started = perf_counter()
+    hooks.on_pre_llm_call(conversation_history=history, platform="telegram")
+    assert perf_counter() - started < 2.0
+    assert [entry["paths"] for entry in _file_events(hooks)] == [["/0.md", "/1.md", "/2.md", "/3.md"]]
 
 
 TRUNCATED = "[ASYNC DELEGATION BATCH COMPLETE — deleg_ab12cd]\nTruncated: hit MAX_ITERATIONS"

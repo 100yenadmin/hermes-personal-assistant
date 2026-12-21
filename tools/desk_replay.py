@@ -57,6 +57,7 @@ WARNING_HOOK_EVENTS = {
     "ask_unrecorded",
     "awaited_unwatched",
     "stale_voice",
+    "file_unattached",
     "truncated_helper",
     "dispatch_unregistered",
     "delivery_failed",
@@ -627,6 +628,7 @@ def _names_obligation(ob: dict, evidence: dict) -> bool:
 
 def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] | None = None) -> dict[str, Any]:
     case_id = str(case.get("id") or case.get("case_id") or "unnamed-case")
+    platform = case.get("platform") or "telegram"
     case_date = str(case.get("date") or "")
     is_control = bool(case.get("control", False))
     report_id = case.get("report_id")
@@ -704,7 +706,8 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
                     incoming = _event_text(event)
 
                 history.append({"role": "user", "content": incoming})
-                hooks.on_pre_llm_call(session_id=case_id, user_message=incoming, conversation_history=history)
+                hooks.on_pre_llm_call(session_id=case_id, user_message=incoming,
+                                      conversation_history=history, platform=platform)
                 new_logs = read_shadow_slice(before_log)
                 if any(entry.get("event") == "promise_unrecorded" for entry in new_logs) and turn_index >= 1:
                     turn_hook_requires_desk_call[turn_index] = True
@@ -827,7 +830,8 @@ def replay_case(case: dict[str, Any], *, mechanisms: dict[str, dict[str, str]] |
         # Flush next-turn pre_llm_call check if the case ended on an assistant reply.
         if history and history[-1].get("role") == "assistant":
             before_log = read_shadow_count()
-            hooks.on_pre_llm_call(session_id=case_id, user_message="", conversation_history=history)
+            hooks.on_pre_llm_call(session_id=case_id, user_message="", conversation_history=history,
+                                  platform=platform)
             end_logs = read_shadow_slice(before_log)
             if any(entry.get("event") == "promise_unrecorded" for entry in end_logs) and turn_index >= 1:
                 turn_hook_requires_desk_call[turn_index] = True
