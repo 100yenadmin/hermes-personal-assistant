@@ -243,6 +243,12 @@ def test_enforce_logs_dispatch_when_desk_is_disabled(tmp_path, desk):
     ("codex -p prof exec fixture", True),
     ("codex -p a \\\n exec y", True),
     ("echo foo \\\ncodex exec x", False),
+    ("# note \\\ncodex exec x", True),
+    ("cat <<'EOF'\nline \\\nEOF\ncodex exec x", True),
+    ("echo a\\\\\ncodex exec x", True),
+    ("echo a" + "\\" * 3 + "\ncodex exec x", False),
+    ("echo word#note \\\ncodex exec x", False),
+    ("cat <\\\n<'EOF'\ncodex exec literal\nEOF", False),
     ("echo foo \\; codex exec x", False),
     ("codex --profile fixture exec fixture", True),
     ('codex --profile="fixture profile" exec fixture', True),
@@ -298,6 +304,21 @@ def test_dispatch_scanner_100k_lines(tmp_path, prefix, line, suffix):
 def test_dispatch_scanner_continuations_and_escaped_separators(tmp_path, line):
     hooks, _ = make(tmp_path, "enforce", enabled=True)
     command = line * 8000
+    start = perf_counter()
+    assert hooks.on_pre_tool_call("terminal", {"command": command}) is None
+    assert perf_counter() - start < 0.5
+    assert not events(hooks)
+
+
+@pytest.mark.parametrize("line, repeats", [
+    ("sudo -u #\\''\n", 16_000),
+    ("codex -c #\\''\n", 16_000),
+    ("# note \\\n", 100_000),
+    ("echo fixture \\\n", 100_000),
+])
+def test_dispatch_scanner_comment_and_continuation_timing(tmp_path, line, repeats):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    command = line * repeats
     start = perf_counter()
     assert hooks.on_pre_tool_call("terminal", {"command": command}) is None
     assert perf_counter() - start < 0.5
@@ -551,7 +572,11 @@ def test_plan_pending_evicts_oldest(tmp_path):
     assert [e["event"] for e in events(hooks)] == ["owed_line_dropped"]
 
 
-@pytest.mark.parametrize("sessions, call_id", [(("same", "same"), None), (("first", "second"), "shared-call")])
+@pytest.mark.parametrize("sessions, call_id", [
+    (("same", "same"), None),
+    (("same", "same"), ""),
+    (("first", "second"), "shared-call"),
+])
 def test_interleaved_plan_writes_preserve_both_snapshots(tmp_path, sessions, call_id):
     hooks, plans = make(tmp_path)
     writes = []
@@ -575,6 +600,24 @@ def test_interleaved_plan_writes_preserve_both_snapshots(tmp_path, sessions, cal
     assert not hooks._pending
 
 
+@pytest.mark.parametrize("call_id", ["", None])
+def test_idless_plan_write_replaces_snapshot_when_post_is_missing(tmp_path, call_id):
+    hooks, plans = make(tmp_path)
+    path = plans / "plan.md"
+    args = {"path": str(path)}
+    ids = {"session_id": "same", "tool_call_id": call_id}
+    path.write_text("## A\n## B\n## C\n")
+    hooks.on_pre_tool_call("write_file", args, **ids)
+    path.write_text("## A\n")
+
+    hooks.on_pre_tool_call("write_file", args, **ids)
+    path.write_text("## A\nFixture update\n")
+    hooks.on_post_tool_call("write_file", args, "{}", **ids)
+
+    assert not events(hooks)
+    assert not hooks._pending
+
+
 def test_plan_pending_keeps_every_snapshot_for_a_large_patch(tmp_path):
     hooks, plans = make(tmp_path)
     files = [plans / f"plan-{i}.md" for i in range(40)]
@@ -586,7 +629,7 @@ def test_plan_pending_keeps_every_snapshot_for_a_large_patch(tmp_path):
         hooks.on_pre_tool_call("write_file", {"path": str(files[0])}, tool_call_id=f"old-{i}")
     hooks.on_pre_tool_call("patch", args, tool_call_id="large")
     assert len(hooks._pending) == 32
-    assert len(hooks._pending[("", "large")][1]) == 40
+    assert len(hooks._pending[("", "large")]) == 40
     for path in files:
         path.write_text("# Fixture\n")
     hooks.on_post_tool_call("patch", args, "{}", tool_call_id="large")

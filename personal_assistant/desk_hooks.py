@@ -46,7 +46,7 @@ SHELL_HEREDOC_RE = re.compile(
     rf"""{SHELL_QUOTED}|{SHELL_COMMENT}|\$\(\(|[()\n]|(?<!<)<<(?!<)(?P<tabs>-)?~?[ \t]*"""
     r"""(?:(?P<plain>[\w.+:-]+)|'(?P<single>[^'\n]*)'|"(?P<double>[^"\n]*)")(?=$|[\s;|&()<>])"""
 )
-SHELL_WORD = rf"""(?:{SHELL_QUOTED}|[^\s;|&()<>'"\\])+"""
+SHELL_WORD = rf"""(?!#)(?:{SHELL_QUOTED}|[^\s;|&()<>'"\\])+"""
 
 
 def _shell_options(values: str) -> str:
@@ -67,7 +67,7 @@ SHELL_PREFIX = (
 )
 SHELL_PATH = r"(?:[^\s;|&()<>'\"\\]*/)?"
 DISPATCH_CMD_RE = re.compile(
-    r"(?:\A|(?<=(?<!\\)[;&|\n(])(?<!>\|)(?<![<>]&))" + SHELL_PREFIX + "(?!#)" + SHELL_PATH
+    r"(?:\A|(?<=\n)|(?<=(?<!\\)[;&|(])(?<!>\|)(?<![<>]&))" + SHELL_PREFIX + "(?!#)" + SHELL_PATH
     + rf"(?P<launch>codex{CODEX_OPTIONS}[ \t]+exec|(?:agy|claude)[ \t]+-p|"
     rf"""(?:(?:bash|sh)[ \t]+-l?c|tmux[ \t]+new(?:-session)?{TMUX_OPTIONS})[ \t]+"""
     rf"""(?P<script>{SHELL_QUOTED}))(?=$|[\s;|&()<>])"""
@@ -76,6 +76,8 @@ BACKTICK = r"\x60(?:\\[\s\S]|[^\x60\\])*\x60"
 BODY_SUB_RE = re.compile(r"\\[\s\S]|\$\(\(|\$\(|" + BACKTICK)
 SUB_PAREN_RE = re.compile(rf"{SHELL_QUOTED}|{SHELL_COMMENT}|{BACKTICK}|[()]")
 SHELL_LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")
+SHELL_LINE_TOKEN_RE = re.compile(r"""[ \t;&|()<>#'"\n]|\\[\s\S]""")
+SHELL_DOUBLE_TOKEN_RE = re.compile(r'"|\\[\s\S]')
 PATCH_PATH_RE = re.compile(r"^(?:\*\*\* (?:Update|Add|Delete) File: |--- a/|\+\+\+ b/)([^\t\r\n]+)", re.M)
 OWED_ID_RE = re.compile(r"\b(pa:[\w-]+|d_[a-z0-9]{4,}|ask-owner-[\w-]+|ask-[a-z]+-[\w-]+)\b")
 DEFAULT_OWNER_NAMES = ("the owner", "owner", "the user", "user")
@@ -160,24 +162,63 @@ def _body_substitutions(command: str, pos: int, end: int):
                 return
 
 
+def _shell_line(command: str, pos: int) -> tuple[str, int]:
+    """Read one logical shell line, removing unescaped continuations along the way."""
+    parts = []
+    start = pos
+    word_start = True
+    tokens = SHELL_LINE_TOKEN_RE
+    while match := tokens.search(command, pos):
+        word_start = word_start and match.start() == pos
+        token = match[0]
+        pos = match.end()
+        if token == "\\\n":
+            # Escapes are consumed in pairs, so this backslash is unescaped.
+            parts.append(command[start:match.start()])
+            start = pos
+        elif token == "\n":
+            break
+        elif token == "#" and word_start:
+            end = command.find("\n", pos)
+            pos = len(command) if end == -1 else end + 1
+            break
+        elif token == "'":
+            end = command.find("'", pos)
+            pos = len(command) if end == -1 else end + 1
+            word_start = False
+        elif token == '"':
+            tokens = SHELL_DOUBLE_TOKEN_RE if tokens is SHELL_LINE_TOKEN_RE else SHELL_LINE_TOKEN_RE
+            word_start = False
+        else:
+            word_start = token in " \t;&|()<>"
+    else:
+        pos = len(command)
+    parts.append(command[start:pos])
+    return "".join(parts), pos
+
+
 def _heredoc_commands(command: str):
-    if "<<" not in command:
+    if "<<" not in command and "\\\n" not in command:
         yield command
         return
     markers, parts = [], []
-    start = pos = arithmetic = 0
-    while match := SHELL_HEREDOC_RE.search(command, pos):
-        pos = match.end()
-        token = match[0]
-        if token == "$((":
-            arithmetic += 2
-        elif arithmetic:
-            arithmetic += (token == "(") - (token == ")")
-        elif token.startswith("<<"):
-            word = next(match[k] for k in ("plain", "single", "double") if match[k] is not None)
-            markers.append((match["tabs"], word, match["plain"] is None))
-        elif token == "\n" and markers:
-            parts.append(command[start:pos])
+    pos = arithmetic = 0
+    while pos < len(command):
+        line, pos = _shell_line(command, pos)
+        parts.append(line)
+        if not arithmetic and "<<" not in line and "$((" not in line:
+            continue
+        for match in SHELL_HEREDOC_RE.finditer(line):
+            token = match[0]
+            if token == "$((":
+                arithmetic += 2
+            elif arithmetic:
+                arithmetic += (token == "(") - (token == ")")
+            elif token.startswith("<<"):
+                word = next(match[k] for k in ("plain", "single", "double") if match[k] is not None)
+                markers.append((match["tabs"], word, match["plain"] is None))
+        if markers and not arithmetic and line.endswith("\n"):
+            # Look for closers in the original text so body lines are never joined.
             for tabs, word, quoted in markers:
                 for line in SHELL_LINE_RE.finditer(command, pos):
                     closer = line[0].removesuffix("\n").removesuffix("\r")
@@ -191,14 +232,11 @@ def _heredoc_commands(command: str):
                         yield from _body_substitutions(command, pos, len(command))
                     yield "".join(parts)
                     return
-            start = pos
             markers.clear()
-    parts.append(command[start:])
     yield "".join(parts)
 
 
 def _shell_dispatch(command: str) -> bool:
-    command = command.replace("\\\n", "")
     matches = (match for script in _heredoc_commands(command) for match in DISPATCH_CMD_RE.finditer(script))
     for match in matches:
         if match["launch"] is None:  # Skip quotes and comments elsewhere in the command.
@@ -222,8 +260,7 @@ class DeskHooks:
         self.log_path = self.data_dir / "desk-shadow.jsonl"
         self.history_dir = self.data_dir / "plan-history"
         self.plans_dir = Path(plans_dir) if plans_dir else self.root / "workspace" / ".hermes" / "plans"
-        self._pending: dict[tuple[str, str | int], tuple[str, dict[Path, str | None]]] = {}
-        self._pending_seq = 0
+        self._pending: dict[tuple[str, str] | tuple[str, str, frozenset[Path]], dict[Path, str | None]] = {}
         self._lock = threading.Lock()
 
     # ---- config / logging -------------------------------------------------
@@ -382,17 +419,9 @@ class DeskHooks:
         if paths := list(self._plan_paths(tool_name, args)):
             session_id = kwargs.get("session_id", "")
             call_id = kwargs.get("tool_call_id")
+            key = (session_id, call_id) if call_id else (session_id, tool_name, frozenset(paths))
             with self._lock:
-                if call_id is None:
-                    # Match id-less calls by tool and paths, oldest first when indistinguishable.
-                    path_set = set(paths)
-                    call_id = next(
-                        (key[1] for key, (tool, before) in self._pending.items()
-                         if key[0] == session_id and isinstance(key[1], int)
-                         and tool == tool_name and before.keys() == path_set),
-                        None,
-                    )
-                _, snapshots = self._pending.pop((session_id, call_id), ("", {}))
+                snapshots = self._pending.pop(key, {})
             for path in paths:
                 if (before := snapshots.get(path)) is not None:
                     self._compare_after(path, before)
@@ -463,13 +492,10 @@ class DeskHooks:
         snapshots = {path: self._read_plan(path) for path in self._plan_paths(tool_name, args)}
         if not snapshots:
             return
+        key = (session_id, call_id) if call_id else (session_id, tool_name, frozenset(snapshots))
         with self._lock:
-            if call_id is None:
-                self._pending_seq += 1
-                call_id = self._pending_seq
-            key = (session_id, call_id)
             self._pending.pop(key, None)
-            self._pending[key] = (tool_name, snapshots)
+            self._pending[key] = snapshots
             if len(self._pending) > 32:
                 self._pending.pop(next(iter(self._pending)))
 
