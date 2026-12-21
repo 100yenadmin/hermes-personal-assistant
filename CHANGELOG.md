@@ -19,9 +19,11 @@ The desk hooks catch more of what they were built for, and three new checks join
     - `$((…))` arithmetic and `<<<` here-strings are not read as heredocs.
     - Command substitutions inside an unquoted heredoc body are scanned.
     - A heredoc with no closer treats the rest of the command as its body, as in Bash. Substitutions in an unquoted body are still scanned.
-  - **Known misses** (they log less; they never block):
-    - a launch on the line after a backslash continuation that follows a comment, a heredoc closer or an escaped backslash;
-    - a launch after a separator that follows an escaped backslash (`a\\; codex exec`).
+  - **Known misses include** (they log less; they never block):
+    - a launch on the line after a comment that ends in a backslash, or after a line that ends in an escaped backslash;
+    - a backslash at the end of a quoted heredoc's last body line, which hides the closer and everything after it;
+    - a launch after a separator that follows an escaped backslash (`a\\; codex exec`);
+    - launches inside `if` conditions or `{ …; }` groups, and an unquoted `tmux new -d codex exec`.
   - **Bridge calls.** When the hooks read turn history, a `tool_call` bridge call whose `calls` is a JSON string or a single object counts like the list form.
   - **Plan guard.**
     - `patch` calls in patch mode that set `path` also check the plans named in the patch headers.
@@ -34,7 +36,7 @@ The desk hooks catch more of what they were built for, and three new checks join
     - A message expects an answer if its kind is decision or question, or if it is priority p1 and not a reply.
     - Shadow logs it. Enforce also adds a one-line warning on the next turn. Like the promise warning, this does not depend on the desk being enabled.
   - **`stale_voice`.** The final reply attaches a `MEDIA:` `.ogg` file whose path or file name does not appear in any successful result from a speech tool (`desk.speech_tools`, default `text_to_speech`) in that turn. Log only.
-  - **`truncated_helper`.** For a turn that ends with a non-empty reply, a helper result shows the helper hit its step limit: the `TRUNCATED: hit max_iterations` text (in an async notice or a `delegate_task` result), or `delegate_task` JSON with `truncated: true` or `exit_reason: max_iterations`. It is logged unless a helper launch (any dispatch) follows the latest such result, or the reply says the result is partial. Log only.
+  - **`truncated_helper`.** For a turn that ends with a non-empty reply, a helper result shows the helper hit its step limit: the `TRUNCATED: hit max_iterations` text (in an async notice or a `delegate_task` result), or `delegate_task` JSON with `truncated: true` or `exit_reason: max_iterations`. It is logged unless a helper launch (any dispatch) follows the latest such result, or the reply contains a partial-result phrase such as "partial result", "incomplete" or "truncated". Log only.
 - **Clearer `action_upsert` error (#403, #404).** A `source_id` without `action_kind` or `occurrence` (and no `action_id`) now fails with an error that names the missing fields and suggests `action_id`. Before, it surfaced `stable identity requires every component`.
 - **Desk replay tool (in the repository only, not packaged; #400, #401, #402).**
   - Desk ids are production-shaped.
