@@ -838,6 +838,10 @@ def test_labelled_rules_see_the_unmasked_turn(tmp_path):
     (_, (turn, _, _, flags, sensitive), error), = judge.entries(path, True)
     assert error is None and flags == [] and not sensitive
     assert "723901" not in json.dumps(turn)
+    row["messages"][0]["content"] = "Password: oranges. I'll send the form."
+    path.write_text(json.dumps(row))
+    (_, (turn, _, _, flags, sensitive), _), = judge.entries(path, True)
+    assert flags == ["promise_unrecorded"] and sensitive and "oranges" not in json.dumps(turn)
 
 
 def test_day_limits_a_plain_run_and_a_bad_verdict_path_leaves_no_export(tmp_path, capsys, monkeypatch):
