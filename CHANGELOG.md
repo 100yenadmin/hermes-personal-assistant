@@ -1,9 +1,47 @@
 # Changelog
 
 ## Unreleased
-- Desk hooks recognize covered promises and launches, dispatch retries and finished wakes, stamp turn sources, and support warning templates and labelled replay.
 
-- **Desk hooks.** Log local paths in inline code or with no file on disk when they lack a `MEDIA:` attachment in Telegram replies, and warn on the next turn in enforce mode. Voice checks now use the same attachment parser and skip fenced blocks.
+## 0.36.0-rc.1 — 2026-12-23
+
+The desk hooks add a check for files the owner likely did not get, and act on the false-alarm patterns from the owner's labelled review of the first shadow day. Precision has not been re-measured since these changes. Everything is still shadow-first. A profile that leaves `desk_hooks` off sees no change.
+
+- **`file_unattached` (#407, for #398).** At the start of the next turn, the hook reads the previous final reply in a top-level session. It checks only platforms in `desk.file_attach_platforms` (default `[telegram]`), and only senders in `desk.file_attach_senders` when that list is set.
+  - **What it logs:** an absolute or `~/` path with an extension in `desk.file_attach_extensions` (default md, html, png, pdf, txt, json, csv, ogg) that has no matching `MEDIA:` line and either sits in inline code or has no file on disk. Hermes already attaches a bare path to a file that exists, so those are not logged. The check infers a likely miss from the reply and the filesystem; it does not see delivery.
+  - **What it skips:**
+    - fenced blocks;
+    - `[SILENT]` replies;
+    - URLs;
+    - paths quoted from the owner's own message.
+  - **How often:** each path is logged once per session. This is held in memory, up to 512 paths.
+  - **Enforce:** adds a one-line warning on the next turn.
+  - **Default:** `desk.file_attach_check` is on by default when the desk hooks run.
+  - **`MEDIA:` parsing:** `MEDIA:` lines are now parsed once, ignoring code fences, bold markers, trailing punctuation and any query or fragment. `stale_voice` uses the same parser.
+- **Precision fixes (#408, for #398).**
+  - **Covered by an open desk row.** An open row of an allowed kind can cover a promise or a helper launch.
+    - **Kinds:** only tasks cover launches. Our promises, tasks and waits cover promises.
+    - **How a row covers:**
+      - its desk id;
+      - its title, at least 12 characters after whitespace is normalized;
+      - its `source_ref`, at least 12 characters, or at least 6 if it contains `:`, `/`, `#` or a digit;
+      - creation within `desk.cover_recent_minutes` (default 10; 0 turns this off).
+    - **Logged instead:** `promise_covered` or `dispatch_covered`, with no warning or block.
+    - **Recency limits for launches:** a row that covers only because it is new covers one launch at most, and not if a launch with its desk id used it in the last 24 hours (held in memory). A title or `source_ref` match has no such limit.
+  - **Retries.** An id-less retry of a launch registered with a desk id earlier in the same session logs `dispatch_retry` and is not blocked. The tool and all arguments must match. The comparison ignores desk ids, blank lines, letter case and spacing within lines; line breaks still count. Registered launches are held in memory, up to 256 per process.
+  - **Finished wakes.** A `pulse` cancel, pause or off for the wake of a closed or parked row logs `wake_change_ok` instead of `wake_change_untracked`, unless an open row shares the wake. This changes logging only.
+  - **Source keys.** Six turn events (`promise_unrecorded`, `promise_covered`, `ask_unrecorded`, `awaited_unwatched`, `file_unattached`, `stale_voice`) carry `source = hermes:<session_id>:<hash>:<ms>:a`.
+    - `<hash>` is the first 12 hex characters of SHA-256 over the reply's role and content.
+    - `<ms>` is the hook time.
+    - `a` means the reply was stamped after LCM-X stored it.
+
+    LCM-X plans a resolver from this key to `lcm:<store_id>`. `truncated_helper` keeps `source` as the helper kind.
+  - **Warning suffix.** `desk.warning_suffix` maps an event name (`promise_unrecorded`, `awaited_unwatched`, `file_unattached`) to an owner-written template. The template is appended to that event's enforce warning. It can use `{source}` (empty when no key could be made), `{session_id}`, `{at}` and `{event}`; other fields stay literal.
+  - **Labelled replay (repo tool, not packaged).** `python tools/desk_replay.py --labelled <file.jsonl>` scores labelled hook events. It prints aggregate counts, precision and recall per hook, plus error line numbers. It never prints message text.
+- **Open follow-ups** (they log less; they never block more than before) are tracked on #398. They include:
+  - double-backtick code spans;
+  - titles containing quotes or newlines;
+  - owner-quoted paths matched as substrings.
+
 ## 0.35.0-rc.1 — 2026-12-22
 
 The desk hooks catch more of what they were built for, and three new checks join them, all still shadow-first. A profile that leaves `desk_hooks` off sees no change apart from a clearer `action_upsert` error.
