@@ -633,7 +633,11 @@ PROBE = "codex exec 'Reply with exactly: OK!' </dev/null"
     ("terminal", "codex -p fixture exec 'Reply with exactly: OK' </dev/null", False),
     ("terminal", "xargs -a fixture codex exec 'Reply with exactly: OK' </dev/null", False),
     ("terminal", "CODEX_HOME=/fixture codex exec 'Reply with exactly: OK' </dev/null", False),
-    ("terminal", "(" + PROBE + ")", False),
+    ("terminal", "(" + PROBE + ";)", False),
+    ("terminal", PROBE + "; c'odex' exec 'Do the fixture work'", False),
+    ("terminal", PROBE + "; c\\odex exec 'Do the fixture work'", False),
+    ("terminal", "co\\\ndex exec 'Reply with exactly: OK' </dev/null; ! codex exec work", False),
+    ("terminal", "codex exec \\\n  'Reply with exactly: OK' </dev/null", True),
     ("terminal", PROBE + "; if claude -p 'Do the fixture work'; then echo done; fi", False),
     ("terminal", PROBE + " && < /dev/null claude -p 'Do the fixture work'", False),
     ("terminal", PROBE + " # note \\\ncodex exec 'Do the fixture work'", False),
@@ -1603,3 +1607,16 @@ def test_warning_suffix_is_capped_and_enforce_only(tmp_path, mode):
     else:
         assert warning is None
     assert "x" * 240 not in json.dumps(events(hooks))
+
+
+def test_released_wake_counts_only_from_a_desk_row(tmp_path):
+    from personal_assistant.state import Ledger
+
+    hooks, _ = make(tmp_path)
+    fields = {"loop_kind": "task", "last_wake": "fixture-wake"}
+    Ledger(tmp_path).put("action", "fixture-legacy", fields, action_type="commitment")
+    hooks.on_pre_tool_call("pulse", {"action": "cancel", "id": "fixture-wake"})
+    assert events(hooks)[-1]["event"] == "wake_change_untracked"
+    Ledger(tmp_path).put("action", PRECISION_ID, {**fields, "desk": True}, action_type="commitment")
+    hooks.on_pre_tool_call("pulse", {"action": "cancel", "id": "fixture-wake"})
+    assert (events(hooks)[-1]["event"], events(hooks)[-1]["by"]) == ("wake_change_ok", "released")

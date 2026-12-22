@@ -394,7 +394,10 @@ def _shell_dispatch(command: str) -> bool:
 def _only_probes(command: str) -> bool:
     launches = list(_shell_launches(command, check_probes=True))
     # An agent name outside a recognized probe may be a launch the scanner cannot see.
-    return bool(launches) and all(launches) and len(AGENT_WORD_RE.findall(command)) == len(launches)
+    # Count again without quotes and escapes, since the shell reads c'odex' as codex.
+    bare = re.sub(r"""\\\n|['"\\]""", "", command)
+    return bool(launches) and all(launches) and all(
+        len(AGENT_WORD_RE.findall(text)) == len(launches) for text in (command, bare))
 
 
 class DeskHooks:
@@ -419,7 +422,9 @@ class DeskHooks:
 
             return [dict(id=row["action_id"], **{key: row[key] for key in ("state", "created_at", "updated_at")},
                          **{key: row["fields"].get(key) for key in
-                            ("title", "project", "source_ref", "wake", "last_wake", "loop_kind")})
+                            ("title", "project", "source_ref", "wake", "loop_kind")},
+                         # Only pa_desk may say that it released a wake.
+                         last_wake=row["fields"].get("last_wake") if row["fields"].get("desk") is True else None)
                     for row in desk._rows(Ledger(self.root, read_only=True))]
         except Exception:
             return []
