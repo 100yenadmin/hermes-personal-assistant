@@ -28,8 +28,10 @@ def main():
         raise SystemExit(f"{DATA} exists; use a throwaway profile")
     (HOME / "config.yaml").write_text(CONFIG, encoding="utf-8")
 
+    from agent.compaction_events import fire_post_compaction
     from agent.turn_finalizer import _invoke_hook_safely
     from hermes_cli.plugins import discover_plugins, resolve_pre_tool_block
+    from tools.calls import _emit_post_tool_call_hook
     from tools.registry import registry
 
     discover_plugins(force=True)
@@ -55,8 +57,16 @@ def main():
                                      session_id="check-session", turn_id="check-turn-2")
     assert not blocked, f"shadow mode blocked a tool: {blocked}"
 
-    events = [json.loads(line)["event"] for line in (DATA / "desk-shadow.jsonl").read_text().splitlines()]
-    for event in ("judge_prune", "promise_unrecorded", "dispatch_unregistered"):
+    _emit_post_tool_call_hook(function_name="birdie_send_message", function_args={"to": "fixture"},
+                              result=json.dumps({"success": False, "error": "fixture failure"}),
+                              session_id="check-session", turn_id="check-turn-2", tool_call_id="check-call")
+    fire_post_compaction(session_id="check-session", kind="fixture", reason="fixture",
+                         before_tokens=2, after_tokens=1, messages_removed=1)
+
+    log = [json.loads(line) for line in (DATA / "desk-shadow.jsonl").read_text(encoding="utf-8").splitlines()]
+    events = [entry["event"] for entry in log]
+    assert any(entry["event"] == "compaction" and entry["rendered"] is True for entry in log), log
+    for event in ("judge_prune", "promise_unrecorded", "dispatch_unregistered", "delivery_failed"):
         assert event in events, (event, events)
     files = list((DATA / "desk-judge").iterdir())
     assert len(files) == 1 and files[0].stat().st_mode & 0o777 == 0o600, files
