@@ -4,6 +4,7 @@
 Run with --judge codex|claude and --labelled FILE or --turns DIR.
 Use --json for a comparable report and --verdicts FILE for verdict JSON Lines.
 With --turns, add --blind-export DIR to judge a shuffled review sample of one day.
+Use --history FILE instead of --turns for turns rebuilt from stored history.
 Use --score SEALED LABELS to score that sample once it is labelled.
 Codex accepts --codex-home DIR or --codex-cmd '<launcher> -- tools/clean_codex.sh'.
 Use --compare REPORT_A REPORT_B to compare saved reports without a model call.
@@ -318,7 +319,7 @@ def labelled_turn(row, capture):
     ), {"reply": reply, "open_rows": rows, "desk_recorded": _desk_recorded(messages)}
 
 
-def entries(path, labelled):
+def entries(path, labelled, history=False):
     capture = JudgeCapture(replay.DeskHooks(Path("."), lambda _, default: default), None)
     with path.open("rb") as stream:
         for line_no, line in enumerate(stream, 1):
@@ -333,17 +334,37 @@ def entries(path, labelled):
                     continue
                 if labelled and type(row["label"]) is not bool:
                     raise ValueError("invalid label")
-                if not labelled and row.get("format", TURN_FORMAT) != TURN_FORMAT:
+                if not labelled and not history and row.get("format", TURN_FORMAT) != TURN_FORMAT:
                     raise ValueError("unsupported turn format")
-                turn, raw = labelled_turn(row, capture) if labelled else (row, row)
+                if history:
+                    row["turn_id"] = str(row.get("turn_id") or row.get("message_id") or f"line-{line_no}")
+                turn, raw = labelled_turn(row, capture) if labelled or history else (row, row)
                 if not isinstance(turn.get("reply"), str):
                     raise ValueError("invalid reply")
                 json.dumps(model_turn(turn), ensure_ascii=False, allow_nan=False).encode()
                 yield line_no, (turn, row["hook"] if labelled else None,
                                 row["label"] if labelled else None, rule_flags(raw),
-                                labelled and gives_password(raw["reply"])), None
+                                (labelled or history) and gives_password(raw["reply"])), None
             except (AttributeError, KeyError, TypeError, ValueError):
                 yield line_no, None, "invalid_input"
+
+
+def new_turns(samples, used):
+    """Keep what live capture would save, once each, without turns that already shaped the prompt."""
+    seen, kept, dropped = {sample[2]["reply"] for sample in used}, [], Counter(no_reply=0, password=0, already_labelled=0, repeated=0)
+    labelled = frozenset(seen)
+    for sample in samples:
+        reply = sample[2]["reply"]
+        if not reply.strip() or "[SILENT]" in reply:
+            dropped["no_reply"] += 1
+        elif sample[-1]:
+            dropped["password"] += 1
+        elif reply in seen:
+            dropped["already_labelled" if reply in labelled else "repeated"] += 1
+        else:
+            seen.add(reply)
+            kept.append(sample)
+    return kept, dict(dropped)
 
 
 def count(score, prediction, label):
@@ -437,9 +458,6 @@ def compare_reports(first, second):
         routes.append(route)
     result = {"prompt_sha256": first["prompt_sha256"], "input_sha256": first["input_sha256"],
               "routes": routes, "cost_basis": "List-price equivalents. Both routes run on subscriptions."}
-    if all(_nonnegative(route["cost_per_turn_usd"]) for route in routes):
-        passing = [route for route in routes if route["pass"]]
-        result["choice"] = min(passing, key=lambda route: route["cost_per_turn_usd"])["judge"] if passing else "none"
     return result
 
 
@@ -456,6 +474,7 @@ def main(argv=None):
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--labelled", type=Path)
     source.add_argument("--turns", type=Path)
+    source.add_argument("--history", type=Path, help="one row per turn, in the labelled shape without hook or label")
     source.add_argument("--compare", type=Path, nargs=2)
     source.add_argument("--score", type=Path, nargs=2, metavar=("SEALED", "LABELS"))
     parser.add_argument("--judge", choices=ROUTES)
@@ -464,6 +483,7 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=4)
     parser.add_argument("--blind-export", type=Path)
     parser.add_argument("--day", type=date.fromisoformat, help="UTC day to judge (a blind export defaults to the newest)")
+    parser.add_argument("--exclude", type=Path, help="labelled file whose turns a history run must leave out")
     parser.add_argument("--verdicts", type=Path)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -483,8 +503,10 @@ def main(argv=None):
         return int(not report["pass"])
     if not args.judge:
         parser.error("--judge is required when judging turns")
-    if args.blind_export and not args.turns:
-        parser.error("--blind-export requires --turns")
+    if args.blind_export and not (args.turns or args.history):
+        parser.error("--blind-export requires --turns or --history")
+    if args.exclude and not args.history:
+        parser.error("--exclude requires --history")
     if args.day and not args.turns:
         parser.error("--day requires --turns")
     command = args.codex_cmd if args.codex_cmd is not None else ["codex"]
@@ -526,17 +548,25 @@ def main(argv=None):
             report["day"] = str(day_of(paths[0].name))
             report["delete_export_by"] = str(day_of(paths[0].name) + timedelta(days=7))
     else:
-        paths = [args.labelled]
+        paths = [args.labelled or args.history]
+        if args.blind_export:
+            report["delete_export_by"] = str(today + timedelta(days=7))
 
     samples, errors, unsupported = [], [], 0
     for path in paths:
-        for line_no, entry, error in entries(path, bool(args.labelled)):
+        for line_no, entry, error in entries(path, bool(args.labelled), bool(args.history)):
             if entry is not None:
                 samples.append((path.name, line_no, *entry))
             elif error == "unsupported":
                 unsupported += 1
             else:
                 errors.append(dict(verdict_record({}, args.judge, error), file=path.name, line=line_no))
+    if args.history:
+        used = [("", 0, *entry) for _, entry, _ in entries(args.exclude, True) if entry] if args.exclude else []
+        report["history_rows"] = len(samples)
+        samples, report["left_out"] = new_turns(samples, used)
+        if not samples:
+            parser.error("no new turns in the history file")
     if args.blind_export:
         rng = random.Random(410)
         quiet = [sample for sample in samples if not sample[5]]

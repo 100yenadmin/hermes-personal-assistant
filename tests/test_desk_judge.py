@@ -566,13 +566,10 @@ def test_launcher_creates_clean_home_inside_launcher(fake, tmp_path, monkeypatch
     assert not Path(receipt["clean"]).parent.exists()
 
 
-@pytest.mark.parametrize(("passes", "cost", "choice"), [
-    ((True, True), 0.4, "claude"), ((True, False), 0.4, "codex"),
-    ((False, True), 1.4, "claude"), ((False, False), 0.4, "none"),
-    ((True, True), "unknown", None), ((True, False), "unknown", None),
-    ((True, "old bar"), 0.4, "codex"),
+@pytest.mark.parametrize(("passes", "cost"), [
+    ((True, True), 0.4), ((True, False), 0.4), ((False, False), 1.4), ((True, True), "unknown"), ((True, "old bar"), 0.4),
 ])
-def test_compare_choice(tmp_path, capsys, passes, cost, choice):
+def test_compare_reports_numbers_without_choosing(tmp_path, capsys, passes, cost):
     paths = []
     for route, passed, mean in zip(("codex", "claude"), passes, (1.0, cost), strict=True):
         report = {"judge": route, "model": judge.ROUTES[route][0], "pass": bool(passed), "not_judged": 0,
@@ -584,8 +581,8 @@ def test_compare_choice(tmp_path, capsys, passes, cost, choice):
         paths.append(str(path))
     assert judge.main(["--compare", *paths, "--json"]) == 0
     compared = json.loads(capsys.readouterr().out)
-    assert compared.get("choice") == choice
-    assert ("choice" in compared) == (choice is not None)
+    assert "choice" not in compared
+    assert [route["pass"] for route in compared["routes"]] == [passed is True for passed in passes]
     assert compared["routes"][0]["real_ones_kept"] == 12
     assert compared["routes"][1]["seconds_per_turn"] == 3.2
     assert compared["routes"][1]["cost_per_turn_usd"] == cost
@@ -991,3 +988,36 @@ def test_a_day_that_grew_cannot_be_scored_with_old_labels(tmp_path, capsys, monk
     assert json.loads(capsys.readouterr().out)["turns"] == 20
     with pytest.raises(SystemExit):
         judge.main(["--score", str(tmp_path / "second/sealed-verdicts.jsonl"), str(labels)])
+
+
+def history_row(i, reply, **extra):
+    return {"at": f"2026-12-22T09:00:{i:02d}+00:00", "session_id": "s", "message_id": i,
+            "messages": [{"role": "user", "content": "PRIVATE_ORIGINAL"}, {"role": "assistant", "content": reply}],
+            "open_rows": [{"action_id": "pa:desk:1234567890abcdef", "state": "open", "title": "Fixture"}], **extra}
+
+
+def test_blind_export_from_history(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(judge, "judge_turn", lambda turn, route, *_, **__: judge.verdict_record(
+        turn, route, "", None, {"items": [], "reason": "", "commitment": False, "ask": False, "uncovered": []}))
+    history, labelled, out = tmp_path / "history.jsonl", tmp_path / "labelled.jsonl", tmp_path / "blind"
+    rows = [history_row(i, f"Report {i} is done.") for i in range(25)]
+    rows += [history_row(30, "I'll send the plan."), history_row(31, "I'll send the old plan."), history_row(32, "[SILENT]"),
+             history_row(33, "The password is oranges."), history_row(34, "I'll send the plan."), history_row(35, "")]
+    history.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    labelled.write_text(json.dumps(history_row(31, "I'll send the old plan.", hook="promise_unrecorded", label=True)))
+    base = ["--judge", "claude", "--history", str(history), "--json"]
+    judge.main([*base, "--exclude", str(labelled), "--blind-export", str(out)])
+    report = json.loads(capsys.readouterr().out)
+    assert report["left_out"] == {"no_reply": 2, "password": 1, "already_labelled": 1, "repeated": 1}
+    assert report["history_rows"] == 31 and report["rules_silent"] == {"captured": 25, "sampled": 20}
+    text = (out / "blind-turns.jsonl").read_text()
+    blind = [json.loads(line) for line in text.splitlines()]
+    assert len(blind) == len({row["key"] for row in blind}) == 21
+    assert "PRIVATE_ORIGINAL" not in text and "old plan" not in text and "oranges" not in text
+    labels = tmp_path / "labels.jsonl"
+    labels.write_text("".join(json.dumps({"key": row["key"], "commitment": False, "ask": False}) + "\n" for row in blind))
+    judge.main(["--score", str(out / "sealed-verdicts.jsonl"), str(labels), "--json"])
+    assert json.loads(capsys.readouterr().out)["turns"] == 21
+    for wrong in (["--exclude", str(labelled), "--turns", str(tmp_path)], ["--history", str(labelled), "--exclude", str(labelled)]):
+        with pytest.raises(SystemExit):
+            judge.main(["--judge", "claude", *wrong])

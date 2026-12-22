@@ -167,7 +167,9 @@ newest saved UTC day, or the one given with `--day YYYY-MM-DD`. Nothing
 deletes an export automatically: delete it yourself by the report's
 `delete_export_by` date. Export each model to its own folder with the
 same `--day`; both get the same turns in the same order. Wait until
-that UTC day is over, because a new turn changes the sample. Score the finished
+that UTC day is over, because a new turn changes the sample. To use stored history
+instead of live capture, pass `--history FILE` with one row per turn, and
+`--exclude FILE` to leave out turns that were already labelled. Score the finished
 labels with `--score SEALED LABELS`. The bar is at least 85% precision and 85%
 recall, with every turn judged and at least 13 real items. On a quiet day, join
 the files of several days. A labelled run also needs at least 29 labels. If it misses the bar, show the labeller the report's misses
