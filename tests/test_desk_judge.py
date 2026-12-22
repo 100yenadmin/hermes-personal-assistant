@@ -28,9 +28,9 @@ class Context:
         return text.replace("HOST_ONLY", "[host-redacted]")
 
 
-def setup(root, capture=True, mode="shadow"):
+def setup(root, capture=True, mode="shadow", **desk):
     ctx = Context()
-    config = {"desk_hooks": mode, "desk": {"judge_capture": capture, "delivery_tools": ["fixture-send"]}}
+    config = {"desk_hooks": mode, "desk": {"judge_capture": capture, "delivery_tools": ["fixture-send"], **desk}}
     hooks = register_desk_hooks(ctx, root, config.get)
     return ctx, hooks, root / "plugin-data/personal-assistant/desk-judge"
 
@@ -422,7 +422,7 @@ def test_judging_requires_explicit_route(tmp_path):
     assert exc.value.code == 2
 
 
-def test_blind_export_is_shuffled_without_rules_or_verdicts_and_prunes(fake, tmp_path, capsys, monkeypatch):
+def test_blind_export_is_shuffled_without_rules_or_verdicts_and_deletes_nothing(fake, tmp_path, capsys, monkeypatch):
     home, command = fake
     monkeypatch.setenv("CODEX_HOME", str(home))
     today = datetime.now(timezone.utc).date()
@@ -440,11 +440,9 @@ def test_blind_export_is_shuffled_without_rules_or_verdicts_and_prunes(fake, tmp
     assert judge.main(["--judge", "codex", "--turns", str(directory), "--blind-export", str(out), "--json",
                        "--codex-cmd", shlex.join([*command, "uncovered"])]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["judge_prune"] == {"count": 1, "oldest": today.isoformat()}
     assert "clean_codex.sh" in report["launcher_warning"]
     assert report["day"] == today.isoformat()
-    assert report["delete_export_by"] == (today + timedelta(days=7)).isoformat()
-    assert len(list(directory.iterdir())) == 1
+    assert len(list(directory.iterdir())) == 2  # The old day is still there.
     blind = [json.loads(line) for line in (out / "blind-turns.jsonl").read_text().splitlines()]
     sealed = [json.loads(line) for line in (out / "sealed-verdicts.jsonl").read_text().splitlines()]
     assert len(blind) == len(sealed) == 21
@@ -476,6 +474,29 @@ def test_prune_logs_first_capture_registration_deletion_and_error(tmp_path, monk
               if (entry := json.loads(line))["event"] == "judge_prune"]
     assert [event["count"] for event in events] == [0, 0, 1, 0, None]
     assert events[-1]["error"] == "PermissionError"
+
+
+@pytest.mark.parametrize(("setting", "kept", "logged"), [
+    ({}, [0, 7], 7), ({"judge_keep_days": 1}, [0], 1), ({"judge_keep_days": 30}, [0, 7, 8, 30], 30),
+    ({"judge_keep_days": "keep"}, [0, 7, 8, 30, 400], "keep"),
+    *(({"judge_keep_days": bad}, [0, 7, 8, 30, 400], "keep") for bad in (None, 0, -1, True, 1.5, "7", "forever")),
+])
+def test_retention_setting(tmp_path, setting, kept, logged):
+    ctx, hooks, directory = setup(tmp_path, **setting)
+    today = datetime.now(timezone.utc).date()
+    for age in (0, 7, 8, 30, 400):
+        append_turn(directory, today - timedelta(days=age), {"reply": str(age)})
+    finish(ctx)
+    left = sorted((today - datetime.strptime(path.name[6:16], "%Y-%m-%d").date()).days for path in directory.iterdir())
+    assert left == kept
+    for age in (8, 30, 400):
+        append_turn(directory, today - timedelta(days=age), {"reply": str(age)})
+    setup(tmp_path, **setting)
+    assert len(list(directory.iterdir())) == len(kept)
+    event = json.loads(hooks.log_path.read_text().splitlines()[-1])
+    assert event["event"] == "judge_prune" and event["keep_days"] == logged
+    assert ("error" in event) == (setting.get("judge_keep_days", 7) not in (1, 7, 30, "keep")
+                                  or setting.get("judge_keep_days") is True)
 
 
 def install_fake_claude(tmp_path, monkeypatch, mode="good"):

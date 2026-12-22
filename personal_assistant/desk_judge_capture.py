@@ -201,8 +201,8 @@ def day_of(name):
     return None
 
 
-def prune_days(path, today):
-    """Prune strictly older UTC days. Return the count and oldest remaining day."""
+def prune_days(path, today, keep_days):
+    """Delete files more than keep_days old, or none when it is None. Return the count and oldest remaining day."""
     count, retained = 0, []
     with _directory(path) as directory:
         for name in os.listdir(directory):
@@ -211,7 +211,7 @@ def prune_days(path, today):
             with suppress(FileNotFoundError):
                 if not stat.S_ISREG(os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode):
                     continue
-                if day < today - timedelta(days=7):
+                if keep_days is not None and (today - day).days > keep_days:
                     os.unlink(name, dir_fd=directory)
                     count += 1
                 else:
@@ -264,15 +264,20 @@ class JudgeCapture:
             first_capture = not registration and today != self.last_capture_day
             if not registration:
                 self.last_capture_day = today
+        setting = self.hooks._desk_setting("judge_keep_days", 7)
+        valid = setting == "keep" or (type(setting) is int and setting >= 1)
+        details = {"keep_days": setting if valid else "keep"}
+        if not valid:  # Deleting cannot be undone, so a setting that makes no sense deletes nothing.
+            details["error"] = "invalid judge_keep_days"
         try:
-            count, oldest = prune_days(self.path, today)
+            count, oldest = prune_days(self.path, today, setting if type(setting) is int and valid else None)
         except FileNotFoundError:
             count, oldest = 0, None
         except Exception as exc:
-            self.hooks.log("judge_prune", count=None, oldest=None, error=type(exc).__name__)
+            self.hooks.log("judge_prune", **dict(details, count=None, oldest=None, error=type(exc).__name__))
             return
         if count or registration or first_capture:
-            self.hooks.log("judge_prune", count=count, oldest=oldest)
+            self.hooks.log("judge_prune", count=count, oldest=oldest, **details)
 
     def capture(self, session_id="", turn_id="", assistant_response=None, conversation_history=None, **_):
         try:

@@ -15,7 +15,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import math
@@ -37,7 +37,7 @@ else:
 from personal_assistant.desk_hooks import _last_turn, _text, _assistant_calls, _tool_results, _desk_recorded
 from personal_assistant.desk_judge_capture import (
     DELIVERY_FIELDS, MASK, ROW_FIELDS, TURN_FORMAT, JudgeCapture, day_of, gives_password, mask_text,
-    prune_days, turn_record,
+    turn_record,
 )
 
 ROUTES = {"codex": ("gpt-6.2-sol", "medium"), "claude": ("claude-sonnet-5-6", "low")}
@@ -534,10 +534,7 @@ def main(argv=None):
         report["codex_list_price_date"] = CODEX_PRICES["date"]
     if report_note:
         report["launcher_warning"] = report_note
-    today = datetime.now(timezone.utc).date()
     if args.turns:
-        pruned, oldest = prune_days(args.turns, today)
-        report["judge_prune"] = {"count": pruned, "oldest": oldest}
         paths = sorted(p for p in args.turns.iterdir()
                        if day_of(p.name) and not p.is_symlink() and p.is_file())
         if args.day or args.blind_export:
@@ -546,11 +543,8 @@ def main(argv=None):
                 parser.error("no captured turns for that day")
         if args.blind_export:
             report["day"] = str(day_of(paths[0].name))
-            report["delete_export_by"] = str(day_of(paths[0].name) + timedelta(days=7))
     else:
         paths = [args.labelled or args.history]
-        if args.blind_export:
-            report["delete_export_by"] = str(today + timedelta(days=7))
 
     samples, errors, unsupported = [], [], 0
     for path in paths:

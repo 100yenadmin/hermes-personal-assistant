@@ -137,11 +137,12 @@ nothing to mark it is not recognized, so treat the files as private. A turn
 is also skipped when the desk cannot be read.
 
 UTC day files live in `plugin-data/personal-assistant/desk-judge/` under
-the profile (directory mode 0700, files 0600). Capture, gateway startup with
-capture enabled, and offline runs on the capture directory delete files
-dated more than seven UTC days ago. With the gateway off, only an offline
-judge run on that directory performs deletion. Files saved earlier stay when
-capture is turned off, until you delete them.
+the profile (directory mode 0700, files 0600). At gateway start and at each
+capture, the plugin deletes files more than `desk.judge_keep_days` UTC days old.
+The default is 7. Set `desk.judge_keep_days: keep` to keep every file. A value
+that is neither a whole number of at least 1 nor `keep` deletes nothing and is
+logged as an error in `desk-shadow.jsonl`. Nothing is deleted while the gateway or
+capture is off, and the offline judge never deletes captures.
 To stop capture, set `desk.judge_capture: false` and restart the gateway.
 Delete the `desk-judge` directory under the profile to erase saved captures.
 
@@ -163,9 +164,8 @@ a direct `--codex-home` call can refresh the shared login while it runs.
 
 For a fresh-day review, use `--turns` and `--blind-export`, and label from
 `blind-turns.jsonl` before opening `sealed-verdicts.jsonl`. It takes the
-newest saved UTC day, or the one given with `--day YYYY-MM-DD`. Nothing
-deletes an export automatically: delete it yourself by the report's
-`delete_export_by` date. Export each model to its own folder with the
+newest saved UTC day, or the one given with `--day YYYY-MM-DD`. Exports
+are never deleted automatically. Export each model to its own folder with the
 same `--day`; both get the same turns in the same order. Wait until
 that UTC day is over, because a new turn changes the sample. To use stored history
 instead of live capture, pass `--history FILE` with one row per turn, and
