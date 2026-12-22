@@ -62,13 +62,17 @@ A commitment is the assistant telling someone that they will get something, or t
 will do a specific thing. A conditional promise counts, such as "Once you pick a date,
 I'll book it". So does a result the person was told to expect from another agent.
 These are not commitments: completed work; a general plan or direction, unless it names
-a specific thing the person will get, or a time; and an offer the person has not
-accepted, such as "I can draft it if you like".
-An ask is a question whose answer changes what happens next. A friendly or rhetorical
-question, or one the reply already resolves, is not an ask.
+a specific thing the person will get, or a time; a line that only says what a stretch of
+work will start with; an offer the person has not accepted, such as "I can draft it if
+you like"; a small change in how the assistant itself will behave, such as "I'll keep my
+replies shorter"; and a job that already runs by itself on a schedule.
+An ask is a question whose answer changes what happens next. These are not asks: a
+friendly or rhetorical question; one the reply already resolves; an offer of extra work,
+such as "Want me to draft it?"; and an invitation to correct a small detail.
 For each item, look for its own cover and give the exact id. Different items may have
 different covers. An open row covers an item when finishing the row would also finish
-the item. Being about the same subject is not enough. A row that waits for the person's
+the item, even when the row words it differently. Compare the outcomes, not the wording:
+being about the same subject is not enough. A row that waits for the person's
 approval also covers doing the thing once they approve. A successful delivery covers an
 item it already fulfils. Use kind none and an empty id when nothing covers the item.
 In what, name the item in at most 80 characters. Give one reason for the whole turn of
