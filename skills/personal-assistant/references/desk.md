@@ -124,20 +124,38 @@ rows, and successful deliveries (up to 300 characters of each message).
 A Boolean records whether a desk write succeeded so the offline runner can
 replay the promise and ask rules. Capture skips child and `[SILENT]` turns
 and leaves out the user's message. Hermes redaction, when available, and
-local masks cover credentials, bearer tokens, private keys, long tokens,
-URL credentials and nearby sign-in or verification codes before saving.
+local masks run before saving. They cover private keys, known key formats,
+long tokens, authorization headers, cookies, URL credentials, card numbers,
+any lone six-digit number, and anything that looks like a code or password
+within 48 characters of a word such as `code`, `PIN`, `login` or `password`
+in English, Thai, Japanese and Korean. Ordinary numbers near those words are
+hidden too. A secret written as a plain word with nothing to mark it is not
+recognized, so treat the files as private.
 
 UTC day files live in `plugin-data/personal-assistant/desk-judge/` under
 the profile (directory mode 0700, files 0600). Capture, gateway startup with
 capture enabled, and offline runs on the capture directory delete files
-dated more than seven UTC days ago. Nothing is deleted automatically while
-the gateway is off unless you run the offline judge on that directory.
+dated more than seven UTC days ago. With the gateway off, only an offline
+judge run on that directory performs deletion.
 To stop capture, set `desk.judge_capture: false` and restart the gateway.
 Delete the `desk-judge` directory under the profile to erase saved captures.
 
-Run the repo-only `tools/desk_judge.py` offline with a dedicated clean
-`--codex-home` containing only the Codex login. For a fresh-day review,
-use `--turns` and `--blind-export`, and label from `blind-turns.jsonl`
-before opening `sealed-verdicts.jsonl`. If the labelled run misses the
-pass bar, give Eva the report's misses before changing the prompt more
-than once. Keep both report files private.
+Run the repo-only `tools/desk_judge.py` with `--judge codex` for gpt-6.2-sol
+at medium or `--judge claude` for claude-sonnet-5-6 at low. Both use the same
+prompt and run up to four turns at once. Set `--jobs 1` for serial runs.
+Use `--labelled FILE` for scoring or `--turns DIR` for captured turns.
+Save scores with `--json` and compare two reports with
+`--compare REPORT_A REPORT_B`. Use `--verdicts FILE` for JSON Lines.
+
+For Codex, `--codex-home DIR` selects an existing login home. The tool links
+only its `auth.json` into a temporary home. If a launcher sets its own
+login home, use `--codex-cmd '<launcher> -- tools/clean_codex.sh'` from the
+repo root so isolation happens inside the launcher process. The tool removes
+the temporary directory after the call. Prefer a launcher that leases a login:
+a direct `--codex-home` call can refresh the shared login while it runs.
+
+For a fresh-day review, use `--turns` and `--blind-export`, and label from
+`blind-turns.jsonl` before opening `sealed-verdicts.jsonl`. If the labelled
+run misses the pass bar, give Eva the report's misses before changing the
+prompt more than once. Keep the files private. The repo's
+`docs/desk-judge-format.md` describes the versioned turn and verdict records.

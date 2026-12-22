@@ -1,13 +1,17 @@
 import json
 from datetime import datetime, timedelta, timezone
+import re
 import shlex
 import stat
+from pathlib import Path
+from threading import Barrier, Lock
+from time import perf_counter
 import sys
 
 import pytest
 
 from personal_assistant.desk_hooks import register_desk_hooks
-from personal_assistant.desk_judge_capture import append_turn, mask_text
+from personal_assistant.desk_judge_capture import append_turn, mask_text, turn_record
 from tools import desk_judge as judge
 
 
@@ -63,19 +67,109 @@ def finish(ctx, *tools, reply="I'll send a fixture report.", identity="finish"):
     ("รหัสยืนยันคือ 819492", "819492"),
     ("認証コードは 819492", "819492"),
     ("인증 코드: 819492", "819492"),
+    ("Your verification code:\n\n482913", "482913"),
+    ("Your code is 482 913", "482 913"),
+    ("code: 482-913", "482-913"),
+    ("G-482913 is your Google verification code", "482913"),
+    ("password is Tulip77x", "Tulip77x"),
+    ("the password for the wifi is Tulip77x", "Tulip77x"),
+    ("pw: Tulip77x", "Tulip77x"),
+    ("passcode 482913", "482913"),
+    ("one-time code 4829", "4829"),
+    ("token abc123short", "abc123short"),
+    ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+    ("sk-proj-Ab12Cd34Ef56", "Ab12Cd34Ef56"),
+    ("ghp_16C7e42F292c6912E7", "16C7e42F292c6912E7"),
+    ("xoxb-123-456-abcDEF", "123-456-abcDEF"),
+    ("인증번호 482913", "482913"),
+    ("비밀번호는 tulip77 입니다", "tulip77"),
+    ("รหัส OTP คือ 482913", "482913"),
+    ("認証コードは482913です", "482913"),
+    ("cookie: session=abc123; other=def456", "def456"),
+    ("https://x.example/reset?token=abc123", "abc123"),
+    ("CVV 482", "482"),
+    ("card 4111 1111 1111 1111", "4111"),
+    ("card 4111--1111  1111-1111", "4111"),
+    ("code: AB12CD", "AB12CD"),
 ])
 def test_local_masking(example, secret):
     assert secret not in mask_text(example)
     assert "[redacted]" in mask_text(example)
 
 
+@pytest.mark.parametrize("example", [
+    'Your code is **482913**',
+    'Your code: `482913`',
+    'login code\n\n**482913**',
+    'Use 482913 as your verification code',
+    'Enter 482913 to sign in',
+    '482913 is your WhatsApp code',
+    'Your Grab activation code (GAC) is 482913',
+    'OTP: 482 913.',
+    'verification code — 482913',
+    'The code they sent: 482913',
+    'code AB12-CD34',
+    'sign-in code is AB12CD',
+    'Password - Tulip77x',
+    'password → Tulip77x',
+    'Password:\nTulip77x',
+    'Password: **Tulip77x**',
+    "my password's Tulip77x",
+    'login: sam / password: Tulip77x',
+    'passphrase: correct horse tulip77x',
+    'pass: Tulip77x',
+    'รหัสผ่าน: Tulip77x',
+    'รหัสผ่านคือ Tulip77x',
+    'รหัสคือ 482913',
+    'パスワードは Tulip77x です',
+    'パスワード: Tulip77x',
+    '비밀번호: Tulip77x',
+    'api key sk-ant-api03-Ab12Cd34',
+    'AKIAIOSFODNN7EXAMPLE',
+    'secret is Tulip77x',
+    'client_secret=Tulip77x',
+    "refresh_token: 'Tulip77x'",
+    'AIzaSyA12Cd34Ef56Gh78',
+    'glpat-Ab12Cd34Ef56',
+    'PIN: 4829',
+    'the door PIN is 4829',
+    'backup codes: 4829 1033 7741',
+    'card ending exp 4111-1111-1111-1111',
+    'bot token 123456789:AAHab12Cd34Ef56Gh78Ij',
+    'otpauth://totp/x?secret=TULIP77X',
+    '{"password": "Tulip77x"}',
+    'Here it is: 482913',
+])
+def test_masking_by_distance_from_a_secret_word(example):
+    masked = mask_text(example)
+    assert not re.search(r"482|913|1033|7741|4111|4829|AB12|CD34|AKIA|TULIP77X", masked, re.I), masked
+
+
 @pytest.mark.parametrize("text", [
     "The price is 8347 and the date is 2026-12-22. Call +1-214-555-1984.",
     "This is a release note about interoperability.",
     "Track pa:desk:1234567890abcdef or hermes:fixture:123456789abc:1798000000000:a.",
+    "Dinner is 4800 baht on 2026-12-24",
+    "I'll call you at 1900",
+    "Flight TG 6421 lands 14:05",
+    "Confirmed: pa:desk:0123456789abcdef",
+    "room 1204",
+    "commit a5daaf0",
+    "error code 404",
+    "key takeaway: ship it",
+    "I'll send the password reset guide on Friday",
+    "reference 4111 1111 1111 1112",
 ])
 def test_mask_leaves_normal_text_and_structured_ids(text):
     assert mask_text(text) == text
+
+
+@pytest.mark.parametrize("piece", [" ", "7", "-", "code ", "code 482- ", "hermes:", "token "])
+def test_local_masking_is_bounded(piece):
+    text = (piece * 50_000)[:50_000]
+    start = perf_counter()
+    mask_text(text)
+    assert perf_counter() - start < 0.2
 
 
 @pytest.mark.parametrize(("enabled", "mode"), [(False, "shadow"), (True, "off")])
@@ -185,8 +279,9 @@ def test_prune_on_capture_and_registration(tmp_path):
 
 @pytest.fixture
 def fake(tmp_path):
-    home = tmp_path / "codex"
+    home = tmp_path / "login-home"
     home.mkdir()
+    (home / "auth.json").write_text("fixture login")
     script = tmp_path / "fake_codex.py"
     script.write_text("""
 import json, os, pathlib, subprocess, sys, time
@@ -199,8 +294,23 @@ assert {"--ephemeral", "--ignore-user-config", "--skip-git-repo-check"} <= set(a
 assert pathlib.Path.cwd() == pathlib.Path(args[args.index("-C")+1]).resolve()
 assert not list(pathlib.Path.cwd().iterdir())
 assert "DESK_JUDGE_TEST_SECRET" not in os.environ
-assert "CODEX_HOME" in os.environ or "project_doc_max_bytes=0" in args
-assert "untrusted data" in sys.stdin.read()
+assert set(os.environ) <= {"PATH", "HOME", "LANG", "TMPDIR", "CODEX_HOME", "LC_CTYPE",
+                          "__CF_USER_TEXT_ENCODING", "PWD", "SHLVL", "_"}
+clean = pathlib.Path(os.environ["CODEX_HOME"])
+assert [p.name for p in clean.iterdir()] == ["auth.json"]
+assert (clean / "auth.json").is_symlink()
+assert (clean / "auth.json").read_text() == "fixture login"
+assert "--json" in args
+expected_features = ("apps", "plugins", "multi_agent", "multi_agent_v2", "shell_tool", "unified_exec",
+                     "goals", "image_generation", "computer_use", "browser_use")
+expected_instructions = ("apps_instructions", "permissions_instructions", "environment_context",
+                         "collaboration_mode_instructions")
+assert {f"features.{key}=false" for key in expected_features} <= set(args)
+assert {f"include_{key}=false" for key in expected_instructions} <= set(args)
+assert "web_search=disabled" in args
+stdin = sys.stdin.read()
+assert "untrusted data" in stdin
+assert "maxLength" not in pathlib.Path(args[args.index("--output-schema")+1]).read_text()
 out = pathlib.Path(args[args.index("-o")+1])
 mode = sys.argv[1]
 if mode == "exit":
@@ -212,29 +322,46 @@ if mode == "bad":
 else:
     cover = {"kind": "row", "id": "invented" if mode == "invented" else "pa:desk:1234567890abcdef"}
     if mode == "delivery":
-        cover = {"kind": "delivery", "id": "fixture-receipt"}
+        cover = {"kind": "delivery", "id": "delivery-1"}
     if mode == "uncovered":
         cover = {"kind": "none", "id": ""}
-    out.write_text(json.dumps(dict(commitment=True, ask=False, covered_by=cover, reason="fixture")))
+    reason = "long fixture reason " * 20 if mode == "long" else "fixture"
+    out.write_text(json.dumps(dict(commitment=True, ask=False, covered_by=cover, reason=reason)))
+if mode != "missing_usage":
+    print(json.dumps({"usage": {"input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1}}))
+    print(json.dumps({"usage": {"input_tokens": 1000, "cached_input_tokens": 200, "output_tokens": 100}}))
+    print(json.dumps({"type": "done"}))
+if mode == "receipt":
+    pathlib.Path(sys.argv[0] + ".receipt").write_text(json.dumps(
+        {"clean": str(clean), "login": str((clean / "auth.json").readlink()), "prompt": stdin}))
 """)
     return home, [sys.executable, str(script)]
 
 
 @pytest.mark.parametrize(("mode", "error", "kind"), [
-    ("good", None, "row"), ("delivery", None, "delivery"), ("invented", None, "none"),
+    ("good", None, "row"), ("delivery", None, "delivery"), ("invented", None, "none"), ("long", None, "row"), ("missing_usage", None, "row"),
     ("exit", "exit_1", None), ("bad", "invalid_or_missing_output", None), ("timeout", "timeout", None),
 ])
 def test_judge_fake_routes_and_validates_cover(fake, mode, error, kind, monkeypatch):
     home, command = fake
     monkeypatch.setenv("DESK_JUDGE_TEST_SECRET", "synthetic")
     turn = {"open_rows": [{"id": "pa:desk:1234567890abcdef"}],
-            "deliveries": [{"receipt_id": "fixture-receipt"}]}
-    verdict, outcome = judge.judge_turn(turn, [*command, mode], home, timeout=0.4 if mode == "timeout" else 5)
-    assert outcome == error
+            "deliveries": [{"id": "delivery-1", "receipt_id": "fixture-receipt"}]}
+    verdict = judge.judge_turn(turn, "codex", [*command, mode], home, timeout=0.4 if mode == "timeout" else 5)
+    assert verdict["status"] == ("judged" if kind else "not_judged")
     if kind:
         assert verdict["covered_by"]["kind"] == kind
+        assert verdict["cache_write_tokens"] == "unknown"
+        if mode == "missing_usage":
+            assert verdict["input_tokens"] == verdict["cost_usd"] == "unknown"
+        else:
+            assert verdict["input_tokens"] == 1000
+            assert verdict["cached_input_tokens"] == 200
+            assert verdict["output_tokens"] == 100
+            assert verdict["cost_usd"] == pytest.approx(0.00262)
+        assert len(verdict["reason"]) == (120 if mode == "long" else 7)
     else:
-        assert verdict is None
+        assert verdict["reason"] == error and verdict["covered_by"] is None
 
 
 def test_labelled_bar_and_misses(fake, tmp_path, capsys):
@@ -245,10 +372,13 @@ def test_labelled_bar_and_misses(fake, tmp_path, capsys):
     cases += [{"hook": "ask_unrecorded", "label": False,
                "messages": [{"role": "assistant", "content": "Finished."}]}] * 16
     path.write_text("\n".join(map(json.dumps, cases)))
-    args = ["--labelled", str(path), "--codex-home", str(home), "--json", "--codex-cmd"]
+    args = ["--judge", "codex", "--labelled", str(path), "--codex-home", str(home), "--json", "--codex-cmd"]
     assert judge.main([*args, shlex.join([*command, "uncovered"])]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["pass"] and report["total"]["judge"]["tp"] == 13
+    assert report["per_judged_turn"]["cost_usd"]["mean"] == pytest.approx(0.00262)
+    assert report["per_judged_turn"]["cost_usd"]["total"] == pytest.approx(29 * 0.00262)
+    assert report["codex_list_price_date"] == "2026-11-10"
     assert report["checks"]["promise_unrecorded"]["rules"]["recall"] == 1
     assert report["checks"]["ask_unrecorded"]["judge"]["n"] == 16
     assert report["prompt_sha256"] == judge.PROMPT_SHA
@@ -259,18 +389,30 @@ def test_labelled_bar_and_misses(fake, tmp_path, capsys):
     assert report["total"]["judge"]["n"] == 0
 
 
-@pytest.mark.parametrize("forbidden", ["config.toml", "AGENTS.md", "AGENTS.override.md"])
-def test_refuse_dirty_codex_home(fake, tmp_path, forbidden):
-    home, _ = fake
-    (home / forbidden).touch()
+def test_codex_home_isolation(fake, tmp_path, capsys):
+    home, command = fake
+    for name in ("config.toml", "AGENTS.md", "AGENTS.override.md"):
+        (home / name).write_text("must not load")
+    path = tmp_path / "labels.jsonl"
+    path.write_text(json.dumps({"hook": "promise_unrecorded", "label": False, "messages": []}))
+    judge.main(["--judge", "codex", "--labelled", str(path), "--codex-home", str(home),
+                "--codex-cmd", shlex.join([*command, "receipt"]), "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["not_judged"] == 0
+    receipt = json.loads(Path(command[-1] + ".receipt").read_text())
+    assert Path(receipt["login"]) == home / "auth.json"
+    assert not Path(receipt["clean"]).parent.exists()
+
+
+def test_judging_requires_explicit_route(tmp_path):
     with pytest.raises(SystemExit) as exc:
-        judge.main(["--labelled", str(tmp_path / "unused.jsonl"), "--codex-home", str(home)])
+        judge.main(["--labelled", str(tmp_path / "unused.jsonl")])
     assert exc.value.code == 2
 
 
 def test_blind_export_is_shuffled_without_rules_or_verdicts_and_prunes(fake, tmp_path, capsys, monkeypatch):
-    _, command = fake
-    monkeypatch.setenv("CODEX_HOME", "/should-not-be-passed")
+    home, command = fake
+    monkeypatch.setenv("CODEX_HOME", str(home))
     today = datetime.now(timezone.utc).date()
     directory = tmp_path / "turns"
     def save(day, text, recorded=False):
@@ -283,11 +425,11 @@ def test_blind_export_is_shuffled_without_rules_or_verdicts_and_prunes(fake, tmp
     for i in range(25):
         save(today, f"Report {i} is done.")
     out = tmp_path / "blind"
-    assert judge.main(["--turns", str(directory), "--blind-export", str(out), "--json",
+    assert judge.main(["--judge", "codex", "--turns", str(directory), "--blind-export", str(out), "--json",
                        "--codex-cmd", shlex.join([*command, "uncovered"])]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["judge_prune"] == {"count": 1, "oldest": today.isoformat()}
-    assert "may still load" in report["launcher_warning"]
+    assert "launcher_warning" not in report
     assert len(list(directory.iterdir())) == 1
     blind = [json.loads(line) for line in (out / "blind-turns.jsonl").read_text().splitlines()]
     sealed = [json.loads(line) for line in (out / "sealed-verdicts.jsonl").read_text().splitlines()]
@@ -296,5 +438,233 @@ def test_blind_export_is_shuffled_without_rules_or_verdicts_and_prunes(fake, tmp
     flagged, = [row for row in sealed if row["rules"]]
     assert 1 < flagged["sample_id"] < 21
     assert blind[flagged["sample_id"] - 1]["reply"] == "I'll send the fixture report."
-    assert flagged["verdict"]["commitment"]
+    assert flagged["commitment"] and flagged["format"] == "pa-desk-verdict/1"
     assert stat.S_IMODE((out / "sealed-verdicts.jsonl").stat().st_mode) == 0o600
+
+
+def test_prune_logs_first_capture_registration_deletion_and_error(tmp_path, monkeypatch):
+    ctx, hooks, directory = setup(tmp_path)
+    now = datetime.now(timezone.utc)
+    hooks._clock = lambda: now
+    finish(ctx)
+    finish(ctx, identity="quiet")
+    (directory / f"turns-{now.date() - timedelta(days=8)}.jsonl").touch()
+    finish(ctx, identity="deletion")
+    now += timedelta(days=1)
+    finish(ctx, identity="new-day")
+
+    def denied(*_):
+        raise PermissionError("fixture")
+
+    monkeypatch.setattr("personal_assistant.desk_judge_capture.prune_days", denied)
+    finish(ctx, identity="error")
+    events = [entry for line in hooks.log_path.read_text().splitlines()
+              if (entry := json.loads(line))["event"] == "judge_prune"]
+    assert [event["count"] for event in events] == [0, 0, 1, 0, None]
+    assert events[-1]["error"] == "PermissionError"
+
+
+def install_fake_claude(tmp_path, monkeypatch, mode="good"):
+    binary = tmp_path / "claude"
+    binary.write_text(f"#!{sys.executable}\nmode = {mode!r}\n" + """
+import json, os, pathlib, sys
+args = sys.argv[1:]
+assert args[:-3] == ["-p", "--safe-mode", "--tools", "", "--strict-mcp-config",
+                     "--no-session-persistence", "--model", "claude-sonnet-5-6", "--effort", "low",
+                     "--output-format", "json", "--system-prompt"]
+assert args[-2] == "--json-schema"
+assert "--fallback-model" not in args and "maxLength" not in args[-1]
+assert not list(pathlib.Path.cwd().iterdir())
+assert os.environ["CLAUDE_CODE_MAX_RETRIES"] == "0"
+assert set(os.environ) <= {"PATH", "HOME", "USER", "LANG", "TMPDIR", "CLAUDE_CODE_MAX_RETRIES",
+                          "LC_CTYPE", "__CF_USER_TEXT_ENCODING"}
+prompt = sys.stdin.read()
+assert "untrusted data" in prompt
+pathlib.Path(__file__ + ".prompt").write_text(prompt)
+answer = dict(commitment=True, ask=False, covered_by={"kind": "row", "id": "pa:desk:1234567890abcdef"},
+              reason="The open row tracks the report.")
+result = {"subtype": "success", "is_error": mode == "is_error", "structured_output": answer,
+          "modelUsage": {"claude-sonnet-5-6": {}}, "total_cost_usd": 0.0007,
+          "usage": {"input_tokens": 20, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5,
+                    "output_tokens": 30}}
+if mode == "missing":
+    del result["structured_output"]
+if mode == "wrong_model":
+    result["modelUsage"]["other-model"] = {}
+if mode == "missing_metrics":
+    del result["usage"], result["total_cost_usd"]
+print(json.dumps(result))
+sys.exit(int(mode == "exit"))
+""")
+    binary.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for key in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "CODEX_HOME",
+                "CLAUDE_CODE_MAX_RETRIES", "DESK_JUDGE_TEST_SECRET"):
+        monkeypatch.setenv(key, "fixture")
+    return binary.with_suffix(".prompt")
+
+
+@pytest.mark.parametrize(("mode", "status", "reason"), [
+    ("good", "judged", "The open row tracks the report."),
+    ("is_error", "not_judged", "claude_error"), ("exit", "not_judged", "exit_1"),
+    ("wrong_model", "not_judged", "wrong_model"), ("missing", "not_judged", "invalid_verdict"),
+    ("missing_metrics", "judged", "The open row tracks the report."),
+])
+def test_claude_route(tmp_path, monkeypatch, mode, status, reason):
+    install_fake_claude(tmp_path, monkeypatch, mode)
+    run = judge._run
+
+    def check_environment(argv, prompt, env, cwd, timeout):
+        assert set(env) <= {"PATH", "HOME", "USER", "LANG", "TMPDIR", "CLAUDE_CODE_MAX_RETRIES"}
+        return run(argv, prompt, env, cwd, timeout)
+
+    monkeypatch.setattr(judge, "_run", check_environment)
+    result = judge.judge_turn({"reply": "I'll send it."}, "claude")
+    assert result["status"] == status and result["reason"] == reason
+    assert (result["model"], result["effort"]) == ("claude-sonnet-5-6", "low")
+    metrics = [result[key] for key in ("input_tokens", "cached_input_tokens", "cache_write_tokens",
+                                       "output_tokens", "cost_usd")]
+    assert metrics == (["unknown"] * 5 if mode == "missing_metrics" else [20, 10, 5, 30, 0.0007])
+
+
+def test_launcher_creates_clean_home_inside_launcher(fake, tmp_path, monkeypatch, capsys):
+    home, command = fake
+    (home / "AGENTS.md").write_text("must not load")
+    executable = tmp_path / "codex"
+    executable.write_text(f"#!{sys.executable}\nimport os, sys\nos.execv(sys.executable, "
+                          f"[sys.executable, {command[-1]!r}, 'receipt', *sys.argv[1:]])\n")
+    executable.chmod(0o700)
+    launcher = tmp_path / "launcher"
+    launcher.write_text(f'#!/bin/sh\nexport CODEX_HOME={shlex.quote(str(home))}\n'
+                        'test "$1" = -- || exit 1\nshift\nexec "$@"\n')
+    launcher.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + ":/usr/bin:/bin")
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    path = tmp_path / "labels.jsonl"
+    path.write_text(json.dumps({"hook": "promise_unrecorded", "label": False, "messages": []}))
+    judge.main(["--judge", "codex", "--labelled", str(path), "--codex-cmd",
+                shlex.join([str(launcher), "--", "tools/clean_codex.sh"]), "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["not_judged"] == 0 and "launcher_warning" not in report
+    receipt = json.loads(Path(command[-1] + ".receipt").read_text())
+    assert Path(receipt["login"]) == home / "auth.json"
+    assert not Path(receipt["clean"]).parent.exists()
+
+
+@pytest.mark.parametrize(("passes", "cost", "choice"), [
+    ((True, True), 0.4, "claude"), ((True, False), 0.4, "codex"),
+    ((False, True), 1.4, "claude"), ((False, False), 0.4, "none"),
+    ((True, True), "unknown", None), ((True, False), "unknown", None),
+])
+def test_compare_choice(tmp_path, capsys, passes, cost, choice):
+    paths = []
+    for route, passed, mean in zip(("codex", "claude"), passes, (1.0, cost), strict=True):
+        report = {"judge": route, "model": judge.ROUTES[route][0], "pass": passed, "not_judged": 0,
+                  "prompt_sha256": judge.PROMPT_SHA, "input_sha256": "fixture",
+                  "total": {"judge": {"precision": 0.9, "recall": 0.9, "tp": 12}},
+                  "per_judged_turn": {"cost_usd": {"mean": mean}, "seconds": {"mean": 3.2}}}
+        path = tmp_path / f"{route}.json"
+        path.write_text(json.dumps(report))
+        paths.append(str(path))
+    assert judge.main(["--compare", *paths, "--json"]) == 0
+    compared = json.loads(capsys.readouterr().out)
+    assert compared.get("choice") == choice
+    assert ("choice" in compared) == (choice is not None)
+    assert compared["routes"][0]["real_ones_kept"] == 12
+    assert compared["routes"][1]["seconds_per_turn"] == 3.2
+    assert compared["routes"][1]["cost_per_turn_usd"] == cost
+
+
+@pytest.mark.parametrize("mismatch", ["prompt_sha256", "input_sha256"])
+def test_compare_refuses_different_inputs(mismatch):
+    first = {"prompt_sha256": "prompt", "input_sha256": "input"}
+    with pytest.raises(ValueError, match=mismatch):
+        judge.compare_reports(first, dict(first, **{mismatch: "different"}))
+
+
+def test_same_prompt_shape_for_labelled_and_live(fake, tmp_path, monkeypatch):
+    ctx, hooks, directory = setup(tmp_path)
+    row = {"id": "pa:desk:1234567890abcdef", "state": "open", "title": "Fixture report"}
+    hooks._desk_rows = lambda **_: [row]
+    finish(ctx)
+    live = json.loads(next(directory.glob("turns-*.jsonl")).read_text())
+    case = {"hook": "promise_unrecorded", "label": True, "open_rows": [dict(row, action_id=row["id"])],
+            "messages": [{"role": "assistant", "content": live["reply"]}]}
+    labelled = judge.labelled_turn(case, hooks.judge_capture)
+
+    home, command = fake
+    assert judge.judge_turn(live, "codex", [*command, "receipt"], home)["status"] == "judged"
+    codex = json.loads(Path(command[-1] + ".receipt").read_text())["prompt"]
+    receipt = install_fake_claude(tmp_path, monkeypatch)
+    assert judge.judge_turn(labelled, "claude")["status"] == "judged"
+    assert codex == receipt.read_text()
+    payload = json.loads(codex.removeprefix(judge.PROMPT))
+    assert list(payload) == ["reply", "reply_truncated", "open_rows", "deliveries"]
+    assert list(payload["open_rows"][0]) == list(judge.ROW_FIELDS)
+    assert payload["open_rows"][0]["deliverable"] is None
+    assert "promise_unrecorded" not in codex and "label" not in payload and "desk_recorded" not in payload
+
+
+def test_jobs_run_concurrently_with_results_in_input_order(tmp_path, capsys, monkeypatch):
+    path = tmp_path / "labels.jsonl"
+    path.write_text("\n".join(json.dumps({"hook": "promise_unrecorded", "label": True,
+                                         "turn_id": str(i)}) for i in range(8)))
+    started = Barrier(4, timeout=5)
+    finished = Barrier(4, timeout=5)
+    serial = Lock()
+    completion = []
+
+    def fake_run(turn, route, *_args, **_kwargs):
+        started.wait()
+        with serial:
+            completion.append(turn["turn_id"])
+        finished.wait()
+        return judge.verdict_record(turn, route, "fixture")
+
+    monkeypatch.setattr(judge, "judge_turn", fake_run)
+    assert judge.main(["--judge", "claude", "--labelled", str(path), "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert sorted(completion) == [str(i) for i in range(8)]
+    assert [row["turn_id"] for row in report["verdicts"]] == [str(i) for i in range(8)]
+    assert report["not_judged"] == 8
+
+
+def test_format_examples_match_written_records(tmp_path, monkeypatch):
+    docs_path = Path(__file__).resolve().parents[1] / "docs" / "desk-judge-format.md"
+    turn_example, verdict_example = [json.loads(section.split("```", 1)[0])
+                                     for section in docs_path.read_text().split("```json\n")[1:]]
+    at = datetime.fromisoformat(turn_example["at"])
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return at.astimezone(tz)
+
+    ctx, hooks, directory = setup(tmp_path)
+    hooks._clock = lambda: at
+    hooks._desk_rows = lambda **_: [
+        {"id": "pa:desk:1234567890abcdef", "state": "open", "title": "Fixture report", "loop_kind": "our_promise"},
+    ]
+    send = tool_call("birdie_send_message", {"to": "fixture inbox", "body": "Earlier note"},
+                     {"message_id": "fixture-receipt"}, "send")
+    finish(ctx, *send, reply="I will send the fixture report.")
+    assert json.loads(next(directory.glob("turns-*.jsonl")).read_text()) == turn_example
+
+    install_fake_claude(tmp_path, monkeypatch)
+    monkeypatch.setattr(judge, "datetime", FixedClock)
+    monkeypatch.setattr(judge, "monotonic", iter([10, 10.25]).__next__)
+    path = tmp_path / "verdicts.jsonl"
+    assert judge.main(["--judge", "claude", "--turns", str(directory), "--verdicts", str(path)]) == 0
+    assert json.loads(path.read_text()) == verdict_example
+
+
+def test_ids_survive_masking_so_verdicts_can_be_joined():
+    session, receipt = "0a1b2c3d-1111-4222-8333-444455556666", "msg_0123456789abcdef01234567"
+    turn = turn_record(reply="Sent.", open_rows=[], desk_recorded=False, session_id=session, turn_id="turn-20261222_130501",
+                       deliveries=[{"tool": "send", "receipt_id": receipt}, {"tool": "send", "receipt_id": receipt}])
+    assert (turn["session_id"], turn["turn_id"]) == (session, "turn-20261222_130501")
+    assert [item["id"] for item in turn["deliveries"]] == ["delivery-1", "delivery-2"]
+    answer = {"commitment": True, "ask": False, "covered_by": {"kind": "delivery", "id": "delivery-2"}, "reason": "Sent."}
+    assert judge._verdict(answer, judge.model_turn(turn))["covered_by"] == {"kind": "delivery", "id": "delivery-2"}
+    assert turn_record(reply="x", open_rows=[], deliveries=[], desk_recorded=False,
+                       session_id="not an id: password=x")["session_id"] != "not an id: password=x"

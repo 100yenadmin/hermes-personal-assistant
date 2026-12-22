@@ -1081,6 +1081,6 @@ def register_desk_hooks(ctx: Any, root: Path, get_config: Callable[[str, Any], A
         from .desk_judge_capture import JudgeCapture
 
         hooks.judge_capture = JudgeCapture(hooks, ctx)
-        hooks.judge_capture.prune()
+        hooks.judge_capture.prune(registration=True)
         ctx.register_hook("post_llm_call", hooks.judge_capture.capture)
     return hooks
