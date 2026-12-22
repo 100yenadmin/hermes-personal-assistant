@@ -12,7 +12,8 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from contextlib import suppress
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -33,7 +34,8 @@ else:
 
 from personal_assistant.desk_hooks import _last_turn, _text, _assistant_calls, _tool_results, _desk_recorded
 from personal_assistant.desk_judge_capture import (
-    DAY_FILE, DELIVERY_FIELDS, MASK, ROW_FIELDS, TURN_FORMAT, JudgeCapture, mask_record, prune_days, turn_record,
+    DELIVERY_FIELDS, MASK, ROW_FIELDS, TURN_FORMAT, JudgeCapture, day_of, gives_password, mask_text,
+    prune_days, turn_record,
 )
 
 ROUTES = {"codex": ("gpt-6.2-sol", "medium"), "claude": ("claude-sonnet-5-6", "low")}
@@ -105,7 +107,7 @@ def _verdict(answer, turn):
     }[kind]
     if not identity or MASK in identity or candidates.count(identity) != 1:
         cover = {"kind": "none", "id": ""}
-    return dict(answer, covered_by=cover, reason=mask_record(answer["reason"], None)[:120])
+    return dict(answer, covered_by=cover, reason=mask_text(answer["reason"])[:120])
 
 
 def _nonnegative(value):
@@ -117,6 +119,14 @@ def _usage(data, fields):
     return {key: value if type(value := usage.get(field)) is int and value >= 0 else UNKNOWN
             for key, field in zip(("input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens"),
                                   fields, strict=True)}
+
+
+def _codex_failed(stdout):
+    for line in stdout.splitlines():
+        with suppress(ValueError, AttributeError):
+            if json.loads(line).get("type") in ("turn.failed", "error"):
+                return True
+    return False
 
 
 def _codex_usage(stdout):
@@ -241,6 +251,8 @@ def judge_turn(turn, route, command=None, home=None, *, launcher=False, timeout=
                 argv = _codex_argv(command, home, launcher, env, root, cwd, schema, output)
                 stdout, error = _run(argv, prompt, env, cwd, timeout)
                 metrics = _codex_usage(stdout)
+                if error is None and _codex_failed(stdout):
+                    error = "turn_failed"
                 if error is None:
                     answer = json.loads(output.read_text(encoding="utf-8"))
             else:
@@ -275,13 +287,16 @@ def labelled_turn(row, capture):
     return turn_record(
         at=row.get("at"), session_id=row.get("session_id"), turn_id=row.get("turn_id"), source=row.get("source"),
         reply=reply, open_rows=rows, deliveries=capture.deliveries(calls, results),
-        desk_recorded=_desk_recorded(calls, results),
-    )
+        desk_recorded=_desk_recorded(messages),
+    ), reply
+
 
 def entries(path, labelled):
     capture = JudgeCapture(replay.DeskHooks(Path("."), lambda _, default: default), None)
     with path.open("rb") as stream:
         for line_no, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
             try:
                 row = json.loads(line)
                 if labelled and not isinstance(row.get("hook"), str):
@@ -293,12 +308,13 @@ def entries(path, labelled):
                     raise ValueError("invalid label")
                 if not labelled and row.get("format", TURN_FORMAT) != TURN_FORMAT:
                     raise ValueError("unsupported turn format")
-                turn = labelled_turn(row, capture) if labelled else row
+                turn, raw = labelled_turn(row, capture) if labelled else (row, None)
                 if not isinstance(turn.get("reply"), str):
                     raise ValueError("invalid reply")
-                json.dumps(model_turn(turn), allow_nan=False)
+                json.dumps(model_turn(turn), ensure_ascii=False, allow_nan=False).encode()
                 yield line_no, (turn, row["hook"] if labelled else None,
-                                row["label"] if labelled else None, rule_flags(turn)), None
+                                row["label"] if labelled else None, rule_flags(dict(turn, reply=raw) if labelled else turn),
+                                labelled and gives_password(raw)), None
             except (AttributeError, KeyError, TypeError, ValueError):
                 yield line_no, None, "invalid_input"
 
@@ -307,16 +323,19 @@ def count(score, prediction, label):
     score[("tp" if prediction else "fn") if label else ("fp" if prediction else "tn")] += 1
 
 
-def write_jsonl(path, records):
-    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+def private_file(path):
+    return os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8")
+
+
+def write_jsonl(stream, records):
+    with stream:
         for record in records:
             stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
 
 
 def _input_hash(samples, errors, unsupported):
     digest = hashlib.sha256()
-    for _, _, turn, hook, label, _ in samples:
+    for _, _, turn, hook, label, *_ in samples:
         data = (model_turn(turn), turn.get("desk_recorded"), hook, label)
         digest.update((json.dumps(data, ensure_ascii=False, allow_nan=False) + "\n").encode())
     digest.update(json.dumps(([(r["line"], r["reason"]) for r in errors], unsupported)).encode())
@@ -376,6 +395,7 @@ def main(argv=None):
     parser.add_argument("--codex-cmd", type=shlex.split)
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=4)
     parser.add_argument("--blind-export", type=Path)
+    parser.add_argument("--day", type=date.fromisoformat, help="UTC day to export (default: the newest)")
     parser.add_argument("--verdicts", type=Path)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -391,7 +411,7 @@ def main(argv=None):
     if args.blind_export and not args.turns:
         parser.error("--blind-export requires --turns")
     command = args.codex_cmd if args.codex_cmd is not None else ["codex"]
-    home, launcher = None, False
+    home, launcher, report_note = None, False, None
     if args.judge == "codex":
         if not command:
             parser.error("--codex-cmd must name a command")
@@ -402,6 +422,8 @@ def main(argv=None):
             command[-1] = str(CLEAN_CODEX)
         home = args.codex_home or os.environ.get("CODEX_HOME")
         home = Path(home).expanduser().absolute() if home else (None if launcher else Path.home() / ".codex")
+        if args.codex_cmd is not None and not launcher:
+            report_note = "A launcher that sets its own CODEX_HOME may load global instructions. Use tools/clean_codex.sh."
         if not launcher and not (home / "auth.json").is_file():
             parser.error("Codex home must contain auth.json")
     elif args.codex_home is not None or args.codex_cmd is not None:
@@ -411,14 +433,20 @@ def main(argv=None):
               "cost_basis": "List-price equivalents. Both routes run on subscriptions."}
     if args.judge == "codex":
         report["codex_list_price_date"] = CODEX_PRICES["date"]
+    if report_note:
+        report["launcher_warning"] = report_note
     today = datetime.now(timezone.utc).date()
     if args.turns:
         pruned, oldest = prune_days(args.turns, today)
         report["judge_prune"] = {"count": pruned, "oldest": oldest}
         paths = sorted(p for p in args.turns.iterdir()
-                       if DAY_FILE.fullmatch(p.name) and not p.is_symlink() and p.is_file())
+                       if day_of(p.name) and not p.is_symlink() and p.is_file())
         if args.blind_export:
-            paths = [p for p in paths if p.name == f"turns-{today}.jsonl"]
+            paths = [p for p in paths if day_of(p.name) == args.day] if args.day else paths[-1:]
+            if not paths:
+                parser.error("no captured turns for that day")
+            report["day"] = str(day_of(paths[0].name))
+            report["delete_export_by"] = str(day_of(paths[0].name) + timedelta(days=7))
     else:
         paths = [args.labelled]
 
@@ -433,17 +461,21 @@ def main(argv=None):
                 errors.append(dict(verdict_record({}, args.judge, error), file=path.name, line=line_no))
     if args.blind_export:
         rng = random.Random(410)
-        quiet = [sample for sample in samples if not sample[-1]]
-        samples = [sample for sample in samples if sample[-1]] + rng.sample(quiet, min(20, len(quiet)))
+        quiet = [sample for sample in samples if not sample[5]]
+        samples = [sample for sample in samples if sample[5]] + rng.sample(quiet, min(20, len(quiet)))
         rng.shuffle(samples)
         args.blind_export.mkdir(mode=0o700, parents=True, exist_ok=True)
         sealed = args.blind_export / "sealed-verdicts.jsonl"
         blind = args.blind_export / "blind-turns.jsonl"
         if os.path.lexists(sealed) or os.path.lexists(blind):
             parser.error("blind export requires a directory without existing export files")
-        write_jsonl(blind, ({"sample_id": i, **{key: turn[key] for key in
-                     ("at", "reply", "reply_truncated", "open_rows", "deliveries")}}
-                     for i, (_, _, turn, _, _, _) in enumerate(samples, 1)))
+        sealed_file = private_file(sealed)
+        write_jsonl(private_file(blind), ({"sample_id": i, "at": sample[2].get("at"), **model_turn(sample[2])}
+                                          for i, sample in enumerate(samples, 1)))
+    try:
+        verdict_file = private_file(args.verdicts) if args.verdicts else None
+    except OSError as exc:
+        parser.error(f"cannot create the verdict file: {exc}")
 
     report["input_sha256"] = _input_hash(samples, errors, unsupported)
     rules, judges = ({hook: Counter() for hook in CHECKS} for _ in range(2))
@@ -454,7 +486,7 @@ def main(argv=None):
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for i, (sample, result) in enumerate(zip(samples, pool.map(run, samples), strict=True), 1):
-            filename, line_no, _, hook, label, flags = sample
+            filename, line_no, _, hook, label, flags, _ = sample
             result.update(sample_id=i, file=filename, line=line_no, rules=flags)
             if hook is not None:
                 count(rules[hook], hook in flags, label)
@@ -472,9 +504,9 @@ def main(argv=None):
     report["per_judged_turn"] = summarize_calls(results)
     report["not_judged"] = sum(row["status"] == "not_judged" for row in all_results)
     if args.verdicts:
-        write_jsonl(args.verdicts, all_results)
+        write_jsonl(verdict_file, all_results)
     if args.blind_export:
-        write_jsonl(sealed, all_results)
+        write_jsonl(sealed_file, all_results)
         report["sample_size"] = len(samples)
     elif args.labelled:
         total = replay._labelled_metrics(sum(judges.values(), Counter()))
@@ -484,7 +516,10 @@ def main(argv=None):
                                                     for r in results)} for hook in CHECKS}
         report["total"] = {"rules": replay._labelled_metrics(sum(rules.values(), Counter())), "judge": total}
         report["unsupported"] = unsupported
-        report["pass"] = ((total["precision"] or 0) >= 0.85 and (total["recall"] or 0) >= 11 / 13
+        real = total["tp"] + total["fn"]
+        report["sensitive_replies"] = sum(sample[-1] for sample in samples)
+        # The approved set is 29 labels with 13 real ones. A smaller file cannot pass.
+        report["pass"] = (len(results) >= 29 and real >= 13 and (total["precision"] or 0) >= 0.85 and (total["recall"] or 0) >= 11 / 13
                           and total["tp"] >= 11 and report["not_judged"] == 0)
         report["misses"] = [r for r in results if r.get("miss") or r["status"] == "not_judged"]
         report["input_errors"] = errors

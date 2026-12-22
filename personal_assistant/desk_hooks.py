@@ -246,10 +246,11 @@ def _tool_results(turn):
             if m.get("role") == "tool" and m.get("tool_call_id")}
 
 
-def _desk_recorded(calls, results):
-    return any(name == "pa_desk" and args.get("operation") in RECORD_OPS
-               and _json_object(results[call_id][1]).get("ok") is True
-               for _, call_id, name, args in calls if call_id in results)
+def _desk_recorded(turn):
+    recorded = {m["tool_call_id"] for m in turn if m.get("role") == "tool" and m.get("tool_call_id")
+                and _json_object(m.get("content")).get("ok") is True}
+    return any(name == "pa_desk" and args.get("operation") in RECORD_OPS and call_id in recorded
+               for _, call_id, name, args in _assistant_calls(turn))
 
 
 def _without_fences(reply: str) -> str:
@@ -427,7 +428,7 @@ class DeskHooks:
         self._clock = lambda: datetime.now(timezone.utc)
         self.judge_capture = None
 
-    def _desk_rows(self, *, extra_fields=()) -> list[dict]:
+    def _desk_rows(self, *, extra_fields=(), strict=False) -> list[dict]:
         try:
             from . import desk
             from .state import Ledger
@@ -439,6 +440,8 @@ class DeskHooks:
                          last_wake=row["fields"].get("last_wake") if row["fields"].get("desk") is True else None)
                     for row in desk._rows(Ledger(self.root, read_only=True))]
         except Exception:
+            if strict:
+                raise
             return []
 
     def _desk_setting(self, key, default):
@@ -550,7 +553,7 @@ class DeskHooks:
         if mode == "off":
             return None
         if self.judge_capture is not None and parent_session_id:
-            self.judge_capture.remember_child(session_id)
+            self.judge_capture.remember_child(session_id, _.get("turn_id"))
         text = _text(user_message)
         for attrs in BIRDIE_RE.findall(text):
             meta = dict(ATTR_RE.findall(attrs))
@@ -594,7 +597,7 @@ class DeskHooks:
         _, turn = _last_turn(history)
         reply = next((m for m in reversed(turn) if m.get("role") == "assistant"), {})
         return self._check_reply(_text(reply.get("content")),
-                                 lambda: _desk_recorded(_assistant_calls(turn), _tool_results(turn)))
+                                 lambda: _desk_recorded(turn))
 
     def _check_reply(self, final, desk_recorded):
         promises = sorted({p.lower() for p in PROMISE_RE.findall(final)})

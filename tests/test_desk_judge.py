@@ -223,15 +223,20 @@ def test_capture_masks_all_fields_and_uses_finished_turn(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
-@pytest.mark.parametrize("unsafe", ["symlink", "readable"])
+@pytest.mark.parametrize("unsafe", ["symlink", "readable", "hardlink", "folder"])
 def test_capture_refuses_unsafe_file(tmp_path, unsafe):
     today = datetime.now(timezone.utc).date()
     path = tmp_path / "turns" / f"turns-{today}.jsonl"
     path.parent.mkdir(mode=0o700)
-    original = tmp_path / "other" if unsafe == "symlink" else path
+    original = tmp_path / "other" if unsafe in ("symlink", "hardlink") else path
     original.write_text("untouched")
+    original.chmod(0o600)
     if unsafe == "symlink":
         path.symlink_to(original)
+    elif unsafe == "hardlink":
+        path.hardlink_to(original)
+    elif unsafe == "folder":
+        path.parent.chmod(0o755)
     else:
         path.chmod(0o644)
     with pytest.raises(OSError):
@@ -327,6 +332,8 @@ else:
         cover = {"kind": "none", "id": ""}
     reason = "long fixture reason " * 20 if mode == "long" else "fixture"
     out.write_text(json.dumps(dict(commitment=True, ask=False, covered_by=cover, reason=reason)))
+if mode == "turn_failed":
+    print(json.dumps({"type": "turn.failed"}))
 if mode != "missing_usage":
     print(json.dumps({"usage": {"input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1}}))
     print(json.dumps({"usage": {"input_tokens": 1000, "cached_input_tokens": 200, "output_tokens": 100}}))
@@ -341,6 +348,7 @@ if mode == "receipt":
 @pytest.mark.parametrize(("mode", "error", "kind"), [
     ("good", None, "row"), ("delivery", None, "delivery"), ("invented", None, "none"), ("long", None, "row"), ("missing_usage", None, "row"),
     ("exit", "exit_1", None), ("bad", "invalid_or_missing_output", None), ("timeout", "timeout", None),
+    ("turn_failed", "turn_failed", None),
 ])
 def test_judge_fake_routes_and_validates_cover(fake, mode, error, kind, monkeypatch):
     home, command = fake
@@ -429,7 +437,9 @@ def test_blind_export_is_shuffled_without_rules_or_verdicts_and_prunes(fake, tmp
                        "--codex-cmd", shlex.join([*command, "uncovered"])]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["judge_prune"] == {"count": 1, "oldest": today.isoformat()}
-    assert "launcher_warning" not in report
+    assert "clean_codex.sh" in report["launcher_warning"]
+    assert report["day"] == today.isoformat()
+    assert report["delete_export_by"] == (today + timedelta(days=7)).isoformat()
     assert len(list(directory.iterdir())) == 1
     blind = [json.loads(line) for line in (out / "blind-turns.jsonl").read_text().splitlines()]
     sealed = [json.loads(line) for line in (out / "sealed-verdicts.jsonl").read_text().splitlines()]
@@ -590,7 +600,8 @@ def test_same_prompt_shape_for_labelled_and_live(fake, tmp_path, monkeypatch):
     live = json.loads(next(directory.glob("turns-*.jsonl")).read_text())
     case = {"hook": "promise_unrecorded", "label": True, "open_rows": [dict(row, action_id=row["id"])],
             "messages": [{"role": "assistant", "content": live["reply"]}]}
-    labelled = judge.labelled_turn(case, hooks.judge_capture)
+    labelled, raw = judge.labelled_turn(case, hooks.judge_capture)
+    assert raw == live["reply"]
 
     home, command = fake
     assert judge.judge_turn(live, "codex", [*command, "receipt"], home)["status"] == "judged"
@@ -668,3 +679,141 @@ def test_ids_survive_masking_so_verdicts_can_be_joined():
     assert judge._verdict(answer, judge.model_turn(turn))["covered_by"] == {"kind": "delivery", "id": "delivery-2"}
     assert turn_record(reply="x", open_rows=[], deliveries=[], desk_recorded=False,
                        session_id="not an id: password=x")["session_id"] != "not an id: password=x"
+
+
+@pytest.mark.parametrize("reply", [
+    "The password is: oranges!", 'The password is "open sesame"', "รหัสผ่าน Wi-Fi คือ ดอกไม้สีฟ้า", "パスワード：あおぞら",
+    "비밀번호：하늘구름", "비번은 구름 이에요", "암호: 구름", "พาสเวิร์ดคือ ดอกไม้", "ワイファイのパスはあおぞらです",
+    "The wifi pass is oranges", "The password:\noranges",
+])
+def test_turn_that_gives_a_password_is_not_saved(tmp_path, reply):
+    ctx, hooks, directory = setup(tmp_path)
+    finish(ctx, reply=reply + "\nI'll send the report.")
+    assert not directory.exists()
+    skipped, = [e for e in map(json.loads, hooks.log_path.read_text().splitlines()) if e["event"] == "judge_capture_skipped"]
+    assert skipped["reason"] == "sensitive" and "oranges" not in json.dumps(skipped)
+    masked = mask_text(reply + "\nI'll send the report.")  # A labelled reply is judged, without the rest of that line.
+    assert not re.search("oranges|sesame|ดอกไม้|あおぞら|구름|하늘", masked), masked
+    assert "I'll send the report." in masked
+
+
+@pytest.mark.parametrize("text", [
+    "Your access code is A7K2", "รหัส OTP ของคุณคือ ๑๒๓๔๕๖", "確認コード：８９３１", "인증코드는 9 2 3 6입니다", "พิน 4829", "핀번호 4829",
+    "wifi pass Tulip77x", "card 4111 1111 1111 1111 08/29", "REDIS_URL=redis://:Tulip77x@cache:6379/0", "api_key=oranges",
+    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+])
+def test_masking_reviewers_examples(text):
+    assert not re.search("A7K2|๑๒|８９|8931|1234|9 2 3|4829|Tulip77|4111|oranges|wJalr|EXAMPLE", mask_text(text)), mask_text(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Next session: I'll send notes.", "The key: I'll call Sam first.", "Cookie: I'll bake them tomorrow.",
+    "Turkey: I'll book the hotel.", "I'll send the password reset guide on Friday.", "I'll renew my passport on Friday.",
+])
+def test_masking_keeps_promises(text):
+    assert mask_text(text) == text
+
+
+def test_field_that_gives_a_password_is_hidden_whole():
+    turn = turn_record(reply="Done.", desk_recorded=False, deliveries=[{"tool": "send", "text": "The password is open sesame"}],
+                       open_rows=[{"id": "pa:desk:1234567890abcdef", "title": "wifi password: oranges"}])
+    assert (turn["open_rows"][0]["title"], turn["deliveries"][0]["text"]) == ("[redacted]", "[redacted]")
+    assert turn["open_rows"][0]["id"] == "pa:desk:1234567890abcdef"
+
+
+def test_masking_a_long_run_of_source_keys_is_bounded():
+    started = perf_counter()
+    mask_text(("hermes:." * 7000)[:50_000])
+    mask_text(("password " * 7000)[:50_000])
+    assert perf_counter() - started < 0.6
+
+
+def test_child_turn_is_skipped_after_its_session_id_changes(tmp_path):
+    ctx, _, directory = setup(tmp_path)
+    ctx.hooks["pre_llm_call"](session_id="before", turn_id="finish", parent_session_id="primary")
+    finish(ctx)
+    assert not directory.exists()
+
+
+def test_unreadable_desk_saves_nothing(tmp_path, monkeypatch):
+    ctx, hooks, directory = setup(tmp_path)
+    from personal_assistant import desk
+
+    def fail(_):
+        raise OSError("fixture")
+
+    monkeypatch.setattr(desk, "_rows", fail)
+    finish(ctx)
+    assert not directory.exists() and "judge_capture_skipped" in hooks.log_path.read_text()
+    assert hooks._desk_rows() == []
+
+
+def test_deliveries_need_something_delivered(tmp_path):
+    ctx, _, directory = setup(tmp_path)
+    finish(ctx, *tool_call("text_to_speech", {"find_voices": {}}, {"success": True, "voices": []}, "voices"),
+           *tool_call("terminal", {"command": "fixture-send 'Report ready'"}, {"exit_code": 0}, "term"))
+    record = json.loads(next(directory.glob("turns-*.jsonl")).read_text())
+    assert [(item["tool"], item["text"]) for item in record["deliveries"]] == [("terminal", "fixture-send 'Report ready'")]
+
+
+def test_short_write_does_not_join_the_next_turn(tmp_path, monkeypatch):
+    from personal_assistant import desk_judge_capture as capture
+    day, real, short = datetime.now(timezone.utc).date(), capture.os.write, [True]
+
+    def write(fd, data):
+        return real(fd, data[:5] if short and short.pop() else data)
+
+    monkeypatch.setattr(capture.os, "write", write)
+    with pytest.raises(OSError):
+        append_turn(tmp_path / "turns", day, {"reply": "first"})
+    append_turn(tmp_path / "turns", day, {"reply": "second"})
+    lines = next((tmp_path / "turns").iterdir()).read_text().splitlines()
+    assert json.loads(lines[-1]) == {"reply": "second"} and len(lines) == 2
+
+
+def scored(tmp_path, capsys, monkeypatch, answers, *, failed=0):
+    """Run the labelled score on (label, prediction) pairs. The file ends in a blank line."""
+    path = tmp_path / "scored.jsonl"
+    path.write_text("".join(json.dumps({"hook": "promise_unrecorded", "label": label, "messages": [
+        {"role": "assistant", "content": f"I'll do item {i}."}]}) + "\n" for i, (label, _) in enumerate(answers)) + "\n")
+
+    def fake_turn(turn, route, *_, **__):
+        i = int(re.search(r"item (\d+)", turn["reply"])[1])
+        answer = {"commitment": answers[i][1] != "no", "ask": False, "reason": "",
+                  "covered_by": {"kind": "row" if answers[i][1] == "covered" else "none", "id": ""}}
+        return judge.verdict_record(turn, route, "timeout", None, None if i < failed else answer)
+
+    monkeypatch.setattr(judge, "judge_turn", fake_turn)
+    judge.main(["--judge", "claude", "--labelled", str(path), "--json"])
+    return json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize(("hits", "missed", "false_alarms", "quiet", "failed", "passes"), [
+    (13, 0, 0, 16, 0, True), (11, 2, 1, 15, 0, True), (11, 2, 2, 14, 0, False), (10, 3, 0, 16, 0, False),
+    (13, 0, 0, 16, 1, False), (11, 0, 0, 0, 0, False), (12, 0, 0, 17, 0, False), (13, 0, 0, 15, 0, False),
+])
+def test_pass_rule(tmp_path, capsys, monkeypatch, hits, missed, false_alarms, quiet, failed, passes):
+    answers = [(True, "yes")] * hits + [(True, "covered")] * missed + [(False, "yes")] * false_alarms
+    answers += [(False, "covered")] * (quiet // 2) + [(False, "no")] * (quiet - quiet // 2)
+    assert scored(tmp_path, capsys, monkeypatch, answers, failed=failed)["pass"] is passes
+
+
+def test_blind_export_takes_the_newest_day_and_only_model_fields(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(judge, "judge_turn", lambda turn, route, *_, **__: judge.verdict_record(turn, route, "timeout"))
+    day, directory, out = datetime.now(timezone.utc).date() - timedelta(days=1), tmp_path / "turns", tmp_path / "blind"
+    append_turn(directory, day, {"at": "x", "reply": "I'll send it.", "reply_truncated": False, "desk_recorded": False,
+                                 "open_rows": [{"id": "r", "hook": "leak", "label": True}], "deliveries": [], "label": True})
+    (directory / "turns-2021-02-30.jsonl").write_text("not a day")
+    base = ["--judge", "claude", "--turns", str(directory), "--json"]
+    judge.main([*base, "--blind-export", str(out)])
+    assert json.loads(capsys.readouterr().out)["day"] == day.isoformat()
+    blind = (out / "blind-turns.jsonl").read_text()
+    assert "leak" not in blind and "label" not in blind and len(blind.splitlines()) == 1
+    with pytest.raises(SystemExit):
+        judge.main([*base, "--blind-export", str(tmp_path / "none"), "--day", "2026-01-01"])
+    monkeypatch.setattr(judge, "judge_turn", lambda *_, **__: pytest.fail("called the model before the output was ready"))
+    taken = tmp_path / "taken.jsonl"
+    taken.write_text("keep")
+    with pytest.raises(SystemExit):
+        judge.main([*base, "--verdicts", str(taken)])
+    assert taken.read_text() == "keep"

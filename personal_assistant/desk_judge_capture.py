@@ -6,6 +6,7 @@ import json
 import os
 import re
 import stat
+import unicodedata
 
 from .desk_hooks import _assistant_calls, _desk_recorded, _json_object, _last_turn, _text, _tool_results
 
@@ -16,48 +17,65 @@ DELIVERY_FIELDS = ("id", "tool", "target", "text", "receipt_id")
 MASK = "[redacted]"
 PLAIN_ID = re.compile(r"[\w.:-]{1,128}", re.A)
 IDENTIFIER = re.compile(
-    r"(?<![\w:-])((?:desk:)?pa:desk:[0-9a-f]{16}|hermes:[\w.:-]+:[0-9a-f]{12}:[0-9]{13}:a)(?![\w:-])"
+    r"(?<![\w:-])((?:desk:)?pa:desk:[0-9a-f]{16}|hermes:[\w.:-]{1,128}:[0-9a-f]{12}:[0-9]{13}:a)(?![\w:-])"
 )
 # Shapes that are secret wherever they appear.
 SENSITIVE = re.compile(
     r"""-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)"""
     r"""|\b(?:bearer[ \t]+|authorization[ \t]*:[ \t]*basic[ \t]+)[\w.+/=-]+"""
-    r"""|(?<![\w+.-])[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@"""
+    r"""|(?<![\w+.-])[a-z][a-z0-9+.-]*://[^\s/:@]*:[^\s/@]+@"""
     r"""|(?<![\w-])(?:sk-|gh[pousr]_|github_pat_|xox[a-z]-|glpat-|akia|asia[0-9]|aiza|eyj)[a-z0-9_.-]{6,}"""
     r"""|(?<![0-9])[0-9]{8,10}:[a-z0-9_-]{20,}"""
-    r"""|\b(?:set-)?cookie[ \t]*:[ \t]*[^\r\n]+|\bpassphrase[ \t]*[:=][ \t]*[^\r\n]+"""
-    r"""|(?<![\w-])[\w-]*(?:key|token|password|passwd|secret|cookie|session|pwd|pw)\b["']?[ \t]*[:=][ \t]*"""
-    r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;"'<>]+)"""
+    r"""|(?<![\w/+.=-])(?=[a-z0-9/+]*[0-9])(?=[a-z0-9/+]*[/+])[a-z0-9/+]{40}(?![\w/+=-])"""
+    r"""|\b(?:set-)?cookie[ \t]*:[ \t]*[^\s=]{1,64}=[^\r\n]*|\bpassphrase[ \t]*[:=][ \t]*[^\r\n]+"""
+    # A bare word such as "key:" may start a sentence, so an unquoted value needs a digit or real length.
+    r"""|(?<![\w-])(?:[\w-]{0,40}[_-])?(?:key|token|password|passwd|secret|cookie|session|pwd|pw)\b["']?[ \t]*[:=][ \t]*"""
+    r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'(?![a-z])|(?=[^\s,;"'’<>]{0,200}[0-9]|[^\s,;"'’<>]{16})[^\s,;"'<>]+)"""
+    r"""|(?<![\w-])[\w-]{0,60}(?:key|token|password|passwd|secret|session|pwd|pw)=[^\s,;"'<>]+"""
     r"""|\bcvv\b[ \t]*[:=]?[ \t]*[0-9]{3,4}(?![0-9])""", re.I
 )
-PASSWORD_WORD = (r"(?<![a-z0-9])(?:passwords?|passwd|passphrase|passcode|pass(?=[ \t]*[:=])|pwd?|secret|credentials?)(?![a-z0-9])"
-                 r"|รหัสผ่าน|パスワード|暗証番号|비밀번호")
-# The word after "password is", "password:" or a line break, even when it holds no digit.
-PASSWORD_VALUE = re.compile(
-    rf"((?:{PASSWORD_WORD})(?:['’]s(?=\s)|[^\S\r\n]*(?:is(?![a-z])|คือ|は|는|은|[:=→–—-]))[\s*_`\"'“”]{{0,8}})"
-    r"([^\s*`\"'“”,;]+)", re.I)
+PASSWORD_WORD = (
+    r"(?<![a-z0-9])(?:passwords?|passwd|passphrase|passcode|pwd?|secret|credentials?"
+    r"|(?:wi-?fi|door|gate|login)[ \t]pass|pass(?=[ \t]*(?:[:=]|is\b)))(?![a-z0-9])"
+    r"|รหัสผ่าน|พาสเวิร์ด|パスワード|暗証番号|パス(?=[ \t]*(?:は|[:=]))|비밀번호|비번|암호"
+)
+# A password can be any words, so no pattern can tell where it ends. This only finds where one may be given.
+PASSWORD_GIVEN = re.compile(
+    rf"(?:{PASSWORD_WORD})(?:[^\r\n]{{0,32}}?(?:['’]s(?=\s)|\bis\b|คือ|は|는|은|[:=→–—]|\s-\s)\s{{0,8}}|[ \t]*[\r\n]+)", re.I)
 SECRET_WORD = re.compile(
     rf"{PASSWORD_WORD}|(?<![a-z0-9])(?:codes?|otp|pin|cvv|verif(?:y|ication)|activation|2fa|mfa|tokens?|api[ _-]?keys?"
-    r"|sign(?:ing)?[ -]?in|log(?:ging)?[ -]?in)(?![a-z0-9])"
-    r"|รหัส|ยืนยัน|เข้าสู่ระบบ|認証|確認|コード|ログイン|サインイン|인증|확인|코드|로그인", re.I)
+    r"|pass|sign(?:ing)?[ -]?in|log(?:ging)?[ -]?in)(?![a-z0-9])"
+    r"|รหัส|พิน|핀|ยืนยัน|เข้าสู่ระบบ|認証|確認|コード|ログイン|サインイン|인증|확인|코드|로그인", re.I)
 # Anything that could be a code or password is masked this close to such a word, before or after it.
 NEAR = 48
-CANDIDATE = re.compile(r"(?<![A-Za-z0-9])[0-9]{2,4}[ -][0-9]{2,4}(?![A-Za-z0-9-])|[A-Za-z0-9+=.@#$%^&!~_-]+")
+CANDIDATE = re.compile(r"(?<![A-Za-z0-9])(?:[0-9]{2,4}[ -][0-9]{2,4}|[0-9](?:[ -][0-9]){3,7})(?![A-Za-z0-9-])|[A-Za-z0-9+=.@#$%^&!~_-]+")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2})?")
 CARD_DIGITS = re.compile(r"[0-9]+(?:[ -]+[0-9]+)*")
 LONG_TOKEN = re.compile(r"(?<![\w-])[A-Za-z0-9_+-]{24,}={0,2}(?![\w-])")
 
 
 def _mask_card(match):
-    digits = match[0].replace(" ", "").replace("-", "")
-    if 13 <= len(digits) <= 19:
-        total = 0
-        for index, digit in enumerate(reversed(digits)):
-            value = int(digit) * (2 if index % 2 else 1)
-            total += value - 9 if value > 9 else value
-        if total % 10 == 0:
-            return MASK
+    groups = re.findall("[0-9]+", match[0])
+    if sum(map(len, groups)) > 64:
+        return MASK
+    for start in range(len(groups)):  # An expiry date or another number may touch the card number.
+        for end in range(start + 1, len(groups) + 1):
+            digits = "".join(groups[start:end])
+            if 13 <= len(digits) <= 19 and sum(
+                    sum(divmod(int(digit) * (2 if index % 2 else 1), 10))
+                    for index, digit in enumerate(reversed(digits))) % 10 == 0:
+                return MASK
     return match[0]
+
+
+def _plain(text):
+    """Full-width letters and signs, and the digits of every script, in their ASCII form."""
+    return "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char
+                   for char in unicodedata.normalize("NFKC", text))
+
+
+def gives_password(text):
+    return PASSWORD_GIVEN.search(_plain(text)) is not None
 
 
 def _mask_near(text):
@@ -69,7 +87,7 @@ def _mask_near(text):
         plain = re.sub(r"[^A-Za-z0-9]", "", value)
         digits = sum(char.isdigit() for char in plain)
         if not digits or DATE.fullmatch(value) or not (
-            4 <= digits <= 8 if digits == len(plain) else len(plain) >= 5
+            4 <= digits <= 8 if digits == len(plain) else len(plain) >= 4
         ):
             return match[0]
         if digits == len(plain) == 6:  # Most sign-in codes, even when sent on their own.
@@ -95,10 +113,12 @@ def _mask_token(match):
 
 def mask_text(text, host=None):
     """Hide likely secrets. Over-masking is preferred, because a promise rarely depends on a number."""
+    # After a password word, hide the rest of the line.
+    text = re.sub(rf"({PASSWORD_GIVEN.pattern})[^\r\n]+", lambda m: m[1] + MASK, _plain(text), flags=re.I)
     # Only these exact structured IDs bypass the masks.
     parts = IDENTIFIER.split(text)
     for index in range(0, len(parts), 2):
-        part = _mask_near(PASSWORD_VALUE.sub(lambda m: m[1] + MASK, CARD_DIGITS.sub(_mask_card, parts[index])))
+        part = _mask_near(CARD_DIGITS.sub(_mask_card, parts[index]))
         part = SENSITIVE.sub(MASK, part)
         if host:
             part = host(part, force=True)
@@ -108,7 +128,7 @@ def mask_text(text, host=None):
 
 def mask_record(value, host):
     if isinstance(value, str):
-        return mask_text(value, host)
+        return MASK if gives_password(value) else mask_text(value, host)
     if isinstance(value, list):
         return [mask_record(item, host) for item in value]
     if isinstance(value, dict):  # Record keys are fixed by the capture schema.
@@ -120,11 +140,12 @@ def turn_record(*, reply, open_rows, deliveries, desk_recorded, host=None,
                 at=None, session_id=None, turn_id=None, source=None):
     record = mask_record({
         "format": TURN_FORMAT, "at": at, "session_id": session_id, "turn_id": turn_id,
-        "source": source, "reply": reply, "reply_truncated": False, "desk_recorded": desk_recorded,
+        "source": source, "reply": "", "reply_truncated": False, "desk_recorded": desk_recorded,
         "open_rows": [{key: row.get(key) for key in ROW_FIELDS} for row in open_rows],
         "deliveries": [dict({key: delivery.get(key) for key in DELIVERY_FIELDS}, id=f"delivery-{number}")
                        for number, delivery in enumerate(deliveries, 1)],
     }, host)
+    record["reply"] = mask_text(reply, host)
     # Hermes assigns these. They join turns to verdicts, and masking would erase most of them.
     for key, value in (("session_id", session_id), ("turn_id", turn_id)):
         if isinstance(value, str) and PLAIN_ID.fullmatch(value):
@@ -146,15 +167,22 @@ def _directory(path):
         os.close(fd)
 
 
+def day_of(name):
+    """The day in a capture file name, or None when it is not one."""
+    with suppress(ValueError):
+        if match := DAY_FILE.fullmatch(name):
+            return date.fromisoformat(match[1])
+    return None
+
+
 def prune_days(path, today):
     """Prune strictly older UTC days. Return the count and oldest remaining day."""
     count, retained = 0, []
     with _directory(path) as directory:
         for name in os.listdir(directory):
-            if not (match := DAY_FILE.fullmatch(name)):
+            if (day := day_of(name)) is None:
                 continue
-            with suppress(FileNotFoundError, ValueError):
-                day = date.fromisoformat(match[1])
+            with suppress(FileNotFoundError):
                 if not stat.S_ISREG(os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode):
                     continue
                 if day < today - timedelta(days=7):
@@ -172,14 +200,21 @@ def append_turn(path, day, record):
         folder = os.fstat(directory)
         if folder.st_uid != os.getuid() or stat.S_IMODE(folder.st_mode) != 0o700:
             raise PermissionError("judge directory must be owned and mode 0700")
-        fd = os.open(f"turns-{day}.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND |
-                     os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=directory)
+        for attempt in range(3):
+            try:
+                fd = os.open(f"turns-{day}.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND |
+                             os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=directory)
+                break
+            except FileNotFoundError:  # macOS can report this when two threads create the file together.
+                if attempt == 2:
+                    raise
         try:
             file = os.fstat(fd)
             if (not stat.S_ISREG(file.st_mode) or file.st_nlink != 1
                     or file.st_uid != os.getuid() or file.st_mode & 0o177):
                 raise PermissionError("judge file must be private and owned")
             if os.write(fd, data) != len(data):
+                os.write(fd, b"\n")  # Keep the fragment from joining the next turn.
                 raise OSError("short judge capture write")
         finally:
             os.close(fd)
@@ -192,9 +227,10 @@ class JudgeCapture:
         self.children = set()
         self.last_capture_day = None
 
-    def remember_child(self, session_id):
+    def remember_child(self, *ids):
+        # The session id can change while a turn is compacted; the turn id does not.
         with self.hooks._lock:
-            self.children.add(session_id)
+            self.children.update(filter(None, ids))
 
     def prune(self, today=None, *, registration=False):
         today = today or self.hooks._clock().astimezone(timezone.utc).date()
@@ -217,20 +253,23 @@ class JudgeCapture:
             at = self.hooks._clock().astimezone(timezone.utc)
             self.prune(at.date())
             with self.hooks._lock:
-                if session_id in self.children:
-                    self.children.discard(session_id)
+                if self.children & {session_id, turn_id}:
+                    self.children -= {session_id, turn_id}
                     return
             _, turn = _last_turn(conversation_history)
             message = next((m for m in reversed(turn) if m.get("role") == "assistant"), {})
             reply = _text(assistant_response if assistant_response is not None else message.get("content"))
             if not session_id or not turn_id or not reply.strip() or "[SILENT]" in reply:
                 return
+            if gives_password(reply):
+                self.hooks.log("judge_capture_skipped", reason="sensitive")
+                return
             calls, results = list(_assistant_calls(turn)), _tool_results(turn)
-            rows = self.hooks._desk_rows(extra_fields=("deliverable", "counterparty", "chase_at", "next_at"))
+            rows = self.hooks._desk_rows(extra_fields=("deliverable", "counterparty", "chase_at", "next_at"), strict=True)
             record = turn_record(
                 at=at.isoformat(), session_id=str(session_id), turn_id=str(turn_id),
                 source=self.hooks._source_key(session_id, message or {"role": "assistant", "content": reply}, "a"),
-                reply=reply, desk_recorded=_desk_recorded(calls, results),
+                reply=reply, desk_recorded=_desk_recorded(turn),
                 open_rows=[dict(row, next_at=row.get("chase_at") or row.get("next_at"))
                            for row in rows if row["state"] == "open"],
                 deliveries=self.deliveries(calls, results),
@@ -254,6 +293,9 @@ class JudgeCapture:
             target = args.get("to") or args.get("recipient") or args.get("chat_id") or args.get("target")
             receipt = output.get("receipt_id") or output.get("message_id") or output.get("id") or call_id
             content = args.get("text") or args.get("message") or args.get("body") or args.get("content")
+            content = content or args.get("command") or args.get("note")
+            if not target and not content:  # For example, a voice search.
+                continue
             for_delivery.append({"tool": name, "target": _text(target) if target is not None else None,
                                  "text": _text(content) if content is not None else None,
                                  "receipt_id": _text(receipt) if receipt is not None else None})

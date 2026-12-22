@@ -129,14 +129,19 @@ long tokens, authorization headers, cookies, URL credentials, card numbers,
 any lone six-digit number, and anything that looks like a code or password
 within 48 characters of a word such as `code`, `PIN`, `login` or `password`
 in English, Thai, Japanese and Korean. Ordinary numbers near those words are
-hidden too. A secret written as a plain word with nothing to mark it is not
-recognized, so treat the files as private.
+hidden too. A reply that seems to give out a password is not saved, because a
+password can be any words. `desk-shadow.jsonl` then logs
+`judge_capture_skipped` with `reason: sensitive`. Some harmless replies that
+mention a password are skipped too. A secret written as a plain word with
+nothing to mark it is not recognized, so treat the files as private. A turn
+is also skipped when the desk cannot be read.
 
 UTC day files live in `plugin-data/personal-assistant/desk-judge/` under
 the profile (directory mode 0700, files 0600). Capture, gateway startup with
 capture enabled, and offline runs on the capture directory delete files
 dated more than seven UTC days ago. With the gateway off, only an offline
-judge run on that directory performs deletion.
+judge run on that directory performs deletion. Files saved earlier stay when
+capture is turned off, until you delete them.
 To stop capture, set `desk.judge_capture: false` and restart the gateway.
 Delete the `desk-judge` directory under the profile to erase saved captures.
 
@@ -155,7 +160,10 @@ the temporary directory after the call. Prefer a launcher that leases a login:
 a direct `--codex-home` call can refresh the shared login while it runs.
 
 For a fresh-day review, use `--turns` and `--blind-export`, and label from
-`blind-turns.jsonl` before opening `sealed-verdicts.jsonl`. If the labelled
-run misses the pass bar, give Eva the report's misses before changing the
-prompt more than once. Keep the files private. The repo's
+`blind-turns.jsonl` before opening `sealed-verdicts.jsonl`. It takes the
+newest saved UTC day, or the one given with `--day YYYY-MM-DD`. Nothing
+deletes an export automatically: delete it yourself by the report's
+`delete_export_by` date. A labelled run passes only with at least 29 labels,
+13 of them real. If it misses the bar, show the labeller the report's misses
+before changing the prompt more than once. Keep the files private. The repo's
 `docs/desk-judge-format.md` describes the versioned turn and verdict records.
