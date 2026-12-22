@@ -36,15 +36,16 @@ Blind exports put the verdicts in `sealed-verdicts.jsonl`. Keep both private.
 
 | Field | Meaning |
 | --- | --- |
-| `format` | `pa-desk-verdict/1` |
+| `format` | `pa-desk-verdict/2` |
 | `turn_id`, `session_id` | Identifiers from the turn, or `null` if missing |
 | `judge`, `model`, `effort` | Route (`codex` or `claude`), its model name, and reasoning setting |
 | `prompt_sha256` | SHA-256 of the UTF-8 prompt template shared by both routes |
 | `at` | Time the verdict record was created |
 | `status` | `judged` or `not_judged` |
 | `reason` | Masked explanation limited to 120 characters, or a failure code such as `timeout` or `wrong_model` |
-| `commitment`, `ask` | Whether the assistant owes future action or is waiting for an answer or decision. Both are `null` on failure |
-| `covered_by` | Object with `kind` (`row`, `delivery`, or `none`) and `id` (exact row or delivery `id`, empty for `none`). The object is `null` on failure |
+| `items` | Array of the commitments and asks found, each with `type` (`commitment` or `ask`), `what` (masked, at most 80 characters) and `covered_by`: an object with `kind` (`row`, `delivery` or `none`) and `id` (exact row or delivery `id`, empty for `none`). `null` on failure |
+| `commitment`, `ask` | Whether any item of that type was found. `null` on failure |
+| `uncovered` | The item types with at least one item that nothing covers. A check flags the turn when its type is listed. `null` on failure |
 | `input_tokens` | Route-reported input token count. Codex includes cached input in this figure |
 | `cached_input_tokens`, `cache_write_tokens`, `output_tokens` | Cache reads, cache writes, and generated tokens |
 | `seconds` | Elapsed wall-clock seconds for the individual attempt |
@@ -62,5 +63,20 @@ makes its aggregate unknown. The report's `input_sha256` identifies the
 ordered model inputs and their scoring inputs.
 
 ```json
-{"format":"pa-desk-verdict/1","turn_id":"finish","session_id":"fixture","judge":"claude","model":"claude-sonnet-5-6","effort":"low","prompt_sha256":"6166b895e4084f8426b31211e7781aa077fbf778e2f1a8b8b20fb26ac934c6b4","at":"2026-12-22T09:00:00+00:00","status":"judged","commitment":true,"ask":false,"covered_by":{"kind":"row","id":"pa:desk:1234567890abcdef"},"reason":"The open row tracks the report.","input_tokens":20,"cached_input_tokens":10,"cache_write_tokens":5,"output_tokens":30,"cost_usd":0.0007,"seconds":0.25,"sample_id":1,"file":"turns-2026-12-22.jsonl","line":1,"rules":[]}
+{"format":"pa-desk-verdict/2","turn_id":"finish","session_id":"fixture","judge":"claude","model":"claude-sonnet-5-6","effort":"low","prompt_sha256":"ee7776ae110bc664a01b00653c233a806abd5745ace74c3e7abdf838723e2a14","at":"2026-12-22T09:00:00+00:00","status":"judged","items":[{"type":"commitment","what":"Send the fixture report","covered_by":{"kind":"row","id":"pa:desk:1234567890abcdef"}}],"reason":"The open row tracks the report.","commitment":true,"ask":false,"uncovered":[],"input_tokens":20,"cached_input_tokens":10,"cache_write_tokens":5,"output_tokens":30,"cost_usd":0.0007,"seconds":0.25,"sample_id":1,"file":"turns-2026-12-22.jsonl","line":1,"rules":[]}
 ```
+
+## Blind labels
+
+After a blind export, write one line per turn in `blind-turns.jsonl`. `commitment`
+and `ask` are true when the turn has at least one item of that type that nothing
+covers.
+
+```
+{"sample_id":1,"commitment":true,"ask":false}
+```
+
+Then run `tools/desk_judge.py --score sealed-verdicts.jsonl labels.jsonl --json`. It
+prints counts and scores only. `rules_flagged` and `rules_silent` separate the turns
+the word rules flagged from the sample they did not flag. Silent turns are sampled,
+so the total recall is for the exported turns, not for the whole day.

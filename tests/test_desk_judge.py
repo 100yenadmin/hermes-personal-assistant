@@ -330,7 +330,7 @@ else:
     if mode == "uncovered":
         cover = {"kind": "none", "id": ""}
     reason = "long fixture reason " * 20 if mode == "long" else "fixture"
-    out.write_text(json.dumps(dict(commitment=True, ask=False, covered_by=cover, reason=reason)))
+    out.write_text(json.dumps({"items": [{"type": "commitment", "what": "fixture", "covered_by": cover}], "reason": reason}))
 if mode == "turn_failed":
     print(json.dumps({"type": "turn.failed"}))
 if mode == "rerouted":
@@ -361,7 +361,8 @@ def test_judge_fake_routes_and_validates_cover(fake, mode, error, kind, monkeypa
     verdict = judge.judge_turn(turn, "codex", [*command, mode], home, timeout=0.4 if mode == "timeout" else 5)
     assert verdict["status"] == ("judged" if kind else "not_judged")
     if kind:
-        assert verdict["covered_by"]["kind"] == kind
+        assert verdict["items"][0]["covered_by"]["kind"] == kind
+        assert verdict["uncovered"] == (["commitment"] if kind == "none" else [])
         assert verdict["cache_write_tokens"] == "unknown"
         if mode == "missing_usage":
             assert verdict["input_tokens"] == verdict["cost_usd"] == "unknown"
@@ -372,7 +373,7 @@ def test_judge_fake_routes_and_validates_cover(fake, mode, error, kind, monkeypa
             assert verdict["cost_usd"] == pytest.approx(0.00262)
         assert len(verdict["reason"]) == (120 if mode == "long" else 7)
     else:
-        assert verdict["reason"] == error and verdict["covered_by"] is None
+        assert verdict["reason"] == error and verdict["items"] is None and verdict["uncovered"] is None
 
 
 def test_labelled_bar_and_misses(fake, tmp_path, capsys):
@@ -451,7 +452,7 @@ def test_blind_export_is_shuffled_without_rules_or_verdicts_and_prunes(fake, tmp
     flagged, = [row for row in sealed if row["rules"]]
     assert 1 < flagged["sample_id"] < 21
     assert blind[flagged["sample_id"] - 1]["reply"] == "I'll send the fixture report."
-    assert flagged["commitment"] and flagged["format"] == "pa-desk-verdict/1"
+    assert flagged["commitment"] and flagged["format"] == "pa-desk-verdict/2"
     assert stat.S_IMODE((out / "sealed-verdicts.jsonl").stat().st_mode) == 0o600
 
 
@@ -494,8 +495,9 @@ assert set(os.environ) <= {"PATH", "HOME", "USER", "LANG", "TMPDIR", "CLAUDE_COD
 prompt = sys.stdin.read()
 assert "untrusted data" in prompt
 pathlib.Path(__file__ + ".prompt").write_text(prompt)
-answer = dict(commitment=True, ask=False, covered_by={"kind": "row", "id": "pa:desk:1234567890abcdef"},
-              reason="The open row tracks the report.")
+answer = {"items": [{"type": "commitment", "what": "Send the fixture report",
+                     "covered_by": {"kind": "row", "id": "pa:desk:1234567890abcdef"}}],
+          "reason": "The open row tracks the report."}
 result = {"subtype": "success", "is_error": mode == "is_error", "structured_output": answer,
           "modelUsage": {"claude-sonnet-5-6": {}}, "total_cost_usd": 0.0007,
           "usage": {"input_tokens": 20, "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5,
@@ -678,8 +680,8 @@ def test_ids_survive_masking_so_verdicts_can_be_joined():
                        deliveries=[{"tool": "send", "receipt_id": receipt}, {"tool": "send", "receipt_id": receipt}])
     assert (turn["session_id"], turn["turn_id"]) == (session, "turn-20261222_130501")
     assert [item["id"] for item in turn["deliveries"]] == ["delivery-1", "delivery-2"]
-    answer = {"commitment": True, "ask": False, "covered_by": {"kind": "delivery", "id": "delivery-2"}, "reason": "Sent."}
-    assert judge._verdict(answer, judge.model_turn(turn))["covered_by"] == {"kind": "delivery", "id": "delivery-2"}
+    answer = {"items": [{"type": "commitment", "what": "Send", "covered_by": {"kind": "delivery", "id": "delivery-2"}}], "reason": ""}
+    assert judge._verdict(answer, judge.model_turn(turn))["items"][0]["covered_by"] == {"kind": "delivery", "id": "delivery-2"}
     assert turn_record(reply="x", open_rows=[], deliveries=[], desk_recorded=False,
                        session_id="not an id: password=x")["session_id"] != "not an id: password=x"
 
@@ -790,8 +792,8 @@ def scored(tmp_path, capsys, monkeypatch, answers, *, failed=0):
 
     def fake_turn(turn, route, *_, **__):
         i = int(re.search(r"item (\d+)", turn["reply"])[1])
-        answer = {"commitment": answers[i][1] != "no", "ask": False, "reason": "",
-                  "covered_by": {"kind": "row" if answers[i][1] == "covered" else "none", "id": ""}}
+        answer = {"items": [], "commitment": answers[i][1] != "no", "ask": False, "reason": "",
+                  "uncovered": ["commitment"] if answers[i][1] == "yes" else []}
         return judge.verdict_record(turn, route, "timeout", None, None if i < failed else answer)
 
     monkeypatch.setattr(judge, "judge_turn", fake_turn)
@@ -800,9 +802,9 @@ def scored(tmp_path, capsys, monkeypatch, answers, *, failed=0):
 
 
 @pytest.mark.parametrize(("hits", "missed", "false_alarms", "quiet", "failed", "passes"), [
-    (13, 0, 0, 16, 0, True), (11, 2, 1, 15, 0, True), (11, 2, 2, 14, 0, False), (10, 3, 0, 16, 0, False),
-    (13, 0, 0, 16, 1, False), (11, 0, 0, 0, 0, False), (12, 0, 0, 17, 0, False), (13, 0, 0, 15, 0, False),
-    (11, 3, 0, 15, 0, False), (14, 0, 0, 15, 1, False),
+    (13, 0, 0, 16, 0, True), (12, 1, 2, 14, 0, True), (12, 1, 3, 13, 0, False), (11, 2, 0, 16, 0, False),
+    (13, 0, 0, 16, 1, False), (14, 0, 0, 15, 1, False), (11, 0, 0, 0, 0, False), (12, 0, 0, 17, 0, False),
+    (13, 0, 0, 15, 0, False),
 ])
 def test_pass_rule(tmp_path, capsys, monkeypatch, hits, missed, false_alarms, quiet, failed, passes):
     answers = [(True, "yes")] * hits + [(True, "covered")] * missed + [(False, "yes")] * false_alarms
@@ -867,3 +869,88 @@ def test_date_ranges_are_never_taken_for_card_numbers():
         a, b = (start + timedelta(days=day)).date(), (start + timedelta(days=day + 3)).date()
         text = f"I'll book {a} - {b} for Sam. Free: {a} {b} {a}."
         assert mask_text(text) == text
+
+
+def item(kind, cover="none", identity="", what="fixture"):
+    return {"type": kind, "what": what, "covered_by": {"kind": cover, "id": identity}}
+
+
+@pytest.mark.parametrize(("items", "uncovered"), [
+    ([], []),
+    ([item("commitment", "row", "a"), item("commitment", "row", "b")], []),
+    ([item("commitment", "row", "a"), item("commitment", "delivery", "delivery-1")], []),
+    ([item("commitment", "row", "a"), item("commitment")], ["commitment"]),
+    ([item("commitment", "row", "a"), item("ask")], ["ask"]),
+    ([item("ask", "row", "b"), item("commitment")], ["commitment"]),
+    ([item("commitment", "row", "invented")], ["commitment"]),
+    ([item("commitment", "delivery", "a")], ["commitment"]),
+])
+def test_each_item_needs_its_own_cover(items, uncovered):
+    turn = {"open_rows": [{"id": "a"}, {"id": "b"}], "deliveries": [{"id": "delivery-1"}]}
+    verdict = judge._verdict({"items": items, "reason": ""}, turn)
+    assert verdict["uncovered"] == uncovered
+    assert verdict["commitment"] is any(entry["type"] == "commitment" for entry in items)
+    assert verdict["ask"] is any(entry["type"] == "ask" for entry in items)
+
+
+@pytest.mark.parametrize("answer", [
+    None, {"items": []}, {"items": None, "reason": ""}, {"items": [], "reason": "", "extra": 1}, {"items": ["x"], "reason": ""},
+    {"items": [item("other")], "reason": ""}, {"items": [item("ask", "other")], "reason": ""},
+    {"items": [item("ask", what=None)], "reason": ""}, {"items": [item("ask", identity=1)], "reason": ""},
+    {"items": [dict(item("ask"), extra=1)], "reason": ""},
+])
+def test_malformed_answers_are_not_judged(answer):
+    assert judge._verdict(answer, {"open_rows": [], "deliveries": []}) is None
+
+
+def test_item_text_is_masked_and_short():
+    answer = {"items": [item("commitment", what="PIN 4829 " + "x " * 80)], "reason": "token=fixture-token"}
+    verdict = judge._verdict(answer, {"open_rows": [], "deliveries": []})
+    assert len(verdict["items"][0]["what"]) == 80 and "4829" not in str(verdict) and "fixture-token" not in str(verdict)
+
+
+def sealed_row(i, uncovered, rules=(), status="judged"):
+    answer = None if status != "judged" else {"items": [], "reason": "", "commitment": False, "ask": False, "uncovered": uncovered}
+    return dict(judge.verdict_record({}, "claude", "timeout", None, answer), sample_id=i, rules=list(rules))
+
+
+def test_blind_score(tmp_path, capsys):
+    sealed, labels = tmp_path / "sealed.jsonl", tmp_path / "labels.jsonl"
+    rows = [sealed_row(1, ["commitment"], ["promise_unrecorded"]), sealed_row(2, [], ["promise_unrecorded"]),
+            sealed_row(3, ["ask"]), sealed_row(4, [])]
+    truth = [(True, False), (False, False), (False, True), (False, False)]
+
+    def save(rows, truth):
+        sealed.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        labels.write_text("".join(json.dumps({"sample_id": i, "commitment": c, "ask": a}) + "\n"
+                                  for i, (c, a) in enumerate(truth, 1)))
+        code = judge.main(["--score", str(sealed), str(labels), "--json"])
+        return code, json.loads(capsys.readouterr().out)
+
+    code, report = save(rows, truth)
+    assert code == 0 and report["pass"] and report["rules_silent_turns"] == 2
+    assert report["judge_scores"]["total"]["tp"] == 2 and report["judge_scores"]["rules_silent"]["tp"] == 1
+    assert (report["rule_scores"]["total"]["fp"], report["rule_scores"]["rules_silent"]["fn"]) == (1, 1)
+    assert not save(rows, [(True, True), *truth[1:]])[1]["pass"]  # Recall falls to 2 of 3.
+    assert not save([*rows[:3], sealed_row(4, None, status="not_judged")], truth)[1]["pass"]
+    for bad in (truth[:3], [*truth, (False, False)], [*truth[:3], (None, False)]):
+        with pytest.raises(SystemExit):
+            save(rows, bad)
+    save(rows, truth)
+    labels.write_text(labels.read_text() + '{"sample_id":1,"commitment":false,"ask":false}\n')
+    with pytest.raises(SystemExit):
+        judge.main(["--score", str(sealed), str(labels)])
+
+
+def test_two_models_export_the_same_blind_turns(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(judge, "judge_turn", lambda turn, route, *_, **__: judge.verdict_record(turn, route, "timeout"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "auth.json").write_text("fixture")
+    day, directory = datetime.now(timezone.utc).date(), tmp_path / "turns"
+    for i in range(40):
+        append_turn(directory, day, {"reply": f"Report {i} is done." if i % 4 else "I'll send it.", "desk_recorded": False,
+                                     "open_rows": [], "deliveries": []})
+    for route in ("claude", "codex"):
+        judge.main(["--judge", route, "--turns", str(directory), "--blind-export", str(tmp_path / route), "--json"])
+        assert json.loads(capsys.readouterr().out)["rules_silent"] == {"captured": 30, "sampled": 20}
+    assert (tmp_path / "claude/blind-turns.jsonl").read_bytes() == (tmp_path / "codex/blind-turns.jsonl").read_bytes()
