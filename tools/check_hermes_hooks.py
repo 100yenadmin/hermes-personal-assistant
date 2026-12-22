@@ -24,6 +24,8 @@ KEY = "sk-" + "a1B2c3D4" * 5  # Made up.
 
 
 def main():
+    if not HOME.is_absolute():  # Hermes reads a blank HERMES_HOME as the real ~/.hermes.
+        raise SystemExit("set HERMES_HOME to the full path of a throwaway profile")
     for path in (DATA, HOME / "config.yaml"):
         if path.exists():
             raise SystemExit(f"{path} exists; use a throwaway profile")
