@@ -791,6 +791,7 @@ def scored(tmp_path, capsys, monkeypatch, answers, *, failed=0):
 @pytest.mark.parametrize(("hits", "missed", "false_alarms", "quiet", "failed", "passes"), [
     (13, 0, 0, 16, 0, True), (11, 2, 1, 15, 0, True), (11, 2, 2, 14, 0, False), (10, 3, 0, 16, 0, False),
     (13, 0, 0, 16, 1, False), (11, 0, 0, 0, 0, False), (12, 0, 0, 17, 0, False), (13, 0, 0, 15, 0, False),
+    (11, 3, 0, 15, 0, False), (14, 0, 0, 15, 1, False),
 ])
 def test_pass_rule(tmp_path, capsys, monkeypatch, hits, missed, false_alarms, quiet, failed, passes):
     answers = [(True, "yes")] * hits + [(True, "covered")] * missed + [(False, "yes")] * false_alarms
