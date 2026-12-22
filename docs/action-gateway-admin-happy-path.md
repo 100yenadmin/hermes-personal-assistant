@@ -2,7 +2,7 @@
 
 ## Correction
 
-Andrew confirmed that Hermes plugins can register lifecycle hooks directly. The Personal Assistant plugin therefore does **not** need a separately configured shell hook, command allowlist, or administrator-owned `hooks.pre_tool_call` entry.
+Hermes plugins can register lifecycle hooks directly. The Personal Assistant plugin therefore does **not** need a separately configured shell hook, command allowlist, or administrator-owned `hooks.pre_tool_call` entry.
 
 The supported design is now:
 

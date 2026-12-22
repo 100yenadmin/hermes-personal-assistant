@@ -4,18 +4,20 @@
 
 ## 0.37.0-rc.1 — 2026-12-24
 
-The desk can list what recently closed, three kinds of false alarm are gone, and finished turns can be saved for an offline judge. Saving is off by default, and the judge has not passed its quality bar. The desk hooks are still shadow-first. A profile that leaves `desk_hooks` off gets only the `pa_desk` changes.
+The desk can list what recently closed, there are fewer false alarms, and finished turns can be saved for an offline judge. Saving is off by default, and the judge has not passed its quality bar. The desk hooks are still shadow-first. A profile that leaves `desk_hooks` off gets only the desk changes.
 
-- **Recently closed rows (#411, for #410).** `pa_desk list` with `state: closed` and `since` (an ISO time with an offset) returns the rows closed after that time, newest first. Each has `landed_at` in UTC and an `outcome` of `done` or `dropped`.
+- **Recently closed rows (#411, for #410).** `pa_desk list` with `state: closed` and `since` (an ISO time with an offset) returns the rows closed after that time, newest first. Each has `landed_at` in UTC and an `outcome` of `done` or `dropped`. An older row with no recorded closing time uses its last edit instead, so it can look more recent than it is.
 - **Fewer false alarms (#411).**
-  - **Dismissed older rows.** They now count as closed, and only open rows carry `needs_triage`. A completed older row with no confirmation stays open.
-  - **Released wakes.** A row remembers the last wake it let go of. Cancelling that wake logs `wake_change_ok`, unless an open row still holds it.
-  - **Availability checks.** A terminal command that only asks an agent to reply with a fixed word or two, such as "Reply with exactly: OK", logs `dispatch_probe` and needs no desk row. The conditions are strict and are listed in the desk reference. A command containing `$` or a backtick never qualifies.
+  - **Dismissed older rows.** They now count as closed on the desk, and only open rows need triage. A completed older row with no confirmation stays open. The follow-through list still chases a dismissed row until its status is `cancelled`.
+  - **Released wakes.** A row remembers the last wake it let go of. Cancelling that wake no longer logs `wake_change_untracked`, unless an open row still holds it. Only `pa_desk` can change this record (`last_wake`).
+  - **Availability checks.** A terminal command that only asks an agent for a fixed reply of one to three words, such as `codex exec "Reply with exactly: OK" </dev/null`, logs `dispatch_probe` and needs no desk row. Without `</dev/null`, or with a `$` or a backtick, it still counts as a launch. The desk reference lists all the conditions.
 - **New rows no longer cover promises (#411).** Before, any row created in the last 10 minutes could hide an unrelated promise. A new row can still cover one launch. Expect more `promise_unrecorded` lines. In enforce mode, that means more warnings.
 - **Turn capture for an offline judge (#412, for #410).** `desk.judge_capture: true` saves each finished reply with its open desk rows and deliveries. It needs `desk_hooks` in shadow or enforce, and a gateway restart.
-  - **What is saved:** up to 8,000 characters of the reply and 300 of each delivery. The user's message is not saved.
-  - **Privacy:** the files stay in the profile and only the profile's user can read them. Keys, tokens, card numbers and sign-in codes are masked first. A reply that mentions a password is not saved. A secret written as a plain word can still get through, so treat the files as private.
-  - **How long:** `desk.judge_keep_days` is 7 by default. Set `keep` to delete nothing. It is read once at start, so set it before you turn capture on.
+  - **What is saved:** up to 8,000 characters of the reply and 300 of each delivery. The user's message is not saved as such, but a reply can quote it.
+  - **What is skipped:** helper sessions, empty and `[SILENT]` replies, and turns where the desk cannot be read.
+  - **Privacy:** the files stay in the profile and only its user can read them. Recognised keys, tokens, card numbers and sign-in codes are masked first. A reply that mentions a password in English, Thai, Japanese or Korean is not saved. **Passwords in other languages, and secrets written as ordinary words, are saved as they are**, so treat the files as private.
+  - **How long:** the plugin deletes files older than `desk.judge_keep_days` (default 7) when the gateway starts and as turns are saved. Set `keep` to delete nothing. The setting is read once at start, so set it before you turn capture on.
+  - **To stop:** set `desk.judge_capture: false` and restart the gateway. Without the restart it can keep saving.
   - **No model runs in the gateway.** The judge is a separate repository tool that someone runs by hand. It sends the saved text to the chosen model.
 - **The judge has not passed (repository tool, not packaged; #412, #415).** The bar is 85% precision and 85% recall on a day it has not seen. On its first such day it reached 78% and 97%. The word rules reached 52% and 53% on the same 51 turns. Its prompt was changed once since, and it has not yet been scored on another unseen day.
 - **CI (#414, for #413).** Every pull request now installs PA on Hermes v1.0.8, in place of v1.0.0, and fires the desk hooks there with made-up turns.
