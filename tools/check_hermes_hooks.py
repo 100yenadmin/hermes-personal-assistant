@@ -1,7 +1,7 @@
 """Load the installed plugin in real Hermes and fire its desk hooks with made-up turns.
 
 Run it with the Hermes interpreter and a throwaway HERMES_HOME that has the plugin installed.
-It writes that profile's config.yaml, so never point it at a real profile.
+It writes that profile's config.yaml, so it refuses a profile that already has one.
 """
 import json
 import logging
@@ -24,8 +24,9 @@ KEY = "sk-" + "a1B2c3D4" * 5  # Made up.
 
 
 def main():
-    if DATA.exists():
-        raise SystemExit(f"{DATA} exists; use a throwaway profile")
+    for path in (DATA, HOME / "config.yaml"):
+        if path.exists():
+            raise SystemExit(f"{path} exists; use a throwaway profile")
     (HOME / "config.yaml").write_text(CONFIG, encoding="utf-8")
 
     from agent.compaction_events import fire_post_compaction

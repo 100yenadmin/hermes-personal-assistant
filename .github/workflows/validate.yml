@@ -274,6 +274,7 @@ jobs:
       - name: Fire the desk hooks inside Hermes with made-up turns
         run: |
           export HOME="$RUNNER_TEMP/scan-user" HERMES_HOME="$RUNNER_TEMP/scan-user/.hermes"
+          rm "$HERMES_HOME/config.yaml"  # The install step's settings; the check writes its own.
           # -P keeps this checkout off the import path, so Hermes loads the installed plugin.
           "$RUNNER_TEMP/hermes-v1-venv/bin/python" -P tools/check_hermes_hooks.py
 
