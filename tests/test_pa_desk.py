@@ -195,6 +195,7 @@ def test_core_readers_include_desk_rows(tmp_path, monkeypatch, call, kind, loop_
     ("parked", {"state": "optional", "at": EVAL, "reason": "Fixture"}),
     ("history", [{"reason": "Fixture"}]), ("desk", False), ("rung", 2),
     ("wake_request", "fixture-request"),
+    ("last_wake", "fixture-wake"),
     ("derived_fields", ["desk", "chase_at"]), ("source_record_id", "fixture:source"),
 ])
 def test_action_upsert_blocks_each_desk_gate(tmp_path, call, field, value):
@@ -217,6 +218,74 @@ def test_action_upsert_column_removal_and_legacy_triage(tmp_path, call):
     indexed = {item["action_id"]: item for item in call("list", state="all")["rows"]}
     assert indexed["fixture:legacy-loop"]["needs_triage"]
     assert not indexed[row["action_id"]]["needs_triage"]
+
+
+@pytest.mark.parametrize("since", ["2026-12-13", "2026-12-13T10:00:00", None])
+def test_closed_list_requires_since_with_offset(call, since):
+    result = call("list", state="closed", since=since)
+    reject(result, "since")
+    assert "offset" in result["error"]
+
+
+@pytest.mark.parametrize("state", ["open", "parked", "all"])
+def test_other_list_states_refuse_since(call, state):
+    reject(call("list", state=state, since=EVAL), "since")
+
+
+def test_landed_view_orders_close_instants_and_preserves_plain_list(tmp_path, monkeypatch, call):
+    from personal_assistant import state
+
+    done = create(call, proof_kind="live_state_verified")["action_id"]
+    call("deliver", action_id=done, proof={"at": NEXT, "evidence": "Fixture complete"})
+    dropped = create(call)["action_id"]
+    monkeypatch.setattr(desk, "now", lambda: "2026-12-13T12:45:00+02:00")
+    call("park", action_id=dropped, state="dropped", reason="Fixture cancelled")
+    monkeypatch.setattr(state, "now", lambda: "2026-12-13T10:30:00+00:00")
+    ledger = Ledger(tmp_path)
+    confirmed = {"by": "agent", "at": "2026-12-13T15:30:00+04:00", "evidence": "Fixture receipt"}
+    cancelled = {"by": "agent", "at": "2026-12-13T02:15:00-08:00"}
+    for identity, status, fields in [
+        ("fixture:confirmed", "dismissed", {"confirmation": confirmed, "loop_cancelled": cancelled}),
+        ("fixture:fallback", "completed", {"confirmation": {**confirmed, "at": "2026-12-13T12:30:00"}}),
+        ("fixture:cancelled", "pending", {"loop_cancelled": cancelled}),
+        ("fixture:naive-confirmed", "cancelled",
+         {"confirmation": {**confirmed, "at": "2026-12-13T12:30:00"}, "loop_cancelled": cancelled}),
+        ("fixture:open", "completed", {}),
+    ]:
+        ledger.put("action", identity, {"loop_kind": "task", **fields}, status=status)
+
+    rows = call("list", state="closed", since="2026-12-13T11:15:00+01:00")["rows"]
+    assert [(row["action_id"], row["landed_at"], row["outcome"]) for row in rows] == [
+        ("fixture:confirmed", "2026-12-13T11:30:00+00:00", "done"),
+        (done, EVAL, "done"),
+        (dropped, "2026-12-13T10:45:00+00:00", "dropped"),
+        ("fixture:fallback", "2026-12-13T10:30:00+00:00", "done"),
+    ]
+    rows = call("list", state="closed", since="2026-12-13T10:14:00Z")["rows"]
+    assert {row["action_id"]: (row["landed_at"], row["outcome"]) for row in rows[-2:]} == {
+        "fixture:cancelled": ("2026-12-13T10:15:00+00:00", "dropped"),
+        "fixture:naive-confirmed": ("2026-12-13T10:15:00+00:00", "done"),
+    }
+    assert all("landed_at" not in row and "outcome" not in row
+               for row in call("list", state="closed")["rows"])
+
+
+def test_legacy_triage_and_archive_follow_desk_state(tmp_path, call):
+    ledger = Ledger(tmp_path)
+    ledger.put("action", "fixture:dismissed", {"loop_kind": "task"}, status="dismissed")
+    ledger.put("action", "fixture:completed", {"loop_kind": "task"}, status="completed")
+    row = create(call)
+    assert call("deliver", action_id=row["action_id"], proof={"receipt_ref": "fixture:done"})["ok"]
+
+    rows = {item["action_id"]: item for item in call("list", state="all")["rows"]}
+    assert (rows["fixture:dismissed"]["state"], rows["fixture:dismissed"]["needs_triage"]) == ("closed", False)
+    assert (rows["fixture:completed"]["state"], rows["fixture:completed"]["needs_triage"]) == ("open", True)
+    assert desk.loop_state(ledger.get("action", "fixture:completed"), {}) == "done_unconfirmed"
+    output = tmp_path / "exports/desk"
+    archive, = output.glob("DESK-archive-*.md")
+    assert row["action_id"] in archive.read_text()
+    assert "fixture:dismissed" not in archive.read_text()
+    assert "fixture:completed" in (output / "DESK.md").read_text()
 
 
 def test_action_upsert_refuses_invalidation_on_desk_row(tmp_path, call):
@@ -294,8 +363,10 @@ def test_wake_create_move_receipt_cancel_and_resume(tmp_path, call):
     resumed = call("park", action_id=identity, next_at=moved_date, reason="Fixture resumed")
     assert resumed["wake"]["cancel"] is None
     assert resumed["wake"]["create"]["trigger"]["at"] == moved_date
+    assert resumed["fields"]["last_wake"] == "fixture-wake-2"
     call("wake_receipt", action_id=identity, wake_id="fixture-wake-3",
          revision=resumed["wake"]["create"]["revision"])
+    assert ledger.get("action", identity)["fields"]["last_wake"] == "fixture-wake-2"
     result = call("deliver", action_id=identity, proof={"receipt_ref": "fixture:sent"})
     assert result["wake"] == {"cancel": "fixture-wake-3"}
     assert ledger.get("action", identity)["fields"].get("wake") is None

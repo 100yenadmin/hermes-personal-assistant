@@ -92,7 +92,25 @@ DISPATCH_CMD_RE = re.compile(
     + rf"(?P<launch>codex{CODEX_OPTIONS}[ \t]+exec|(?:agy|claude)[ \t]+-p|"
     rf"""(?:(?:bash|sh)[ \t]+-l?c|tmux[ \t]+new(?:-session)?{TMUX_OPTIONS})[ \t]+"""
     rf"""(?P<script>{SHELL_QUOTED}))(?=$|[\s;|&()<>])"""
-    rf"|{SHELL_QUOTED}|{SHELL_COMMENT}")
+    rf"|{SHELL_QUOTED}|{SHELL_COMMENT}|(?P<compound>[(){{}}\x60])|(?P<pipe>(?<![|>])\|(?!\|))")
+PROBE_MODEL = r"(?:-m|--model)(?:[ \t]+|=)[a-zA-Z0-9][a-zA-Z0-9._:/-]*"
+PROBE_HEAD_RE = re.compile(
+    rf"[ \t]*(?:(?:nice(?:[ \t]+-n[ \t]+[+-]?\d+)?|time(?:[ \t]+-p)?|timeout[ \t]+\d+(?:\.\d+)?)[ \t]+)*"
+    rf"(?:[\w./-]+/)?(?:codex(?:[ \t]+{PROBE_MODEL})*[ \t]+exec|(?:agy|claude)[ \t]+-p)")
+PROBE_PROMPT_RE = re.compile(
+    r"""(?P<quote>['"])(?ai:(?:reply|respond|answer|say)(?: back)?(?: with)?"""
+    r"""(?: exactly| only| just): (?=[a-z0-9.! -]{1,24}(?P=quote))"""
+    r"""[a-z0-9.!-]+(?: +[a-z0-9.!-]+){0,2})(?P=quote)""")
+PROBE_STDIN = r"<[ \t]*/dev/null"
+PROBE_OPTIONS = rf"(?:[ \t]+(?:{PROBE_MODEL}|--skip-git-repo-check|--ephemeral|--json))*"
+# The prompt and input redirect are both required. Output may be piped onward; a launch fed by that pipe is no probe.
+PROBE_TAIL_RE = re.compile(
+    rf"{PROBE_OPTIONS}(?P<before>[ \t]*{PROBE_STDIN})?(?(before){PROBE_OPTIONS})[ \t]+"
+    rf"(?P<prompt>{SHELL_QUOTED}){PROBE_OPTIONS}(?P<after>[ \t]*{PROBE_STDIN})?"
+    r"(?:[ \t]+2>&1)?(?:[ \t]+#[^\n]*)?[ \t]*(?=$|\n|;|&&|\|)")
+# Each comment must end its line, so a run of "#" has only one way to match.
+PIPE_CONTINUATION_RE = re.compile(r"&?(?:\s|#[^\n]*(?:\n|\Z))*")
+AGENT_WORD_RE = re.compile(r"(?<![\w-])(?:codex|claude|agy)(?![\w-])")
 BACKTICK = r"\x60(?:\\[\s\S]|[^\x60\\])*\x60"
 BODY_SUB_RE = re.compile(r"\\[\s\S]|\$\(\(|\$\(|" + BACKTICK)
 SUB_PAREN_RE = re.compile(rf"{SHELL_QUOTED}|{SHELL_COMMENT}|{BACKTICK}|[()]")
@@ -300,7 +318,7 @@ def _body_substitutions(command: str, pos: int, end: int):
 
 def _heredoc_commands(command: str):
     if "<<" not in command:
-        yield command
+        yield command, True
         return
     markers, parts = [], []
     start = pos = arithmetic = 0
@@ -321,35 +339,66 @@ def _heredoc_commands(command: str):
                     closer = line[0].removesuffix("\n").removesuffix("\r")
                     if (closer.lstrip("\t") if tabs else closer) == word:
                         if not quoted:
-                            yield from _body_substitutions(command, pos, line.start())
+                            yield from ((body, False) for body in _body_substitutions(command, pos, line.start()))
                         pos = line.end()
                         break
                 else:
                     if not quoted:
-                        yield from _body_substitutions(command, pos, len(command))
-                    yield "".join(parts)
+                        yield from ((body, False) for body in _body_substitutions(command, pos, len(command)))
+                    yield "".join(parts), True
                     return
             start = pos
             markers.clear()
     parts.append(command[start:])
-    yield "".join(parts)
+    yield "".join(parts), True
+
+
+def _literal_probe(source, match):
+    if not PROBE_HEAD_RE.fullmatch(match[0]):
+        return False
+    tail = PROBE_TAIL_RE.match(source, match.end())
+    return bool(tail and bool(tail["before"]) != bool(tail["after"])
+                and PROBE_PROMPT_RE.fullmatch(tail["prompt"]))
+
+
+def _shell_launches(command: str, *, check_probes=False):
+    command = command.replace("\\\n", "")
+    for source, top_level in _heredoc_commands(command):
+        simple = check_probes and top_level
+        pipe_end = None
+        for match in DISPATCH_CMD_RE.finditer(source):
+            if match["compound"]:
+                simple = False  # The scanner does not resolve compound command input.
+            if match["pipe"]:
+                pipe_end = match.end()
+            if match["launch"] is None:
+                continue
+            script = match["script"]
+            if script is None:
+                yield bool(simple and _literal_probe(source, match)
+                           and (pipe_end is None or
+                                not PIPE_CONTINUATION_RE.fullmatch(source, pipe_end, match.start())))
+                pipe_end = None
+                continue
+            quote, script = script[0], script[1:-1]
+            if quote == '"':
+                script = re.sub(r'\\([\\\x60"$\n])', lambda m: m[1].rstrip("\n"), script)
+            if quote in "'\"":
+                yield from _shell_launches(script)
 
 
 def _shell_dispatch(command: str) -> bool:
-    command = command.replace("\\\n", "")
-    matches = (match for script in _heredoc_commands(command) for match in DISPATCH_CMD_RE.finditer(script))
-    for match in matches:
-        if match["launch"] is None:  # Skip quotes and comments elsewhere in the command.
-            continue
-        script = match["script"]
-        if script is None:
-            return True
-        quote, script = script[0], script[1:-1]
-        if quote == '"':
-            script = re.sub(r'\\([\\\x60"$\n])', lambda m: m[1].rstrip("\n"), script)
-        if quote in "'\"" and _shell_dispatch(script):
-            return True
-    return False
+    return next(_shell_launches(command), None) is not None
+
+
+def _only_probes(command: str) -> bool:
+    launches = list(_shell_launches(command, check_probes=True))
+    # An agent name outside a recognized probe may be a launch the scanner cannot see.
+    # Count again without quotes and escapes, since the shell reads c'odex' as codex.
+    bare = re.sub(r"""\\\n|['"\\]""", "", command)
+    # An expansion can hide a launch, such as $RUNNER exec, so a command with $ or a backtick is never only a probe.
+    return not set("$`") & set(command) and bool(launches) and all(launches) and all(
+        len(AGENT_WORD_RE.findall(text)) == len(launches) for text in (command, bare))
 
 
 class DeskHooks:
@@ -373,7 +422,10 @@ class DeskHooks:
             from .state import Ledger
 
             return [dict(id=row["action_id"], **{key: row[key] for key in ("state", "created_at", "updated_at")},
-                         **{key: row["fields"].get(key) for key in ("title", "project", "source_ref", "wake", "loop_kind")})
+                         **{key: row["fields"].get(key) for key in
+                            ("title", "project", "source_ref", "wake", "loop_kind")},
+                         # Only pa_desk may say that it released a wake.
+                         last_wake=row["fields"].get("last_wake") if row["fields"].get("desk") is True else None)
                     for row in desk._rows(Ledger(self.root, read_only=True))]
         except Exception:
             return []
@@ -401,6 +453,8 @@ class DeskHooks:
                     continue
                 if len(value) >= minimum and value in haystack:
                     return row["id"], field
+        if recent_filter is None:
+            return None
         minutes = self._desk_setting("cover_recent_minutes", 10)
         if type(minutes) not in (int, float) or not minutes > 0:
             return None
@@ -410,7 +464,7 @@ class DeskHooks:
             except (TypeError, ValueError):
                 continue
             if 0 <= (self._clock() - created.replace(tzinfo=created.tzinfo or timezone.utc)).total_seconds() <= minutes * 60:
-                if recent_filter is None or recent_filter(row["id"]):
+                if recent_filter(row["id"]):
                     return row["id"], "recent"
         return None
 
@@ -728,6 +782,10 @@ class DeskHooks:
         args = args if isinstance(args, dict) else {}
         verdict = None
         dispatch = self._is_dispatch(tool_name, args)
+        if dispatch and tool_name == "terminal" and _only_probes(str(args.get("command", ""))):
+            dispatch = False
+            with suppress(Exception):
+                self.log("dispatch_probe", tool=tool_name, summary=self._dispatch_summary(tool_name, args))
         row_id = self._first_desk_id(args) if dispatch else None
         unregistered = dispatch and row_id is None
         if unregistered and mode == "enforce":
@@ -847,8 +905,10 @@ class DeskHooks:
         fields = {}
         try:
             if wake_id not in (None, ""):
-                finished = None
+                released = finished = None
                 for row in self._desk_rows():
+                    if released is None and row.get("last_wake") is not None and str(row["last_wake"]) == str(wake_id):
+                        released = row
                     if row.get("wake") is None or str(row["wake"]) != str(wake_id):
                         continue
                     if row["state"] == "open":
@@ -857,6 +917,10 @@ class DeskHooks:
                     if finished is None and row["state"] in ("closed", "parked"):
                         finished = row
                 else:
+                    if released is not None:
+                        self.log("wake_change_ok", action=action, wake_id=wake_id,
+                                 row=released["id"], state=released["state"], by="released")
+                        return
                     if finished is not None:
                         self.log("wake_change_ok", action=action, wake_id=wake_id,
                                  row=finished["id"], state=finished["state"])

@@ -1254,7 +1254,7 @@ def _resolve_cases_path(cases_arg: str | None, evidence_dir: Path) -> Path:
 
 LABELLED_LLM = {"promise_unrecorded", "ask_unrecorded", "awaited_unwatched",
                 "file_unattached", "stale_voice", "truncated_helper"}
-LABELLED_TOOL = {"dispatch_unregistered", "wake_change_untracked"}
+LABELLED_TOOL = {"dispatch_unregistered", "dispatch_probe", "wake_change_untracked"}
 LABELLED_HOOK_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
 
 

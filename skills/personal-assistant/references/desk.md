@@ -12,7 +12,17 @@ Use `update` with `action_id` and the changed fields. Give a `reason` when
 changing the recipient, deliverable or trigger. Use `park` with `action_id`,
 `reason` and either a new `next_at` or `state` of `optional` or `dropped`.
 Set a new date to resume an optional row. Use `list` with `state` of `open`
-(default), `parked`, `closed` or `all`. Legacy loops appear as `needs_triage`.
+(default), `parked`, `closed` or `all`. Only open legacy loops have
+`needs_triage`. Dismissed legacy loops are closed. Completed legacy loops
+without confirmation remain open. The follow-through list still chases a
+dismissed legacy loop, so set its status to `cancelled` to stop that too.
+
+Use `list` with `state: closed` and `since` to see rows closed after a time.
+Give an ISO timestamp with an offset, such as `2026-12-22T09:00:00Z`.
+The newest closures come first. Each row gives `landed_at` in UTC and an
+`outcome` of `done` or `dropped`. The time comes from the recorded
+confirmation or drop, with the row update time as fallback. Legacy loops
+use a confirmation or cancellation timestamp with an offset when available.
 
 Use `deliver` with `action_id` and a `proof` object once the row's outcome
 is met. For `message_delivered`, give `receipt_ref`. For
@@ -32,6 +42,10 @@ create, record the returned wake ID and the saved revision with
 If `wake_receipt` is refused because the row changed or closed, cancel the wake
 you just created. Repeating a receipt for the wake the row already holds is
 accepted and changes nothing, so never cancel that wake.
+
+When an edit releases a wake, the row remembers its ID in `last_wake`.
+Cancelling that ID logs `wake_change_ok` with `by: released`. If an open row
+still holds the ID as its current wake, the hook logs `wake_change_untracked`.
 
 If the `pulse` create fails, first use `list` to check the row. Retry with `update`
 and the same `next_at` only if the row is still open and its `next_at` (shown as
@@ -55,6 +69,16 @@ requires a gateway restart.
   The ask check remains log-only.
 
 Launch detection covers `time`, `xargs`, and quoted `tmux new-session` commands, plus Codex global options before `exec`. Failed delivery records include any supplied target.
+
+A terminal availability probe logs `dispatch_probe` and can run without a
+desk row. Use a single quoted prompt such as `"Reply with exactly: OK"` and
+`</dev/null`. The requested reply can have one to three plain words and at
+most 24 characters. Use letters, digits, spaces, periods, exclamation marks,
+and hyphens. The prompt must say `exactly:`, `only:` or `just:`. Output may be
+piped onward. A probe takes no piped input, shell substitutions, extra
+arguments, or options that add instructions. Every launch in the command
+must qualify, and the command must not name `codex`, `claude` or `agy`
+anywhere else. The exception applies only to terminal calls.
 
 `desk.owner_names` lists extra names the plan guard recognizes as the owner.
 `desk.delivery_tools` lists terminal delivery command names (default `[speak-tool]`).
@@ -81,6 +105,13 @@ allows all senders). It skips fenced blocks, paths quoted from the owner's openi
 message, `[SILENT]` replies, child sessions, and platforms outside the list.
 Only enforce adds a warning on the next turn.
 
-**Precision.** Open rows cover promises and dispatches by desk ID, normalized title of at least 12 characters, source reference of at least 12 characters (at least 6 if it contains `:`, `/`, `#` or a digit), or creation within `desk.cover_recent_minutes` (default 10, disable with 0). Our promises, tasks and waits can cover promises. Only tasks can cover dispatches. The events `promise_covered`, `dispatch_covered`, `dispatch_retry`, and `wake_change_ok` never warn or block.
+Open rows cover promises and dispatches by desk ID, normalized title of at
+least 12 characters, or source reference of at least 12 characters. A source
+reference can be as short as 6 characters if it contains `:`, `/`, `#` or a
+digit. Our promises, tasks and waits can cover promises. Only tasks can cover
+dispatches. Recent creation covers dispatches only, using
+`desk.cover_recent_minutes` (default 10, disable with 0). The events
+`promise_covered`, `dispatch_covered`, `dispatch_retry`, `dispatch_probe`,
+and `wake_change_ok` never warn or block.
 Turn signals (`promise_unrecorded`, `promise_covered`, `ask_unrecorded`, `awaited_unwatched`, `file_unattached`, `stale_voice`) carry a `source` key of the form `hermes:<session_id>:<hash>:<ms>:a`, where `a` means the reply was stamped after LCM-X stored it; `truncated_helper` keeps `source` as the helper kind. Set `desk.warning_suffix` to an event-to-template mapping for enforce warnings. Templates can use `{source}`, `{session_id}`, `{at}`, and `{event}`.
 Run `python tools/desk_replay.py --labelled <file.jsonl> [--json]` to print counts only. Each JSONL row has a `hook`, Boolean `label`, and optional `messages` and `open_rows` with `action_id` and row fields. Supply an ISO timestamp in `at` to fix the clock. The defaults for `platform` and `session_id` are `telegram` and `labelled`. Supply `tool_call` with `name` and `args` for dispatch, wake, and delivery checks, plus `result` for delivery.

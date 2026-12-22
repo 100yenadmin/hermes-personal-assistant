@@ -571,3 +571,26 @@ def test_labelled_open_rows_require_state_and_action_id(tmp_path):
     report = run_labelled(fixture)
     assert report["errors"] == {"count": 2, "lines": [1, 2]}
     assert report["totals"] == dict(n=1, tp=0, fp=0, fn=0, tn=1, precision=None, recall=None)
+
+
+def test_labelled_replays_promise_cover_and_dispatch_probes(tmp_path):
+    fixture = tmp_path / "labelled.jsonl"
+    recent = {"at": "2026-12-22T10:00:00Z", "open_rows": [
+        {"action_id": FIXTURE_ID, "state": "open", "loop_kind": "task", "created_at": "2026-12-22T09:59:00Z"},
+    ]}
+    probe = "codex exec 'Reply with exactly: OK' </dev/null"
+    entries = [
+        {"hook": "promise_unrecorded", "label": unrecorded, **recent,
+         "messages": [{"role": "user", "content": "Fixture question"},
+                      {"role": "assistant", "content": reply}]}
+        for reply, unrecorded in [("I'll check the fixture.", True), (f"I'll check {FIXTURE_ID}.", False)]
+    ] + [
+        {"hook": "dispatch_probe", "label": is_probe,
+         "tool_call": {"name": "terminal", "args": {"command": command}}}
+        for command, is_probe in [(probe, True), (probe + "; agy -p fixture", False)]
+    ]
+    fixture.write_text("\n".join(json.dumps(entry) for entry in entries))
+    report = run_labelled(fixture)
+    assert report["unsupported"] == {}
+    assert report["errors"]["count"] == 0
+    assert report["totals"] == dict(n=4, tp=2, fp=0, fn=0, tn=2, precision=1.0, recall=1.0)
