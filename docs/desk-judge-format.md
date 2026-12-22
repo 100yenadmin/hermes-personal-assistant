@@ -51,6 +51,7 @@ Blind exports put the verdicts in `sealed-verdicts.jsonl`. Keep both private.
 | `seconds` | Elapsed wall-clock seconds for the individual attempt |
 | `cost_usd` | List-price equivalent in US dollars. Both routes run on subscriptions |
 | `sample_id` | One-based position in the run or shuffled blind sample, when assigned |
+| `key` | Ties a blind turn, its verdict and its label together. Scoring refuses files whose keys differ |
 | `file`, `line` | Input basename and one-based source line |
 | `rules` | List of existing desk checks that flagged the saved turn, when available |
 | `hook`, `label`, `miss` | For labelled runs, the check being evaluated, the expected Boolean, and whether a judged prediction disagreed |
@@ -63,20 +64,23 @@ makes its aggregate unknown. The report's `input_sha256` identifies the
 ordered model inputs and their scoring inputs.
 
 ```json
-{"format":"pa-desk-verdict/2","turn_id":"finish","session_id":"fixture","judge":"claude","model":"claude-sonnet-5-6","effort":"low","prompt_sha256":"ee7776ae110bc664a01b00653c233a806abd5745ace74c3e7abdf838723e2a14","at":"2026-12-22T09:00:00+00:00","status":"judged","items":[{"type":"commitment","what":"Send the fixture report","covered_by":{"kind":"row","id":"pa:desk:1234567890abcdef"}}],"reason":"The open row tracks the report.","commitment":true,"ask":false,"uncovered":[],"input_tokens":20,"cached_input_tokens":10,"cache_write_tokens":5,"output_tokens":30,"cost_usd":0.0007,"seconds":0.25,"sample_id":1,"file":"turns-2026-12-22.jsonl","line":1,"rules":[]}
+{"format":"pa-desk-verdict/2","turn_id":"finish","session_id":"fixture","judge":"claude","model":"claude-sonnet-5-6","effort":"low","prompt_sha256":"ee7776ae110bc664a01b00653c233a806abd5745ace74c3e7abdf838723e2a14","at":"2026-12-22T09:00:00+00:00","status":"judged","items":[{"type":"commitment","what":"Send the fixture report","covered_by":{"kind":"row","id":"pa:desk:1234567890abcdef"}}],"reason":"The open row tracks the report.","commitment":true,"ask":false,"uncovered":[],"input_tokens":20,"cached_input_tokens":10,"cache_write_tokens":5,"output_tokens":30,"cost_usd":0.0007,"seconds":0.25,"sample_id":1,"key":"3b6348d11d40f766","file":"turns-2026-12-22.jsonl","line":1,"rules":[]}
 ```
 
 ## Blind labels
 
-After a blind export, write one line per turn in `blind-turns.jsonl`. `commitment`
+After a blind export, write a `labels.jsonl` with one line for each turn in
+`blind-turns.jsonl`, and copy that turn's `key`. `commitment`
 and `ask` are true when the turn has at least one item of that type that nothing
 covers.
 
 ```
-{"sample_id":1,"commitment":true,"ask":false}
+{"key":"0123456789abcdef","commitment":true,"ask":false}
 ```
 
 Then run `tools/desk_judge.py --score sealed-verdicts.jsonl labels.jsonl --json`. It
-prints counts and scores only. `rules_flagged` and `rules_silent` separate the turns
+prints scores, cost, time and the model name, and no message text. `rules_flagged` and `rules_silent` separate the turns
 the word rules flagged from the sample they did not flag. Silent turns are sampled,
-so the total recall is for the exported turns, not for the whole day.
+so the total recall is for the exported turns, not for the whole day. A pass
+needs at least 13 real items. `unreadable_turns` counts captured lines that could
+not be read; they are left out.

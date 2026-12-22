@@ -448,7 +448,7 @@ def test_blind_export_is_shuffled_without_rules_or_verdicts_and_prunes(fake, tmp
     blind = [json.loads(line) for line in (out / "blind-turns.jsonl").read_text().splitlines()]
     sealed = [json.loads(line) for line in (out / "sealed-verdicts.jsonl").read_text().splitlines()]
     assert len(blind) == len(sealed) == 21
-    assert all(set(row) == {"sample_id", "at", "reply", "reply_truncated", "open_rows", "deliveries"} for row in blind)
+    assert all(set(row) == {"sample_id", "key", "at", "reply", "reply_truncated", "open_rows", "deliveries"} for row in blind)
     flagged, = [row for row in sealed if row["rules"]]
     assert 1 < flagged["sample_id"] < 21
     assert blind[flagged["sample_id"] - 1]["reply"] == "I'll send the fixture report."
@@ -570,13 +570,14 @@ def test_launcher_creates_clean_home_inside_launcher(fake, tmp_path, monkeypatch
     ((True, True), 0.4, "claude"), ((True, False), 0.4, "codex"),
     ((False, True), 1.4, "claude"), ((False, False), 0.4, "none"),
     ((True, True), "unknown", None), ((True, False), "unknown", None),
+    ((True, "old bar"), 0.4, "codex"),
 ])
 def test_compare_choice(tmp_path, capsys, passes, cost, choice):
     paths = []
     for route, passed, mean in zip(("codex", "claude"), passes, (1.0, cost), strict=True):
-        report = {"judge": route, "model": judge.ROUTES[route][0], "pass": passed, "not_judged": 0,
+        report = {"judge": route, "model": judge.ROUTES[route][0], "pass": bool(passed), "not_judged": 0,
                   "prompt_sha256": judge.PROMPT_SHA, "input_sha256": "fixture",
-                  "total": {"judge": {"precision": 0.9, "recall": 0.9, "tp": 12}},
+                  "total": {"judge": {"precision": 0.9, "recall": 0.84 if passed == "old bar" else 0.9, "tp": 12}},
                   "per_judged_turn": {"cost_usd": {"mean": mean}, "seconds": {"mean": 3.2}}}
         path = tmp_path / f"{route}.json"
         path.write_text(json.dumps(report))
@@ -692,7 +693,8 @@ def test_ids_survive_masking_so_verdicts_can_be_joined():
     "The wifi pass is oranges", "The password:\noranges", "Password:\n\n```\noranges\n```", "Your password is:\noranges",
     "รหัส Wi-Fi คือ ดอกไม้", "รหัสไวไฟ: ดอกไม้", "パスワード「あおぞら」", "패스워드: 구름", "I changed your password to oranges",
     "비밀번호를 구름으로 바꿨어요", "パスワードを あおぞら に変更しました", "Your credentials are oranges",
-    "The router pass is oranges", "Your login credentials\noranges", "Password reset complete.\nNew password: oranges",
+    "The router pass is oranges", "Password reset complete.\nNew password:\n```\noranges\n```", 
+    "The password reset is done.\nHere it is.\nPassword:\noranges", "Password:\n```\nuser: sam\noranges\n```", "Your credentials:\n\n```text\noranges\noranges\n```", "Your login credentials\noranges", "Password reset complete.\nNew password: oranges",
 ])
 def test_turn_that_gives_a_password_is_not_saved(tmp_path, reply):
     ctx, hooks, directory = setup(tmp_path)
@@ -709,17 +711,18 @@ def test_turn_that_gives_a_password_is_not_saved(tmp_path, reply):
     "Your access code is A7K2", "รหัส OTP ของคุณคือ ๑๒๓๔๕๖", "確認コード：８９３１", "인증코드는 9 2 3 6입니다", "พิน 4829", "핀번호 4829",
     "wifi pass Tulip77x", "card 4111 1111 1111 1111 08/29", "REDIS_URL=redis://:Tulip77x@cache:6379/0", "api_key=oranges",
     "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "API key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "API key: oranges",
-    "**API key:** oranges", "`api_key`: `oranges`", "**Token:** Tulip77x",
+    "**API key:** oranges", '**API key:** "oranges"', "CVV:        482", "`api_key`: `oranges`", "**Token:** Tulip77x",
     "인증번호는 4  8  2  9입니다", "Lockbox: 4829", "도어락 4829", "オートロックは4829です", "recovery codes: 1234-5678-9012",
 ])
 def test_masking_reviewers_examples(text):
-    assert not re.search("A7K2|๑๒|８９|8931|1234|9 2 3|4829|4  8|Tulip77|4111|oranges|wJalr|EXAMPLE", mask_text(text)), mask_text(text)
+    assert not re.search("A7K2|482|๑๒|８９|8931|1234|9 2 3|4829|4  8|Tulip77|4111|oranges|wJalr|EXAMPLE", mask_text(text)), mask_text(text)
 
 
 @pytest.mark.parametrize("text", [
     "Next session: I'll send notes.", "The key: I'll call Sam first.", "Cookie: I'll bake them tomorrow.",
     "Turkey: I'll book the hotel.", "API key: I'll send it tomorrow.", "Your boarding pass is ready, I'll send it.",
-    "암호화폐 가격은 내일 알려드릴게요.", "キャンパスは明日案内します。", "I'll rotate the credentials on Friday.", "I'll renew my passport on Friday.",
+    "암호화폐 가격은 내일 알려드릴게요.", "キャンパスは明日案内します。", "I'll rotate the credentials on Friday.", "Keep your credentials safe.\nShould I book Monday?", "The first pass is done. I'll send the report tomorrow.",
+    "I'll rotate the credentials on Friday.\nThen I'll tell you.", "Trip 2026-01-18-2026-01-21", "I'll renew my passport on Friday.",
 ])
 def test_masking_keeps_promises(text):
     assert mask_text(text) == text
@@ -894,7 +897,7 @@ def test_each_item_needs_its_own_cover(items, uncovered):
 
 
 @pytest.mark.parametrize("answer", [
-    None, {"items": []}, {"items": None, "reason": ""}, {"items": [], "reason": "", "extra": 1}, {"items": ["x"], "reason": ""},
+    None, {"items": []}, {"items": None, "reason": ""}, {"items": [], "reason": "", "extra": 1}, {"items": [item("ask", what=" ")], "reason": ""}, {"items": ["x"], "reason": ""},
     {"items": [item("other")], "reason": ""}, {"items": [item("ask", "other")], "reason": ""},
     {"items": [item("ask", what=None)], "reason": ""}, {"items": [item("ask", identity=1)], "reason": ""},
     {"items": [dict(item("ask"), extra=1)], "reason": ""},
@@ -911,18 +914,19 @@ def test_item_text_is_masked_and_short():
 
 def sealed_row(i, uncovered, rules=(), status="judged"):
     answer = None if status != "judged" else {"items": [], "reason": "", "commitment": False, "ask": False, "uncovered": uncovered}
-    return dict(judge.verdict_record({}, "claude", "timeout", None, answer), sample_id=i, rules=list(rules))
+    return dict(judge.verdict_record({}, "claude", "timeout", None, answer), key=f"k{i}", rules=list(rules))
 
 
-def test_blind_score(tmp_path, capsys):
+def test_blind_score(tmp_path, capsys, monkeypatch):
     sealed, labels = tmp_path / "sealed.jsonl", tmp_path / "labels.jsonl"
+    monkeypatch.setattr(judge, "MIN_REAL", 2)
     rows = [sealed_row(1, ["commitment"], ["promise_unrecorded"]), sealed_row(2, [], ["promise_unrecorded"]),
             sealed_row(3, ["ask"]), sealed_row(4, [])]
     truth = [(True, False), (False, False), (False, True), (False, False)]
 
     def save(rows, truth):
         sealed.write_text("".join(json.dumps(row) + "\n" for row in rows))
-        labels.write_text("".join(json.dumps({"sample_id": i, "commitment": c, "ask": a}) + "\n"
+        labels.write_text("".join(json.dumps({"key": f"k{i}", "commitment": c, "ask": a}) + "\n"
                                   for i, (c, a) in enumerate(truth, 1)))
         code = judge.main(["--score", str(sealed), str(labels), "--json"])
         return code, json.loads(capsys.readouterr().out)
@@ -931,15 +935,22 @@ def test_blind_score(tmp_path, capsys):
     assert code == 0 and report["pass"] and report["rules_silent_turns"] == 2
     assert report["judge_scores"]["total"]["tp"] == 2 and report["judge_scores"]["rules_silent"]["tp"] == 1
     assert (report["rule_scores"]["total"]["fp"], report["rule_scores"]["rules_silent"]["fn"]) == (1, 1)
+    monkeypatch.setattr(judge, "MIN_REAL", 3)
+    assert not save(rows, truth)[1]["pass"]
+    monkeypatch.setattr(judge, "MIN_REAL", 2)
     assert not save(rows, [(True, True), *truth[1:]])[1]["pass"]  # Recall falls to 2 of 3.
     assert not save([*rows[:3], sealed_row(4, None, status="not_judged")], truth)[1]["pass"]
     for bad in (truth[:3], [*truth, (False, False)], [*truth[:3], (None, False)]):
         with pytest.raises(SystemExit):
             save(rows, bad)
     save(rows, truth)
-    labels.write_text(labels.read_text() + '{"sample_id":1,"commitment":false,"ask":false}\n')
+    labels.write_text(labels.read_text() + '{"key":"k1","commitment":false,"ask":false}\n')
     with pytest.raises(SystemExit):
         judge.main(["--score", str(sealed), str(labels)])
+    assert save([*rows, judge.verdict_record({}, "claude", "invalid_input")], truth)[1]["unreadable_turns"] == 1
+    for changed in ([*rows, rows[0]], [*rows[:3], dict(rows[3], judge="codex")], [*rows[:3], dict(rows[3], key="other")]):
+        with pytest.raises(SystemExit):
+            save(changed, truth)
 
 
 def test_two_models_export_the_same_blind_turns(tmp_path, capsys, monkeypatch):
@@ -954,3 +965,29 @@ def test_two_models_export_the_same_blind_turns(tmp_path, capsys, monkeypatch):
         judge.main(["--judge", route, "--turns", str(directory), "--blind-export", str(tmp_path / route), "--json"])
         assert json.loads(capsys.readouterr().out)["rules_silent"] == {"captured": 30, "sampled": 20}
     assert (tmp_path / "claude/blind-turns.jsonl").read_bytes() == (tmp_path / "codex/blind-turns.jsonl").read_bytes()
+
+
+def test_a_day_that_grew_cannot_be_scored_with_old_labels(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(judge, "judge_turn", lambda turn, route, *_, **__: judge.verdict_record(
+        turn, route, "", None, {"items": [], "reason": "", "commitment": False, "ask": False, "uncovered": []}))
+    day, directory, labels = datetime.now(timezone.utc).date(), tmp_path / "turns", tmp_path / "labels.jsonl"
+
+    def save(i):
+        append_turn(directory, day, {"turn_id": str(i), "reply": f"Report {i} is done.", "desk_recorded": False,
+                                     "open_rows": [], "deliveries": []})
+
+    def export(name):
+        judge.main(["--judge", "claude", "--turns", str(directory), "--blind-export", str(tmp_path / name), "--json"])
+
+    for i in range(30):
+        save(i)
+    export("first")
+    blind = [json.loads(line) for line in (tmp_path / "first/blind-turns.jsonl").read_text().splitlines()]
+    labels.write_text("".join(json.dumps({"key": row["key"], "commitment": False, "ask": False}) + "\n" for row in blind))
+    save(30)
+    export("second")
+    capsys.readouterr()
+    judge.main(["--score", str(tmp_path / "first/sealed-verdicts.jsonl"), str(labels), "--json"])
+    assert json.loads(capsys.readouterr().out)["turns"] == 20
+    with pytest.raises(SystemExit):
+        judge.main(["--score", str(tmp_path / "second/sealed-verdicts.jsonl"), str(labels)])

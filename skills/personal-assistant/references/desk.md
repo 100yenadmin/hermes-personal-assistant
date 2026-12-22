@@ -166,9 +166,10 @@ For a fresh-day review, use `--turns` and `--blind-export`, and label from
 newest saved UTC day, or the one given with `--day YYYY-MM-DD`. Nothing
 deletes an export automatically: delete it yourself by the report's
 `delete_export_by` date. Export each model to its own folder with the
-same `--day`; both get the same turns in the same order. Score the finished
+same `--day`; both get the same turns in the same order. Wait until
+that UTC day is over, because a new turn changes the sample. Score the finished
 labels with `--score SEALED LABELS`. The bar is at least 85% precision and 85%
-recall, with every turn judged. A labelled run also needs at least 29 labels, 13
-of them real. If it misses the bar, show the labeller the report's misses
+recall, with every turn judged and at least 13 real items. On a quiet day, join
+the files of several days. A labelled run also needs at least 29 labels. If it misses the bar, show the labeller the report's misses
 before changing the prompt more than once. Keep the files private. The repo's
 `docs/desk-judge-format.md` describes the versioned turn and verdict records.

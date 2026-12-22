@@ -28,25 +28,23 @@ SENSITIVE = re.compile(
     r"""|(?<![0-9])[0-9]{8,10}:[a-z0-9_-]{20,}"""
     r"""|(?<![\w/+.=-])(?=[a-z0-9/+]*[0-9])(?=[a-z0-9/+]*[/+])[a-z0-9/+]{40}(?![\w/+=-])"""
     r"""|\b(?:set-)?cookie[ \t]*:[ \t]*[^\s=]{1,64}=[^\r\n]*|\bpassphrase[ \t]*[:=][ \t]*[^\r\n]+"""
-    r"""|(?<![a-z0-9])(?:api|access|secret|private|license)[ _-]?(?:key|token)["'*_`]{0,3}[ \t]*(?:[:=]|\bis\b)[ \t*_`]*"""
+    r"""|(?<![a-z0-9])(?:api|access|secret|private|license)[ _-]?(?:key|token)["'*_`]{0,3}[ \t]*(?:[:=]|\bis\b)[ \t*_`"']*"""
     r"""(?!(?:i|we|it|you|they)\b)[^\s,;"'<>]+"""
     # A bare word such as "key:" may start a sentence, so an unquoted value needs a digit or real length.
     r"""|(?<![\w-])(?:[\w-]{0,40}[_-])?(?:key|token|password|passwd|secret|cookie|session|pwd|pw)\b["'*_`]{0,3}[ \t]*[:=][ \t*_`]*"""
     r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'(?![a-z])|(?=[^\s,;"'’<>]{0,200}[0-9]|[^\s,;"'’<>]{16})[^\s,;"'<>]+)"""
     r"""|(?<![\w-])[\w-]{0,60}(?:key|token|password|passwd|secret|session|pwd|pw)=[^\s,;"'<>]+"""
-    r"""|\bcvv\b[ \t:=]{0,8}[0-9]{3,4}(?![0-9])""", re.I
+    r"""|\bcvv\b[ \t:=]{0,64}[0-9]{3,4}(?![0-9])""", re.I
 )
 # A password can be any words, so no pattern can tell which ones it is. Any mention counts as giving one.
 PASSWORD_WORD = (
-    r"(?<![a-z0-9])(?:passwords?|passwd|passphrases?|passcodes?|pwd?|(?:wi-?fi|door|gate|login)[ \t]pass)(?![a-z0-9])"
+    r"(?<![a-z0-9])(?:passwords?|passwd|passphrases?|passcodes?|pwd?|(?:wi-?fi|router|network|guest|admin|door|gate|login)[ \t]pass)(?![a-z0-9])"
     r"|รหัส|พาสเวิร์ด|パスワード|暗証番号|(?<![ァ-ヶー])パス(?=[ \t]*[はを:=])|비밀번호|비번|패스워드|암호(?!화)"
 )
 # These words are common in ordinary replies, so they count only when a value seems to follow.
-VALUE_WORD = r"(?<![a-z0-9])(?:secrets?|credentials?)\b[^\r\n]{0,32}?(?:\bis\b|\bare\b|[:=]|(?=[\r\n]))"
-VALUE_WORD += r"|(?<![a-z0-9])(?<!boarding )(?<!day )(?<!season )pass(?=[ \t]*(?:[:=]|is\b))"
+VALUE_WORD = r"(?<![a-z0-9])(?:secrets?|credentials?)\b(?:[^\n]{0,32}?(?:\bis\b|\bare\b|[:=])|(?=[ \t*_]*\n))"
+VALUE_WORD += r"|(?<![a-z0-9])pass(?=[ \t]*[:=])"
 PASSWORD_GIVEN = re.compile(rf"(?:{PASSWORD_WORD}|{VALUE_WORD})", re.I)
-# In a labelled reply, hide the rest of that line, or the next line when the value stands there.
-PASSWORD_REST = re.compile(rf"({PASSWORD_GIVEN.pattern})([^\r\n]*)((?:[\r\n]\s*[^\s][^\r\n]*){{0,2}})", re.I)
 SECRET_WORD = re.compile(
     rf"{PASSWORD_WORD}|(?<![a-z0-9])(?:secrets?|credentials?|lockbox|keypad|codes?|otp|pin|cvv|verif(?:y|ication)|activation|2fa|mfa|tokens?|api[ _-]?keys?"
     r"|pass|sign(?:ing)?[ -]?in|log(?:ging)?[ -]?in)(?![a-z0-9])"
@@ -55,7 +53,7 @@ SECRET_WORD = re.compile(
 NEAR = 48
 CANDIDATE = re.compile(r"(?<![A-Za-z0-9])(?:[0-9]{2,4}[ -]{1,3}[0-9]{2,4}|[0-9](?:[ -]{1,3}[0-9]){3,7})(?![A-Za-z0-9-])|[A-Za-z0-9+=.@#$%^&!~_-]+")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2})?")
-CARD_DIGITS = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9-])|[0-9]+(?:[ -]+[0-9]+)*")  # Dates are matched first and kept.
+CARD_DIGITS = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])|[0-9]+(?:[ -]+[0-9]+)*")  # Dates are matched first and kept.
 LONG_TOKEN = re.compile(r"(?<![\w-])[A-Za-z0-9_+-]{24,}={0,2}(?![\w-])")
 
 
@@ -83,6 +81,28 @@ def _plain(text):
 
 def gives_password(text):
     return PASSWORD_GIVEN.search(_plain(text)) is not None
+
+
+def _hide_passwords(text):
+    """Hide the rest of a line after a password word, or the next line or fenced block when the value stands there."""
+    lines, waiting, fenced = [], False, False
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        end = line[len(body):]
+        if waiting and body.strip():
+            if body.lstrip().startswith("```"):
+                waiting, fenced = not fenced, not fenced
+                lines.append(line)
+                continue
+            waiting = fenced
+            lines.append(MASK + end)
+            continue
+        if match := None if waiting else PASSWORD_GIVEN.search(line):
+            rest = body[match.end():].strip(" \t*_")
+            waiting = rest.endswith((":", "=")) or bool(re.fullmatch("is|are|คือ|は|는|은|", rest, re.I))
+            line = body[:match.end()] + (MASK if rest else "") + end
+        lines.append(line)
+    return "".join(lines)
 
 
 def _mask_near(text):
@@ -120,17 +140,7 @@ def _mask_token(match):
 
 def mask_text(text, host=None):
     """Hide likely secrets. Over-masking is preferred, because a promise rarely depends on a number."""
-    def hide_rest(match):
-        rest, following = match[2].strip(" \t*_"), match[3]
-        if following and (rest.endswith((":", "=")) or re.fullmatch("is|are|คือ|は|는|은|", rest, re.I)):
-            lines = following.split("\n")
-            first = next(index for index, line in enumerate(lines) if line.strip())
-            fenced = lines[first].lstrip().startswith("```")
-            following = "" if fenced else "".join("\n" + line for line in lines[first + 1:])
-            rest = "hidden"
-        return match[1] + (MASK if rest else "") + PASSWORD_REST.sub(hide_rest, following)
-
-    text = PASSWORD_REST.sub(hide_rest, _plain(text))
+    text = _hide_passwords(_plain(text))
     # Only these exact structured IDs bypass the masks.
     parts = IDENTIFIER.split(text)
     for index in range(0, len(parts), 2):
