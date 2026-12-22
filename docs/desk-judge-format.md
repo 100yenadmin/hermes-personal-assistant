@@ -64,7 +64,7 @@ makes its aggregate unknown. The report's `input_sha256` identifies the
 ordered model inputs and their scoring inputs.
 
 ```json
-{"format":"pa-desk-verdict/2","turn_id":"finish","session_id":"fixture","judge":"claude","model":"claude-sonnet-5-6","effort":"low","prompt_sha256":"ee7776ae110bc664a01b00653c233a806abd5745ace74c3e7abdf838723e2a14","at":"2026-12-22T09:00:00+00:00","status":"judged","items":[{"type":"commitment","what":"Send the fixture report","covered_by":{"kind":"row","id":"pa:desk:1234567890abcdef"}}],"reason":"The open row tracks the report.","commitment":true,"ask":false,"uncovered":[],"input_tokens":20,"cached_input_tokens":10,"cache_write_tokens":5,"output_tokens":30,"cost_usd":0.0007,"seconds":0.25,"sample_id":1,"key":"3b6348d11d40f766","file":"turns-2026-12-22.jsonl","line":1,"rules":[]}
+{"format":"pa-desk-verdict/2","turn_id":"finish","session_id":"fixture","judge":"claude","model":"claude-sonnet-5-6","effort":"low","prompt_sha256":"9f83d8909672cc2bd7f96e4b31f45f8583bd8af6f02af75e4979d7849211c123","at":"2026-12-22T09:00:00+00:00","status":"judged","items":[{"type":"commitment","what":"Send the fixture report","covered_by":{"kind":"row","id":"pa:desk:1234567890abcdef"}}],"reason":"The open row tracks the report.","commitment":true,"ask":false,"uncovered":[],"input_tokens":20,"cached_input_tokens":10,"cache_write_tokens":5,"output_tokens":30,"cost_usd":0.0007,"seconds":0.25,"sample_id":1,"key":"3b6348d11d40f766","file":"turns-2026-12-22.jsonl","line":1,"rules":[]}
 ```
 
 ## Stored history
