@@ -61,11 +61,11 @@ when there are none.
 A commitment is the assistant telling someone that they will get something, or that it
 will do a specific thing. A conditional promise counts, such as "Once you pick a date,
 I'll book it". So does a result the person was told to expect from another agent.
-These are not commitments: completed work; a general plan, direction or order of work,
-unless it names a specific thing the person will get, or when they will get it; an offer
-the person has not accepted, such as "I can draft it if you like"; a change in how the
-assistant itself will behave, such as "I'll keep my replies shorter"; and a job that
-already runs by itself on a schedule.
+These are not commitments: completed work; a general plan or direction, unless it names
+a specific thing the person will get, or a time; a line that only says what a stretch of
+work will start with; an offer the person has not accepted, such as "I can draft it if
+you like"; a small change in how the assistant itself will behave, such as "I'll keep my
+replies shorter"; and a job that already runs by itself on a schedule.
 An ask is a question whose answer changes what happens next. These are not asks: a
 friendly or rhetorical question; one the reply already resolves; an offer of extra work,
 such as "Want me to draft it?"; and an invitation to correct a small detail.
