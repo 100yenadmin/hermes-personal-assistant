@@ -115,3 +115,64 @@ dispatches. Recent creation covers dispatches only, using
 and `wake_change_ok` never warn or block.
 Turn signals (`promise_unrecorded`, `promise_covered`, `ask_unrecorded`, `awaited_unwatched`, `file_unattached`, `stale_voice`) carry a `source` key of the form `hermes:<session_id>:<hash>:<ms>:a`, where `a` means the reply was stamped after LCM-X stored it; `truncated_helper` keeps `source` as the helper kind. Set `desk.warning_suffix` to an event-to-template mapping for enforce warnings. Templates can use `{source}`, `{session_id}`, `{at}`, and `{event}`.
 Run `python tools/desk_replay.py --labelled <file.jsonl> [--json]` to print counts only. Each JSONL row has a `hook`, Boolean `label`, and optional `messages` and `open_rows` with `action_id` and row fields. Supply an ISO timestamp in `at` to fix the clock. The defaults for `platform` and `session_id` are `telegram` and `labelled`. Supply `tool_call` with `name` and `args` for dispatch, wake, and delivery checks, plus `result` for delivery.
+
+## Judge
+
+Set `desk.judge_capture: true` with `desk_hooks: shadow` or `enforce` to
+save finished replies (up to 8,000 characters), turn identifiers, open desk
+rows, and successful deliveries (up to 300 characters of each message).
+A Boolean records whether a desk write succeeded so the offline runner can
+replay the promise and ask rules. Capture skips child and `[SILENT]` turns
+and leaves out the user's message. Hermes redaction, when available, and
+local masks run before saving. They cover private keys, known key formats,
+long tokens, authorization headers, cookies, URL credentials, card numbers,
+any lone six-digit number, and anything that looks like a code or password
+within 48 characters of a word such as `code`, `PIN`, `login` or `password`
+in English, Thai, Japanese and Korean. Ordinary numbers near those words are
+hidden too. A reply that mentions a password in any of these
+languages is not saved, because a password can be any words.
+`desk-shadow.jsonl` then logs `judge_capture_skipped` with
+`reason: sensitive`. A secret written as a plain word with
+nothing to mark it is not recognized, so treat the files as private. A turn
+is also skipped when the desk cannot be read.
+
+UTC day files live in `plugin-data/personal-assistant/desk-judge/` under
+the profile (directory mode 0700, files 0600). At gateway start and at each
+capture, the plugin deletes files more than `desk.judge_keep_days` UTC days old.
+The default is 7. Set `desk.judge_keep_days: keep` to keep every file, then
+restart the gateway: the setting is read once at start. A value
+that is neither a whole number of at least 1 nor `keep` deletes nothing and is
+logged as an error in `desk-shadow.jsonl`. Nothing is deleted while the gateway or
+capture is off, and the offline judge never deletes captures.
+To stop capture, set `desk.judge_capture: false` and restart the gateway.
+Delete the `desk-judge` directory under the profile to erase saved captures.
+
+Run the repo-only `tools/desk_judge.py` with `--judge codex` for gpt-6.2-sol
+at medium or `--judge claude` for claude-sonnet-5-6 at low. Both use the same
+prompt and run up to four turns at once. In a labelled reply that mentions a
+password, the rest of that line is hidden from the model, and the report
+counts it in `sensitive_replies`. Set `--jobs 1` for serial runs.
+Use `--labelled FILE` for scoring or `--turns DIR` for captured turns.
+Save scores with `--json` and compare two reports with
+`--compare REPORT_A REPORT_B`. Use `--verdicts FILE` for JSON Lines.
+
+For Codex, `--codex-home DIR` selects an existing login home. The tool links
+only its `auth.json` into a temporary home. If a launcher sets its own
+login home, use `--codex-cmd '<launcher> -- tools/clean_codex.sh'` from the
+repo root so isolation happens inside the launcher process. The tool removes
+the temporary directory after the call. Prefer a launcher that leases a login:
+a direct `--codex-home` call can refresh the shared login while it runs.
+
+For a fresh-day review, use `--turns` and `--blind-export`, and label from
+`blind-turns.jsonl` before opening `sealed-verdicts.jsonl`. It takes the
+newest saved UTC day, or the one given with `--day YYYY-MM-DD`. Exports
+are never deleted automatically. Export each model to its own folder with the
+same `--day`; both get the same turns in the same order. Wait until
+that UTC day is over, because a new turn changes the sample. To use stored history
+instead of live capture, pass `--history FILE` with one row per turn, and
+`--exclude FILE` to leave out turns that were already labelled. Score the finished
+labels with `--score SEALED LABELS`. The bar is at least 85% precision and 85%
+recall, with every turn judged and at least 13 real items. On a quiet day, join
+the files of several days. A labelled run also needs at least 29 labels. If it misses the bar, show the labeller the report's misses
+before changing the prompt more than once. Keep the files private. The repo's
+`docs/desk-judge-format.md` describes the versioned turn and verdict records.

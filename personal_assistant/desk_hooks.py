@@ -241,6 +241,18 @@ def _assistant_calls(turn: list[dict]):
                     yield index, call.get("id"), fn.get("name"), _json_object(fn.get("arguments"))
 
 
+def _tool_results(turn):
+    return {m["tool_call_id"]: (index, m.get("content")) for index, m in enumerate(turn)
+            if m.get("role") == "tool" and m.get("tool_call_id")}
+
+
+def _desk_recorded(turn):
+    recorded = {m["tool_call_id"] for m in turn if m.get("role") == "tool" and m.get("tool_call_id")
+                and _json_object(m.get("content")).get("ok") is True}
+    return any(name == "pa_desk" and args.get("operation") in RECORD_OPS and call_id in recorded
+               for _, call_id, name, args in _assistant_calls(turn))
+
+
 def _without_fences(reply: str) -> str:
     lines = []
     fence = ""
@@ -415,19 +427,22 @@ class DeskHooks:
         self._used_rows: OrderedDict[str, float] = OrderedDict()
         self._lock = threading.Lock()
         self._clock = lambda: datetime.now(timezone.utc)
+        self.judge_capture = None
 
-    def _desk_rows(self) -> list[dict]:
+    def _desk_rows(self, *, extra_fields=(), strict=False) -> list[dict]:
         try:
             from . import desk
             from .state import Ledger
 
             return [dict(id=row["action_id"], **{key: row[key] for key in ("state", "created_at", "updated_at")},
                          **{key: row["fields"].get(key) for key in
-                            ("title", "project", "source_ref", "wake", "loop_kind")},
+                            ("title", "project", "source_ref", "wake", "loop_kind", *extra_fields)},
                          # Only pa_desk may say that it released a wake.
                          last_wake=row["fields"].get("last_wake") if row["fields"].get("desk") is True else None)
                     for row in desk._rows(Ledger(self.root, read_only=True))]
         except Exception:
+            if strict:
+                raise
             return []
 
     def _desk_setting(self, key, default):
@@ -538,6 +553,8 @@ class DeskHooks:
         mode = self.mode
         if mode == "off":
             return None
+        if self.judge_capture is not None and parent_session_id:
+            self.judge_capture.remember_child(session_id, _.get("turn_id"))
         text = _text(user_message)
         for attrs in BIRDIE_RE.findall(text):
             meta = dict(ATTR_RE.findall(attrs))
@@ -553,10 +570,7 @@ class DeskHooks:
         try:
             opening, turn = _last_turn(conversation_history)
             calls = list(_assistant_calls(turn))
-            results = {
-                m["tool_call_id"]: (index, m.get("content")) for index, m in enumerate(turn)
-                if m.get("role") == "tool" and m.get("tool_call_id")
-            }
+            results = _tool_results(turn)
             resolved_calls = list(self._turn_calls(calls, results))
             warnings.append(self._awaited_warning(resolved_calls))
             reply = next((m for m in reversed(turn) if m.get("role") == "assistant"), {})
@@ -582,28 +596,18 @@ class DeskHooks:
 
     def _promise_check(self, history: Any) -> str | None:
         _, turn = _last_turn(history)
-        replies = [m for m in turn if m.get("role") == "assistant"]
-        if not replies:
-            return None
-        final = _text(replies[-1].get("content"))
+        reply = next((m for m in reversed(turn) if m.get("role") == "assistant"), {})
+        return self._check_reply(_text(reply.get("content")),
+                                 lambda: _desk_recorded(turn))
+
+    def _check_reply(self, final, desk_recorded):
         promises = sorted({p.lower() for p in PROMISE_RE.findall(final)})
         asks = [line.strip()[:160] for line in final.splitlines()
                 if line.strip().endswith("?") and len(line.strip()) > 12 and not line.strip().startswith(">")]
         if not promises and not asks:
             return None
-        successful_ids = {
-            m.get("tool_call_id") for m in turn
-            if m.get("role") == "tool" and m.get("tool_call_id") and _json_object(m.get("content")).get("ok") is True
-        }
-        for m in turn:
-            if m.get("role") != "assistant":
-                continue
-            for call in m.get("tool_calls") or []:
-                if not isinstance(call, dict) or call.get("id") not in successful_ids:
-                    continue
-                for fn in _underlying_calls(_json_object(call.get("function", call))):
-                    if fn.get("name") == "pa_desk" and _json_object(fn.get("arguments")).get("operation") in RECORD_OPS:
-                        return None
+        if desk_recorded():
+            return None
         if asks and not promises:
             # The incoming turn may already answer the question.
             self.log("ask_unrecorded", questions=asks[:4], would="create ask row (owner reply pending)")
@@ -1082,4 +1086,10 @@ def register_desk_hooks(ctx: Any, root: Path, get_config: Callable[[str, Any], A
     ctx.register_hook("pre_tool_call", hooks.on_pre_tool_call)
     ctx.register_hook("post_tool_call", hooks.on_post_tool_call)
     ctx.register_hook("post_compaction", hooks.on_post_compaction)
+    if hooks._desk_setting("judge_capture", False) is True:
+        from .desk_judge_capture import JudgeCapture
+
+        hooks.judge_capture = JudgeCapture(hooks, ctx)
+        hooks.judge_capture.prune(registration=True)
+        ctx.register_hook("post_llm_call", hooks.judge_capture.capture)
     return hooks
