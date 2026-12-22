@@ -1,12 +1,13 @@
 """Desk commitments and their profile-local Markdown view."""
 from collections import defaultdict
+from datetime import datetime, timezone
 import fcntl
 import os
 from pathlib import Path
 import tempfile
 from uuid import uuid4
 
-from .context import _iso_time, local_time, loop_fields, loop_state, owner_zone
+from .context import _confirmed, _iso_time, local_time, loop_fields, loop_state, owner_zone
 from .privacy import safe_url
 from .state import Ledger, legacy, now
 
@@ -42,6 +43,7 @@ SCHEMA = {
             )},
             "trigger": {"type": "string", "enum": list(TRIGGERS)},
             "next_at": {"type": "string", "description": "ISO date or timestamp. Required for open rows."},
+            "since": {"type": "string", "description": "ISO timestamp with a UTC offset. For closed lists only."},
             "revision": {"type": "string", "description": "Required for wake_receipt. Copy from wake.create.revision."},
             "proof_kind": {"type": "string", "enum": list(PROOF_KINDS)},
             "proof": {"type": "object", "properties": {name: {"type": "string"} for name in (
@@ -153,6 +155,8 @@ def _confirmation(root, kind, proof, at):
 
 def _row_state(row):
     state = loop_state(row, {})
+    if state is not None and row["fields"].get("desk") is not True and row["status"] == "dismissed":
+        return "closed"
     return "open" if state == "done_unconfirmed" else state
 
 
@@ -160,7 +164,45 @@ def _rows(ledger):
     for row in ledger.list("action") if ledger.path.exists() else []:
         state = _row_state(row)
         if state is not None:
-            yield {**row, "state": state, "needs_triage": row["fields"].get("desk") is not True}
+            yield {**row, "state": state,
+                   "needs_triage": state == "open" and row["fields"].get("desk") is not True}
+
+
+def _instant(value):
+    if isinstance(value, str):
+        try:
+            stamp = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            if stamp.tzinfo is not None:
+                return stamp.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def _field_time(fields, field, key):
+    value = fields.get(field)
+    return _instant(value.get(key)) if isinstance(value, dict) else None
+
+
+def _landed_rows(rows, since):
+    landed = []
+    for row in rows:
+        if row["state"] != "closed":
+            continue
+        fields = row["fields"]
+        if fields.get("desk") is True:
+            stamp = (_field_time(fields, "confirmation", "recorded_at")
+                     or _field_time(fields, "parked", "at"))
+        else:
+            stamp = (_field_time(fields, "confirmation", "at")
+                     or _field_time(fields, "loop_cancelled", "at"))
+        stamp = stamp or _instant(row["updated_at"])
+        if stamp is not None and stamp > since:
+            cancelled = row["status"] in ("cancelled", "dismissed") or fields.get("loop_cancelled")
+            outcome = "dropped" if cancelled and not _confirmed(fields) else "done"
+            landed.append((stamp, {**row, "landed_at": stamp.isoformat(), "outcome": outcome}))
+    landed.sort(key=lambda item: item[0], reverse=True)
+    return [row for _, row in landed]
 
 
 def _wake(ledger, identity, date, previous):
@@ -304,7 +346,7 @@ def _archive_path(output, stamp):
 def _render(root, output, rows):
     archives = defaultdict(list)
     for row in rows:
-        if row["state"] == "closed" and not row["needs_triage"]:
+        if row["state"] == "closed" and row["fields"].get("desk") is True:
             fields = row["fields"]
             stamp = ((fields.get("parked") or {}).get("at")
                      or (fields.get("confirmation") or {}).get("recorded_at") or row["updated_at"])
@@ -344,6 +386,13 @@ def dispatch(profile_root, args, *, config=None):
         ledger = Ledger(profile_root, read_only=op == "list")
         if op == "list":
             state = _choice({"state": data.get("state", "open")}, "state", LIST_STATES)
+            if "since" in data:
+                if state != "closed":
+                    raise DeskError("since", "requires state closed")
+                since = _instant(data["since"])
+                if since is None:
+                    raise DeskError("since", "expected an ISO timestamp with a UTC offset")
+                return {"ok": True, "rows": _landed_rows(_rows(ledger), since)}
             return {"ok": True, "rows": [row for row in _rows(ledger) if state in ("all", row["state"])]}
         output = _output_dir(ledger.root, config or {})
         lock = ledger.path.with_name(".pa-desk.lock")
@@ -357,6 +406,8 @@ def dispatch(profile_root, args, *, config=None):
             if status in {"completed", "cancelled"}:
                 legacy._validate_existing_path(ledger.root, _archive_path(output, at), label="desk output directory")
             if wake is not None and "cancel" in wake:
+                if wake["cancel"] is not None:
+                    fields["last_wake"] = wake["cancel"]
                 fields["wake"] = None
                 fields["wake_request"] = wake.get("create", {}).get("revision")
             row = ledger.put("action", identity, loop_fields(fields), action_type="commitment", status=status)

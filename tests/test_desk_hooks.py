@@ -605,6 +605,52 @@ def test_dispatch_gate(tmp_path):
     assert hooks.on_pre_tool_call("delegate_task", {"action": "list"}) is None
 
 
+PROBE = "codex exec 'Reply with exactly: OK!' </dev/null"
+
+
+@pytest.mark.parametrize(("tool", "command", "probe"), [
+    ("terminal", PROBE, True),
+    ("terminal", PROBE + '; claude -p "Respond back with just YES 2" < /dev/null', True),
+    ("terminal", 'nice -n 19 codex -m fixture exec --ephemeral < /dev/null "SAY only: yes."', True),
+    ("terminal", "printf fixture | cat; " + PROBE, True),
+    ("terminal", PROBE + "; codex exec 'Do the fixture work' </dev/null", False),
+    ("terminal", "claude -p 'Do the fixture work'; " + PROBE, False),
+    ("terminal", PROBE + "; bash -c 'codex exec fixture'", False),
+    ("terminal", "printf fixture | " + PROBE, False),
+    ("terminal", "printf fixture | # fixture\n\n " + PROBE, False),
+    ("terminal", PROBE + " | cat", True),
+    ("terminal", "cd fixture && timeout 60 agy -p \"Reply with exactly: ok\" --model fixture </dev/null 2>&1 | tail -3", True),
+    ("terminal", "cd fixture && timeout 90 codex exec --skip-git-repo-check -m fixture \"Reply with exactly: ok\" "
+     "</dev/null 2>&1 | tail -4; echo ===; timeout 90 claude -p --model fixture \"Reply with exactly: ok\" "
+     "</dev/null 2>&1 | tail -3", True),
+    ("terminal", PROBE + " | codex exec 'Do the fixture work'", False),
+    ("terminal", PROBE + " | " + PROBE, False),
+    ("terminal", PROBE + " 2>&1 | tail -3 | claude -p 'Reply with exactly: ok' </dev/null", False),
+    ("terminal", "codex exec 'Answer fix the bug' </dev/null", False),
+    ("terminal", "codex exec 'Say hello' </dev/null", False),
+    ("terminal", """codex exec "Reply with exactly: $(cat x)" </dev/null""", False),
+    ("terminal", """codex exec "Reply with exactly: `cat x`" </dev/null""", False),
+    ("terminal", PROBE + " <(cat x)", False),
+    ("terminal", PROBE + " <<EOF\nfixture\nEOF", False),
+    ("terminal", "codex exec 'Reply with exactly: OK'", False),
+    ("terminal", "codex exec 'Reply with exactly: one two three four' </dev/null", False),
+    ("terminal", "codex exec 'Reply with exactly: abcdefghi abcdefghi abcde' </dev/null", False),
+    ("terminal", "codex exec 'Reply with exactly: OK' extra </dev/null", False),
+    ("terminal", "codex exec 'Reply with exactly: 'OK </dev/null", False),
+    ("terminal", "codex exec resume --last 'Reply with exactly: OK' </dev/null", False),
+    ("terminal", "codex exec --image fixture.png 'Reply with exactly: OK' </dev/null", False),
+    ("terminal", "claude -p 'Reply with exactly: OK' --system-prompt-file fixture.txt </dev/null", False),
+    ("delegate_task", PROBE, False),
+])
+def test_dispatch_probe_gate(tmp_path, tool, command, probe):
+    hooks, _ = make(tmp_path, "enforce", enabled=True)
+    verdict = hooks.on_pre_tool_call(tool, {"command": command})
+    assert verdict is None if probe else verdict["action"] == "block"
+    assert [event["event"] for event in events(hooks)] == [
+        "dispatch_probe" if probe else "dispatch_unregistered",
+    ]
+
+
 @pytest.mark.parametrize(("reference", "registered"), [
     ("pa:desk:0123456789abcdef", True),
     ("desk:pa:desk:0123456789abcdef", True),
@@ -1142,9 +1188,9 @@ PRECISION_AT = datetime(2026, 12, 21, 3, 0, tzinfo=timezone.utc)
     ({"title": "Synthetic report", "loop_kind": "waiting_on_them"}, {}, "title"),
     ({"title": "Synthetic report", "loop_kind": "ask_owner"}, {}, None),
     ({"source_ref": "EXAMPLE.INVALID"}, {}, "source_ref"),
-    ({"loop_kind": "our_promise", "created_at": "2026-12-21T09:55:00+07:00"}, {}, "recent"),
-    ({"loop_kind": "task", "created_at": "2026-12-21T02:50:00Z"}, {}, "recent"),
-    ({"loop_kind": "waiting_on_them", "created_at": "2026-12-21T02:55:00Z"}, {}, "recent"),
+    ({"loop_kind": "our_promise", "created_at": "2026-12-21T09:55:00+07:00"}, {}, None),
+    ({"loop_kind": "task", "created_at": "2026-12-21T02:50:00Z"}, {}, None),
+    ({"loop_kind": "waiting_on_them", "created_at": "2026-12-21T02:55:00Z"}, {}, None),
     ({"title": "report"}, {}, None),
     ({"title": "Synthetic report", "state": "closed"}, {}, None),
     ({"title": "Synthetic report", "state": "parked"}, {}, None),
@@ -1197,7 +1243,7 @@ def test_precision_ledger_normalizes_rows_read_only(tmp_path):
     written = ledger.put("action", PRECISION_ID, fields, action_type="commitment", status="active")
     row, = hooks._desk_rows()
     assert row == {"id": PRECISION_ID, "state": "open", "created_at": written["created_at"],
-                   "updated_at": written["updated_at"], **{key: fields[key] for key in
+                   "updated_at": written["updated_at"], "last_wake": None, **{key: fields[key] for key in
                        ("title", "project", "source_ref", "wake", "loop_kind")}}
 
 
@@ -1241,11 +1287,8 @@ def test_dispatch_recent_task_covers_at_most_one_launch(tmp_path, monkeypatch, r
     assert events(hooks)[-1]["event"] == "dispatch_unregistered"
 
     for reply in ("I'll check fixture C.", "I'll check fixture D."):
-        assert hooks.on_pre_llm_call(conversation_history=_history(reply)) is None
-    assert [(event["event"], event["row"], event["by"]) for event in events(hooks)[-2:]] == [
-        ("promise_covered", PRECISION_ID, "recent"),
-        ("promise_covered", PRECISION_ID, "recent"),
-    ]
+        assert hooks.on_pre_llm_call(conversation_history=_history(reply))
+    assert [event["event"] for event in events(hooks)[-2:]] == ["promise_unrecorded", "promise_unrecorded"]
 
 
 def test_dispatch_registration_overwrite_does_not_release_used_row(tmp_path, monkeypatch):
@@ -1427,6 +1470,37 @@ def test_wake_precision_prefers_open_row_with_same_stringified_id(tmp_path, monk
     assert hooks.on_pre_tool_call("pulse", {"action": "cancel", "id": "123"}) is None
     event, = events(hooks)
     assert (event["event"], event["row"]) == ("wake_change_untracked", PRECISION_ID)
+
+
+@pytest.mark.parametrize(("operation", "data", "state"), [
+    ("deliver", {"proof": {"receipt_ref": "fixture:done"}}, "closed"),
+    ("park", {"state": "optional", "reason": "Fixture paused"}, "parked"),
+    ("park", {"state": "dropped", "reason": "Fixture dropped"}, "closed"),
+    ("update", {"next_at": "2026-12-23"}, "open"),
+])
+def test_wake_cancel_after_release(tmp_path, operation, data, state):
+    from personal_assistant.desk import dispatch
+    from personal_assistant.state import Ledger
+
+    hooks, _ = make(tmp_path)
+    ledger = Ledger(tmp_path)
+    row_fields = {"desk": True, "loop_kind": "task", "proof_kind": "message_delivered",
+                  "wake": "fixture-wake", "chase_at": "2026-12-22"}
+    ledger.put("action", PRECISION_ID, row_fields)
+    edited = dispatch(tmp_path, {"operation": operation, "data": {"action_id": PRECISION_ID, **data}})
+    assert edited["wake"]["cancel"] == edited["fields"]["last_wake"] == "fixture-wake"
+    assert edited["fields"]["wake"] is None
+    hooks.on_pre_tool_call("pulse", {"action": "cancel", "id": "fixture-wake"})
+    event, = events(hooks)
+    assert (event["event"], event["row"], event["state"], event["by"]) == (
+        "wake_change_ok", PRECISION_ID, state, "released",
+    )
+
+    other = "pa:desk:1111111111111111"
+    ledger.put("action", other, row_fields)
+    hooks.on_pre_tool_call("pulse", {"action": "cancel", "id": "fixture-wake"})
+    event = events(hooks)[-1]
+    assert (event["event"], event["row"]) == ("wake_change_untracked", other)
 
 
 @pytest.mark.parametrize(("content", "canonical"), [
