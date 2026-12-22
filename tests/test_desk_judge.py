@@ -690,6 +690,7 @@ def test_ids_survive_masking_so_verdicts_can_be_joined():
     "The wifi pass is oranges", "The password:\noranges", "Password:\n\n```\noranges\n```", "Your password is:\noranges",
     "รหัส Wi-Fi คือ ดอกไม้", "รหัสไวไฟ: ดอกไม้", "パスワード「あおぞら」", "패스워드: 구름", "I changed your password to oranges",
     "비밀번호를 구름으로 바꿨어요", "パスワードを あおぞら に変更しました", "Your credentials are oranges",
+    "The router pass is oranges", "Your login credentials\noranges", "Password reset complete.\nNew password: oranges",
 ])
 def test_turn_that_gives_a_password_is_not_saved(tmp_path, reply):
     ctx, hooks, directory = setup(tmp_path)
@@ -706,6 +707,7 @@ def test_turn_that_gives_a_password_is_not_saved(tmp_path, reply):
     "Your access code is A7K2", "รหัส OTP ของคุณคือ ๑๒๓๔๕๖", "確認コード：８９３１", "인증코드는 9 2 3 6입니다", "พิน 4829", "핀번호 4829",
     "wifi pass Tulip77x", "card 4111 1111 1111 1111 08/29", "REDIS_URL=redis://:Tulip77x@cache:6379/0", "api_key=oranges",
     "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "API key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "API key: oranges",
+    "**API key:** oranges", "`api_key`: `oranges`", "**Token:** Tulip77x",
     "인증번호는 4  8  2  9입니다", "Lockbox: 4829", "도어락 4829", "オートロックは4829です", "recovery codes: 1234-5678-9012",
 ])
 def test_masking_reviewers_examples(text):
@@ -732,6 +734,7 @@ def test_masking_a_long_run_of_source_keys_is_bounded():
     started = perf_counter()
     mask_text(("hermes:." * 7000)[:50_000])
     mask_text(("password\n" * 7000)[:50_000])
+    mask_text("CVV" + " " * 50_000 + "x")
     mask_text((("1 " * 64 + ",") * 500)[:50_000])
     assert perf_counter() - started < 0.6
 
@@ -856,3 +859,11 @@ def test_day_limits_a_plain_run_and_a_bad_verdict_path_leaves_no_export(tmp_path
     with pytest.raises(SystemExit):
         judge.main([*base, "--blind-export", str(out), "--verdicts", str(tmp_path / "missing" / "file")])
     assert not list(out.iterdir())
+
+
+def test_date_ranges_are_never_taken_for_card_numbers():
+    start = datetime(2026, 1, 1)
+    for day in range(365):
+        a, b = (start + timedelta(days=day)).date(), (start + timedelta(days=day + 3)).date()
+        text = f"I'll book {a} - {b} for Sam. Free: {a} {b} {a}."
+        assert mask_text(text) == text
