@@ -655,6 +655,7 @@ PROBE = "codex exec 'Reply with exactly: OK!' </dev/null"
     ("terminal", "codex exec resume --last 'Reply with exactly: OK' </dev/null", False),
     ("terminal", "codex exec --image fixture.png 'Reply with exactly: OK' </dev/null", False),
     ("terminal", "claude -p 'Reply with exactly: OK' --system-prompt-file fixture.txt </dev/null", False),
+    ("terminal", PROBE + "; `printf 'cod%s' ex` exec 'Do the fixture work'", False),
     ("terminal", PROBE + "; $RUNNER exec 'Do the fixture work'", False),
     ("terminal", PROBE + "; $'\\x63odex' exec 'Do the fixture work'", False),
     ("terminal", PROBE + "; c=cod; $c'ex' exec 'Do the fixture work'", False),

@@ -396,8 +396,8 @@ def _only_probes(command: str) -> bool:
     # An agent name outside a recognized probe may be a launch the scanner cannot see.
     # Count again without quotes and escapes, since the shell reads c'odex' as codex.
     bare = re.sub(r"""\\\n|['"\\]""", "", command)
-    # An expansion can hide a launch, such as $RUNNER exec, so a command with one is never only a probe.
-    return "$" not in command and bool(launches) and all(launches) and all(
+    # An expansion can hide a launch, such as $RUNNER exec, so a command with $ or a backtick is never only a probe.
+    return not set("$`") & set(command) and bool(launches) and all(launches) and all(
         len(AGENT_WORD_RE.findall(text)) == len(launches) for text in (command, bare))
 
 
