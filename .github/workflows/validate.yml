@@ -212,10 +212,10 @@ jobs:
           test -f "$HERMES_HOME/plugins/personal-assistant/plugin.yaml"
 
   install-scan-v1:
-    name: install-scan (Hermes v1.0.0)
+    name: install-scan (Hermes v1.0.8)
     runs-on: ubuntu-latest
     env:
-      HERMES_SHA: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
+      HERMES_SHA: a6a705983d77be85fa50121eb5f7768f4f6c321d
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -228,8 +228,8 @@ jobs:
           git init -q "$RUNNER_TEMP/hermes-agent"
           git -C "$RUNNER_TEMP/hermes-agent" remote add origin https://github.com/NousResearch/hermes-agent.git
           # An unstamped checkout derives the Hermes release version from its Git tag.
-          git -C "$RUNNER_TEMP/hermes-agent" fetch --depth=1 origin "refs/tags/v1.0.0:refs/tags/v1.0.0"
-          test "$(git -C "$RUNNER_TEMP/hermes-agent" rev-parse --verify "refs/tags/v1.0.0^{commit}")" = "$HERMES_SHA"
+          git -C "$RUNNER_TEMP/hermes-agent" fetch --depth=1 origin "refs/tags/v1.0.8:refs/tags/v1.0.8"
+          test "$(git -C "$RUNNER_TEMP/hermes-agent" rev-parse --verify "refs/tags/v1.0.8^{commit}")" = "$HERMES_SHA"
           git -C "$RUNNER_TEMP/hermes-agent" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/hermes-agent" rev-parse HEAD)" = "$HERMES_SHA"
       # Use the editable lockfile install with the same extra as the deployed runtime.
@@ -271,6 +271,12 @@ jobs:
           print(declaration)
           assert declaration.installs_packages is False, declaration
           PY
+      - name: Fire the desk hooks inside Hermes with made-up turns
+        run: |
+          export HOME="$RUNNER_TEMP/scan-user" HERMES_HOME="$RUNNER_TEMP/scan-user/.hermes"
+          rm "$HERMES_HOME/config.yaml"  # The install step's settings; the check writes its own.
+          # -P keeps this checkout off the import path, so Hermes loads the installed plugin.
+          "$RUNNER_TEMP/hermes-v1-venv/bin/python" -P tools/check_hermes_hooks.py
 
   validate:
     name: validate
