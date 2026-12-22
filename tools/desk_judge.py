@@ -349,18 +349,35 @@ def entries(path, labelled, history=False):
                 yield line_no, None, "invalid_input"
 
 
-def new_turns(samples, used):
-    """Keep what live capture would save, once each, without turns that already shaped the prompt."""
-    seen, kept, dropped = {sample[2]["reply"] for sample in used}, [], Counter(no_reply=0, password=0, already_labelled=0, repeated=0)
-    labelled = frozenset(seen)
+def used_turns(path):
+    """Keys and replies of turns that already have a label, from a labelled file or a blind label file."""
+    keys, replies = set(), set()
+    capture = JudgeCapture(replay.DeskHooks(Path("."), lambda _, default: default), None)
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            row = json.loads(line)
+            if "key" in row:
+                keys.add(row["key"])
+            elif "hook" in row:
+                replies.add(labelled_turn(row, capture)[0]["reply"].strip())
+            else:
+                raise ValueError("each line needs a key, or a hook with its messages")
+    return keys, replies - {""}
+
+
+def new_turns(samples, keys=frozenset(), replies=frozenset()):
+    """Keep what live capture would save, once each, without turns that already have a label."""
+    seen, kept, dropped = set(), [], Counter(no_reply=0, password=0, already_labelled=0, repeated=0)
     for sample in samples:
-        reply = sample[2]["reply"]
-        if not reply.strip() or "[SILENT]" in reply:
+        reply = sample[2]["reply"].strip()
+        if not reply or "[SILENT]" in reply:
             dropped["no_reply"] += 1
         elif sample[-1]:
             dropped["password"] += 1
+        elif reply in replies or turn_key(sample[2]) in keys:
+            dropped["already_labelled"] += 1
         elif reply in seen:
-            dropped["already_labelled" if reply in labelled else "repeated"] += 1
+            dropped["repeated"] += 1
         else:
             seen.add(reply)
             kept.append(sample)
@@ -415,7 +432,7 @@ def score_blind(sealed_path, labels_path):
         raise ValueError("labels and verdicts must cover the same turns, once each, by key")
     if any(type(row[kind]) is not bool for row in labels for kind in CHECKS.values()):
         raise ValueError("labels must give commitment and ask as true or false")
-    if len({(row["judge"], row["prompt_sha256"]) for row in sealed}) != 1:
+    if len({(row["judge"], row["model"], row["effort"], row["prompt_sha256"]) for row in sealed}) != 1:
         raise ValueError("verdicts must come from one model and one prompt")
     rules, judged = ({flagged: Counter() for flagged in (True, False)} for _ in range(2))
     for row in sealed:
@@ -483,7 +500,7 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=4)
     parser.add_argument("--blind-export", type=Path)
     parser.add_argument("--day", type=date.fromisoformat, help="UTC day to judge (a blind export defaults to the newest)")
-    parser.add_argument("--exclude", type=Path, help="labelled file whose turns a history run must leave out")
+    parser.add_argument("--exclude", type=Path, help="labelled file, or blind labels, whose turns a history run must leave out")
     parser.add_argument("--verdicts", type=Path)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -556,9 +573,12 @@ def main(argv=None):
             else:
                 errors.append(dict(verdict_record({}, args.judge, error), file=path.name, line=line_no))
     if args.history:
-        used = [("", 0, *entry) for _, entry, _ in entries(args.exclude, True) if entry] if args.exclude else []
+        try:
+            used = used_turns(args.exclude) if args.exclude else ()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            parser.error(f"cannot read --exclude: {type(exc).__name__}: {exc}")
         report["history_rows"] = len(samples)
-        samples, report["left_out"] = new_turns(samples, used)
+        samples, report["left_out"] = new_turns(samples, *used)
         if not samples:
             parser.error("no new turns in the history file")
     if args.blind_export:

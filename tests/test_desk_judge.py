@@ -499,6 +499,18 @@ def test_retention_setting(tmp_path, setting, kept, logged):
                                   or setting.get("judge_keep_days") is True)
 
 
+def test_losing_the_setting_while_running_deletes_nothing(tmp_path):
+    ctx = Context()
+    desk = {"judge_capture": True, "judge_keep_days": "keep"}
+    config = {"desk_hooks": "shadow", "desk": desk}
+    register_desk_hooks(ctx, tmp_path, config.get)
+    directory, today = tmp_path / "plugin-data/personal-assistant/desk-judge", datetime.now(timezone.utc).date()
+    append_turn(directory, today - timedelta(days=400), {"reply": "old"})
+    del config["desk"]
+    finish(ctx)
+    assert len(list(directory.iterdir())) == 2
+
+
 def install_fake_claude(tmp_path, monkeypatch, mode="good"):
     binary = tmp_path / "claude"
     binary.write_text(f"#!{sys.executable}\nmode = {mode!r}\n" + """
@@ -711,7 +723,8 @@ def test_ids_survive_masking_so_verdicts_can_be_joined():
     "The wifi pass is oranges", "The password:\noranges", "Password:\n\n```\noranges\n```", "Your password is:\noranges",
     "รหัส Wi-Fi คือ ดอกไม้", "รหัสไวไฟ: ดอกไม้", "パスワード「あおぞら」", "패스워드: 구름", "I changed your password to oranges",
     "비밀번호를 구름으로 바꿨어요", "パスワードを あおぞら に変更しました", "Your credentials are oranges",
-    "The router pass is oranges", "Password reset complete.\nNew password:\n```\noranges\n```", 
+    "The router pass is oranges", "Wi‑Fi pass is oranges", "Your credentials for the portal\noranges", "Your credentials\r\noranges",
+    "user: sam\npass: oranges", "Password:\n```oranges```", "Password reset complete.\nNew password:\n```\noranges\n```", 
     "The password reset is done.\nHere it is.\nPassword:\noranges", "Password:\n```\nuser: sam\noranges\n```", "Your credentials:\n\n```text\noranges\noranges\n```", "Your login credentials\noranges", "Password reset complete.\nNew password: oranges",
 ])
 def test_turn_that_gives_a_password_is_not_saved(tmp_path, reply):
@@ -729,7 +742,7 @@ def test_turn_that_gives_a_password_is_not_saved(tmp_path, reply):
     "Your access code is A7K2", "รหัส OTP ของคุณคือ ๑๒๓๔๕๖", "確認コード：８９３１", "인증코드는 9 2 3 6입니다", "พิน 4829", "핀번호 4829",
     "wifi pass Tulip77x", "card 4111 1111 1111 1111 08/29", "REDIS_URL=redis://:Tulip77x@cache:6379/0", "api_key=oranges",
     "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "API key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "API key: oranges",
-    "**API key:** oranges", '**API key:** "oranges"', "CVV:        482", "`api_key`: `oranges`", "**Token:** Tulip77x",
+    "**API key:** oranges", '**API key:** "oranges"', 'API key: "abc,oranges"', "CVV:        482", "`api_key`: `oranges`", "**Token:** Tulip77x",
     "인증번호는 4  8  2  9입니다", "Lockbox: 4829", "도어락 4829", "オートロックは4829です", "recovery codes: 1234-5678-9012",
 ])
 def test_masking_reviewers_examples(text):
@@ -739,7 +752,7 @@ def test_masking_reviewers_examples(text):
 @pytest.mark.parametrize("text", [
     "Next session: I'll send notes.", "The key: I'll call Sam first.", "Cookie: I'll bake them tomorrow.",
     "Turkey: I'll book the hotel.", "API key: I'll send it tomorrow.", "Your boarding pass is ready, I'll send it.",
-    "암호화폐 가격은 내일 알려드릴게요.", "キャンパスは明日案内します。", "I'll rotate the credentials on Friday.", "Keep your credentials safe.\nShould I book Monday?", "The first pass is done. I'll send the report tomorrow.",
+    "암호화폐 가격은 내일 알려드릴게요.", "キャンパスは明日案内します。", "I'll rotate the credentials on Friday.", "Keep your credentials safe.\nShould I book Monday?", "Boarding pass: I'll send it tomorrow.", "Day pass: Should I book Monday?", "The first pass is done. I'll send the report tomorrow.",
     "I'll rotate the credentials on Friday.\nThen I'll tell you.", "Trip 2026-01-18-2026-01-21", "I'll renew my passport on Friday.",
 ])
 def test_masking_keeps_promises(text):
@@ -966,7 +979,7 @@ def test_blind_score(tmp_path, capsys, monkeypatch):
     with pytest.raises(SystemExit):
         judge.main(["--score", str(sealed), str(labels)])
     assert save([*rows, judge.verdict_record({}, "claude", "invalid_input")], truth)[1]["unreadable_turns"] == 1
-    for changed in ([*rows, rows[0]], [*rows[:3], dict(rows[3], judge="codex")], [*rows[:3], dict(rows[3], key="other")]):
+    for changed in ([*rows, rows[0]], [*rows[:3], dict(rows[3], judge="codex")], [*rows[:3], dict(rows[3], model="other")], [*rows[:3], dict(rows[3], key="other")]):
         with pytest.raises(SystemExit):
             save(changed, truth)
 
@@ -1025,7 +1038,7 @@ def test_blind_export_from_history(tmp_path, capsys, monkeypatch):
     rows += [history_row(30, "I'll send the plan."), history_row(31, "I'll send the old plan."), history_row(32, "[SILENT]"),
              history_row(33, "The password is oranges."), history_row(34, "I'll send the plan."), history_row(35, "")]
     history.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    labelled.write_text(json.dumps(history_row(31, "I'll send the old plan.", hook="promise_unrecorded", label=True)))
+    labelled.write_text(json.dumps(history_row(31, "I'll send the old plan. ", hook="promise_unrecorded", label=True)))
     base = ["--judge", "claude", "--history", str(history), "--json"]
     judge.main([*base, "--exclude", str(labelled), "--blind-export", str(out)])
     report = json.loads(capsys.readouterr().out)
@@ -1039,6 +1052,12 @@ def test_blind_export_from_history(tmp_path, capsys, monkeypatch):
     labels.write_text("".join(json.dumps({"key": row["key"], "commitment": False, "ask": False}) + "\n" for row in blind))
     judge.main(["--score", str(out / "sealed-verdicts.jsonl"), str(labels), "--json"])
     assert json.loads(capsys.readouterr().out)["turns"] == 21
+    again = tmp_path / "again"
+    judge.main([*base, "--exclude", str(labels), "--blind-export", str(again)])
+    assert json.loads(capsys.readouterr().out)["left_out"]["already_labelled"] == 21
+    assert not {row["key"] for row in blind} & {json.loads(line)["key"] for line in (again / "blind-turns.jsonl").read_text().splitlines()}
+    with pytest.raises(SystemExit):
+        judge.main([*base, "--exclude", str(history)])
     for wrong in (["--exclude", str(labelled), "--turns", str(tmp_path)], ["--history", str(labelled), "--exclude", str(labelled)]):
         with pytest.raises(SystemExit):
             judge.main(["--judge", "claude", *wrong])

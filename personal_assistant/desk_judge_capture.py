@@ -28,8 +28,8 @@ SENSITIVE = re.compile(
     r"""|(?<![0-9])[0-9]{8,10}:[a-z0-9_-]{20,}"""
     r"""|(?<![\w/+.=-])(?=[a-z0-9/+]*[0-9])(?=[a-z0-9/+]*[/+])[a-z0-9/+]{40}(?![\w/+=-])"""
     r"""|\b(?:set-)?cookie[ \t]*:[ \t]*[^\s=]{1,64}=[^\r\n]*|\bpassphrase[ \t]*[:=][ \t]*[^\r\n]+"""
-    r"""|(?<![a-z0-9])(?:api|access|secret|private|license)[ _-]?(?:key|token)["'*_`]{0,3}[ \t]*(?:[:=]|\bis\b)[ \t*_`"']*"""
-    r"""(?!(?:i|we|it|you|they)\b)[^\s,;"'<>]+"""
+    r"""|(?<![a-z0-9])(?:api|access|secret|private|license)[ _-]?(?:key|token)["'*_`]{0,3}[ \t]*(?:[:=]|\bis\b)[ \t*_`]*"""
+    r"""(?!(?:i|we|it|you|they)\b)(?:"[^"\n]*"|'[^'\n]*'(?![a-z])|["']?[^\s,;"'<>]+)"""
     # A bare word such as "key:" may start a sentence, so an unquoted value needs a digit or real length.
     r"""|(?<![\w-])(?:[\w-]{0,40}[_-])?(?:key|token|password|passwd|secret|cookie|session|pwd|pw)\b["'*_`]{0,3}[ \t]*[:=][ \t*_`]*"""
     r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'(?![a-z])|(?=[^\s,;"'’<>]{0,200}[0-9]|[^\s,;"'’<>]{16})[^\s,;"'<>]+)"""
@@ -42,8 +42,8 @@ PASSWORD_WORD = (
     r"|รหัส|พาสเวิร์ด|パスワード|暗証番号|(?<![ァ-ヶー])パス(?=[ \t]*[はを:=])|비밀번호|비번|패스워드|암호(?!화)"
 )
 # These words are common in ordinary replies, so they count only when a value seems to follow.
-VALUE_WORD = r"(?<![a-z0-9])(?:secrets?|credentials?)\b(?:[^\n]{0,32}?(?:\bis\b|\bare\b|[:=])|(?=[ \t*_]*\n))"
-VALUE_WORD += r"|(?<![a-z0-9])pass(?=[ \t]*[:=])"
+VALUE_WORD = r"(?<![a-z0-9])(?:secrets?|credentials?)\b(?:[^\n]{0,32}?(?:\bis\b|\bare\b|[:=])|[^\r\n.!?]{0,32}(?=\r?\n))"
+VALUE_WORD += r"|(?:^|(?<=[\n,;(/|]))[ \t*_`-]{0,8}pass(?=[ \t]*[:=])"  # Not a boarding pass or a day pass.
 PASSWORD_GIVEN = re.compile(rf"(?:{PASSWORD_WORD}|{VALUE_WORD})", re.I)
 SECRET_WORD = re.compile(
     rf"{PASSWORD_WORD}|(?<![a-z0-9])(?:secrets?|credentials?|lockbox|keypad|codes?|otp|pin|cvv|verif(?:y|ication)|activation|2fa|mfa|tokens?|api[ _-]?keys?"
@@ -76,7 +76,7 @@ def _mask_card(match):
 def _plain(text):
     """Full-width letters and signs, and the digits of every script, in their ASCII form."""
     return "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char
-                   for char in unicodedata.normalize("NFKC", text))
+                   for char in unicodedata.normalize("NFKC", text).replace("\u2010", "-").replace("\u2212", "-"))
 
 
 def gives_password(text):
@@ -90,7 +90,7 @@ def _hide_passwords(text):
         body = line.rstrip("\r\n")
         end = line[len(body):]
         if waiting and body.strip():
-            if body.lstrip().startswith("```"):
+            if body.lstrip().startswith("```") and body.count("```") == 1:
                 waiting, fenced = not fenced, not fenced
                 lines.append(line)
                 continue
@@ -252,6 +252,8 @@ class JudgeCapture:
         self.path = hooks.data_dir / "desk-judge"
         self.children = set()
         self.last_capture_day = None
+        # Read once: losing the setting while the gateway runs must not delete files it was keeping.
+        self.keep_days = hooks._desk_setting("judge_keep_days", 7)
 
     def remember_child(self, *ids):
         # The session id can change while a turn is compacted; the turn id does not.
@@ -264,7 +266,7 @@ class JudgeCapture:
             first_capture = not registration and today != self.last_capture_day
             if not registration:
                 self.last_capture_day = today
-        setting = self.hooks._desk_setting("judge_keep_days", 7)
+        setting = self.keep_days
         valid = setting == "keep" or (type(setting) is int and setting >= 1)
         details = {"keep_days": setting if valid else "keep"}
         if not valid:  # Deleting cannot be undone, so a setting that makes no sense deletes nothing.

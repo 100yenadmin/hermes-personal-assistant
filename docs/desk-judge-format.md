@@ -74,7 +74,8 @@ ordered model inputs and their scoring inputs.
 `open_rows` as they stood when the turn ended. Each row needs `action_id` and
 `state`, and should have the row fields above. The tool leaves out empty and
 `[SILENT]` replies, replies that mention a password, repeated replies and the turns
-in `--exclude`, and counts each group in `left_out`.
+in `--exclude`, and counts each group in `left_out`. `--exclude` takes a labelled file
+(rows with `hook` and `messages`) or a blind `labels.jsonl` (rows with `key`).
 
 ## Blind labels
 

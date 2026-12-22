@@ -139,7 +139,8 @@ is also skipped when the desk cannot be read.
 UTC day files live in `plugin-data/personal-assistant/desk-judge/` under
 the profile (directory mode 0700, files 0600). At gateway start and at each
 capture, the plugin deletes files more than `desk.judge_keep_days` UTC days old.
-The default is 7. Set `desk.judge_keep_days: keep` to keep every file. A value
+The default is 7. Set `desk.judge_keep_days: keep` to keep every file, then
+restart the gateway: the setting is read once at start. A value
 that is neither a whole number of at least 1 nor `keep` deletes nothing and is
 logged as an error in `desk-shadow.jsonl`. Nothing is deleted while the gateway or
 capture is off, and the offline judge never deletes captures.
