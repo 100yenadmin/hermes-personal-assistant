@@ -115,3 +115,29 @@ dispatches. Recent creation covers dispatches only, using
 and `wake_change_ok` never warn or block.
 Turn signals (`promise_unrecorded`, `promise_covered`, `ask_unrecorded`, `awaited_unwatched`, `file_unattached`, `stale_voice`) carry a `source` key of the form `hermes:<session_id>:<hash>:<ms>:a`, where `a` means the reply was stamped after LCM-X stored it; `truncated_helper` keeps `source` as the helper kind. Set `desk.warning_suffix` to an event-to-template mapping for enforce warnings. Templates can use `{source}`, `{session_id}`, `{at}`, and `{event}`.
 Run `python tools/desk_replay.py --labelled <file.jsonl> [--json]` to print counts only. Each JSONL row has a `hook`, Boolean `label`, and optional `messages` and `open_rows` with `action_id` and row fields. Supply an ISO timestamp in `at` to fix the clock. The defaults for `platform` and `session_id` are `telegram` and `labelled`. Supply `tool_call` with `name` and `args` for dispatch, wake, and delivery checks, plus `result` for delivery.
+
+## Judge
+
+Set `desk.judge_capture: true` with `desk_hooks: shadow` or `enforce` to
+save finished replies (up to 8,000 characters), turn identifiers, open desk
+rows, and successful deliveries (up to 300 characters of each message).
+A Boolean records whether a desk write succeeded so the offline runner can
+replay the promise and ask rules. Capture skips child and `[SILENT]` turns
+and leaves out the user's message. Hermes redaction, when available, and
+local masks cover credentials, bearer tokens, private keys, long tokens,
+URL credentials and nearby sign-in or verification codes before saving.
+
+UTC day files live in `plugin-data/personal-assistant/desk-judge/` under
+the profile (directory mode 0700, files 0600). Capture, gateway startup with
+capture enabled, and offline runs on the capture directory delete files
+dated more than seven UTC days ago. Nothing is deleted automatically while
+the gateway is off unless you run the offline judge on that directory.
+To stop capture, set `desk.judge_capture: false` and restart the gateway.
+Delete the `desk-judge` directory under the profile to erase saved captures.
+
+Run the repo-only `tools/desk_judge.py` offline with a dedicated clean
+`--codex-home` containing only the Codex login. For a fresh-day review,
+use `--turns` and `--blind-export`, and label from `blind-turns.jsonl`
+before opening `sealed-verdicts.jsonl`. If the labelled run misses the
+pass bar, give Eva the report's misses before changing the prompt more
+than once. Keep both report files private.
