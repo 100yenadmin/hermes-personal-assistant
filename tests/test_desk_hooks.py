@@ -6,6 +6,7 @@ from time import perf_counter
 
 import pytest
 
+from personal_assistant import desk_hooks
 from personal_assistant.desk_hooks import DeskHooks, register_desk_hooks
 
 
@@ -610,7 +611,7 @@ PROBE = "codex exec 'Reply with exactly: OK!' </dev/null"
 
 @pytest.mark.parametrize(("tool", "command", "probe"), [
     ("terminal", PROBE, True),
-    ("terminal", PROBE + '; claude -p "Respond back with just YES 2" < /dev/null', True),
+    ("terminal", PROBE + '; claude -p "Respond back with just: YES 2" < /dev/null', True),
     ("terminal", 'nice -n 19 codex -m fixture exec --ephemeral < /dev/null "SAY only: yes."', True),
     ("terminal", "printf fixture | cat; " + PROBE, True),
     ("terminal", PROBE + "; codex exec 'Do the fixture work' </dev/null", False),
@@ -627,6 +628,16 @@ PROBE = "codex exec 'Reply with exactly: OK!' </dev/null"
     ("terminal", PROBE + " | " + PROBE, False),
     ("terminal", PROBE + " 2>&1 | tail -3 | claude -p 'Reply with exactly: ok' </dev/null", False),
     ("terminal", "codex exec 'Answer fix the bug' </dev/null", False),
+    ("terminal", "claude -p 'Respond only to issue 42' </dev/null", False),
+    ("terminal", "codex -c developer_instructions=work exec 'Reply with exactly: OK' </dev/null", False),
+    ("terminal", "codex -p fixture exec 'Reply with exactly: OK' </dev/null", False),
+    ("terminal", "xargs -a fixture codex exec 'Reply with exactly: OK' </dev/null", False),
+    ("terminal", "CODEX_HOME=/fixture codex exec 'Reply with exactly: OK' </dev/null", False),
+    ("terminal", "(" + PROBE + ")", False),
+    ("terminal", PROBE + "; if claude -p 'Do the fixture work'; then echo done; fi", False),
+    ("terminal", PROBE + " && < /dev/null claude -p 'Do the fixture work'", False),
+    ("terminal", PROBE + " # note \\\ncodex exec 'Do the fixture work'", False),
+    ("terminal", PROBE + "; zsh -c \"codex exec 'Do the fixture work'\"", False),
     ("terminal", "codex exec 'Say hello' </dev/null", False),
     ("terminal", """codex exec "Reply with exactly: $(cat x)" </dev/null""", False),
     ("terminal", """codex exec "Reply with exactly: `cat x`" </dev/null""", False),
@@ -649,6 +660,13 @@ def test_dispatch_probe_gate(tmp_path, tool, command, probe):
     assert [event["event"] for event in events(hooks)] == [
         "dispatch_probe" if probe else "dispatch_unregistered",
     ]
+
+
+@pytest.mark.parametrize("comment", ["#" * 4000, "# " * 4000])
+def test_probe_check_stays_fast_after_a_long_comment(comment):
+    started = perf_counter()
+    assert list(desk_hooks._shell_launches("cat f |\n" + comment + "\nsort\n" + PROBE, check_probes=True)) == [True]
+    assert perf_counter() - started < 1
 
 
 @pytest.mark.parametrize(("reference", "registered"), [

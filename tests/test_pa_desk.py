@@ -195,6 +195,7 @@ def test_core_readers_include_desk_rows(tmp_path, monkeypatch, call, kind, loop_
     ("parked", {"state": "optional", "at": EVAL, "reason": "Fixture"}),
     ("history", [{"reason": "Fixture"}]), ("desk", False), ("rung", 2),
     ("wake_request", "fixture-request"),
+    ("last_wake", "fixture-wake"),
     ("derived_fields", ["desk", "chase_at"]), ("source_record_id", "fixture:source"),
 ])
 def test_action_upsert_blocks_each_desk_gate(tmp_path, call, field, value):

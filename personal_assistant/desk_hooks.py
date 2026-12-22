@@ -99,7 +99,7 @@ PROBE_HEAD_RE = re.compile(
     rf"(?:[\w./-]+/)?(?:codex(?:[ \t]+{PROBE_MODEL})*[ \t]+exec|(?:agy|claude)[ \t]+-p)")
 PROBE_PROMPT_RE = re.compile(
     r"""(?P<quote>['"])(?ai:(?:reply|respond|answer|say)(?: back)?(?: with)?"""
-    r"""(?: exactly| only| just):? (?=[a-z0-9.! -]{1,24}(?P=quote))"""
+    r"""(?: exactly| only| just): (?=[a-z0-9.! -]{1,24}(?P=quote))"""
     r"""[a-z0-9.!-]+(?: +[a-z0-9.!-]+){0,2})(?P=quote)""")
 PROBE_STDIN = r"<[ \t]*/dev/null"
 PROBE_OPTIONS = rf"(?:[ \t]+(?:{PROBE_MODEL}|--skip-git-repo-check|--ephemeral|--json))*"
@@ -108,7 +108,9 @@ PROBE_TAIL_RE = re.compile(
     rf"{PROBE_OPTIONS}(?P<before>[ \t]*{PROBE_STDIN})?(?(before){PROBE_OPTIONS})[ \t]+"
     rf"(?P<prompt>{SHELL_QUOTED}){PROBE_OPTIONS}(?P<after>[ \t]*{PROBE_STDIN})?"
     r"(?:[ \t]+2>&1)?(?:[ \t]+#[^\n]*)?[ \t]*(?=$|\n|;|&&|\|)")
-PIPE_CONTINUATION_RE = re.compile(r"&?(?:\s|#[^\n]*)*")
+# Each comment must end its line, so a run of "#" has only one way to match.
+PIPE_CONTINUATION_RE = re.compile(r"&?(?:\s|#[^\n]*(?:\n|\Z))*")
+AGENT_WORD_RE = re.compile(r"(?<![\w-])(?:codex|claude|agy)(?![\w-])")
 BACKTICK = r"\x60(?:\\[\s\S]|[^\x60\\])*\x60"
 BODY_SUB_RE = re.compile(r"\\[\s\S]|\$\(\(|\$\(|" + BACKTICK)
 SUB_PAREN_RE = re.compile(rf"{SHELL_QUOTED}|{SHELL_COMMENT}|{BACKTICK}|[()]")
@@ -387,6 +389,12 @@ def _shell_launches(command: str, *, check_probes=False):
 
 def _shell_dispatch(command: str) -> bool:
     return next(_shell_launches(command), None) is not None
+
+
+def _only_probes(command: str) -> bool:
+    launches = list(_shell_launches(command, check_probes=True))
+    # An agent name outside a recognized probe may be a launch the scanner cannot see.
+    return bool(launches) and all(launches) and len(AGENT_WORD_RE.findall(command)) == len(launches)
 
 
 class DeskHooks:
@@ -768,8 +776,7 @@ class DeskHooks:
         args = args if isinstance(args, dict) else {}
         verdict = None
         dispatch = self._is_dispatch(tool_name, args)
-        if dispatch and tool_name == "terminal" and all(
-                _shell_launches(str(args.get("command", "")), check_probes=True)):
+        if dispatch and tool_name == "terminal" and _only_probes(str(args.get("command", ""))):
             dispatch = False
             with suppress(Exception):
                 self.log("dispatch_probe", tool=tool_name, summary=self._dispatch_summary(tool_name, args))

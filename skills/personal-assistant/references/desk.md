@@ -14,7 +14,8 @@ changing the recipient, deliverable or trigger. Use `park` with `action_id`,
 Set a new date to resume an optional row. Use `list` with `state` of `open`
 (default), `parked`, `closed` or `all`. Only open legacy loops have
 `needs_triage`. Dismissed legacy loops are closed. Completed legacy loops
-without confirmation remain open.
+without confirmation remain open. The follow-through list still chases a
+dismissed legacy loop, so set its status to `cancelled` to stop that too.
 
 Use `list` with `state: closed` and `since` to see rows closed after a time.
 Give an ISO timestamp with an offset, such as `2026-12-22T09:00:00Z`.
@@ -73,10 +74,11 @@ A terminal availability probe logs `dispatch_probe` and can run without a
 desk row. Use a single quoted prompt such as `"Reply with exactly: OK"` and
 `</dev/null`. The requested reply can have one to three plain words and at
 most 24 characters. Use letters, digits, spaces, periods, exclamation marks,
-and hyphens. The prompt must say `exactly`, `only` or `just`. Output may be
+and hyphens. The prompt must say `exactly:`, `only:` or `just:`. Output may be
 piped onward. A probe takes no piped input, shell substitutions, extra
 arguments, or options that add instructions. Every launch in the command
-must qualify. The exception applies only to terminal calls.
+must qualify, and the command must not name `codex`, `claude` or `agy`
+anywhere else. The exception applies only to terminal calls.
 
 `desk.owner_names` lists extra names the plan guard recognizes as the owner.
 `desk.delivery_tools` lists terminal delivery command names (default `[speak-tool]`).
