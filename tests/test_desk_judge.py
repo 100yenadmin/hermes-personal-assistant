@@ -157,7 +157,6 @@ def test_masking_by_distance_from_a_secret_word(example):
     "commit a5daaf0",
     "error code 404",
     "key takeaway: ship it",
-    "I'll send the password reset guide on Friday",
     "reference 4111 1111 1111 1112",
 ])
 def test_mask_leaves_normal_text_and_structured_ids(text):
@@ -334,6 +333,10 @@ else:
     out.write_text(json.dumps(dict(commitment=True, ask=False, covered_by=cover, reason=reason)))
 if mode == "turn_failed":
     print(json.dumps({"type": "turn.failed"}))
+if mode == "rerouted":
+    print(json.dumps({"type": "item.completed", "item": {"type": "error", "message": "model rerouted: a -> b"}}))
+if mode == "retried":
+    print(json.dumps({"type": "error", "message": "stream error, retrying"}))
 if mode != "missing_usage":
     print(json.dumps({"usage": {"input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1}}))
     print(json.dumps({"usage": {"input_tokens": 1000, "cached_input_tokens": 200, "output_tokens": 100}}))
@@ -348,7 +351,7 @@ if mode == "receipt":
 @pytest.mark.parametrize(("mode", "error", "kind"), [
     ("good", None, "row"), ("delivery", None, "delivery"), ("invented", None, "none"), ("long", None, "row"), ("missing_usage", None, "row"),
     ("exit", "exit_1", None), ("bad", "invalid_or_missing_output", None), ("timeout", "timeout", None),
-    ("turn_failed", "turn_failed", None),
+    ("turn_failed", "turn_failed", None), ("rerouted", "wrong_model", None), ("retried", None, "row"),
 ])
 def test_judge_fake_routes_and_validates_cover(fake, mode, error, kind, monkeypatch):
     home, command = fake
@@ -601,7 +604,7 @@ def test_same_prompt_shape_for_labelled_and_live(fake, tmp_path, monkeypatch):
     case = {"hook": "promise_unrecorded", "label": True, "open_rows": [dict(row, action_id=row["id"])],
             "messages": [{"role": "assistant", "content": live["reply"]}]}
     labelled, raw = judge.labelled_turn(case, hooks.judge_capture)
-    assert raw == live["reply"]
+    assert raw["reply"] == live["reply"]
 
     home, command = fake
     assert judge.judge_turn(live, "codex", [*command, "receipt"], home)["status"] == "judged"
@@ -684,7 +687,9 @@ def test_ids_survive_masking_so_verdicts_can_be_joined():
 @pytest.mark.parametrize("reply", [
     "The password is: oranges!", 'The password is "open sesame"', "รหัสผ่าน Wi-Fi คือ ดอกไม้สีฟ้า", "パスワード：あおぞら",
     "비밀번호：하늘구름", "비번은 구름 이에요", "암호: 구름", "พาสเวิร์ดคือ ดอกไม้", "ワイファイのパスはあおぞらです",
-    "The wifi pass is oranges", "The password:\noranges",
+    "The wifi pass is oranges", "The password:\noranges", "Password:\n\n```\noranges\n```", "Your password is:\noranges",
+    "รหัส Wi-Fi คือ ดอกไม้", "รหัสไวไฟ: ดอกไม้", "パスワード「あおぞら」", "패스워드: 구름", "I changed your password to oranges",
+    "비밀번호를 구름으로 바꿨어요", "パスワードを あおぞら に変更しました", "Your credentials are oranges",
 ])
 def test_turn_that_gives_a_password_is_not_saved(tmp_path, reply):
     ctx, hooks, directory = setup(tmp_path)
@@ -700,15 +705,17 @@ def test_turn_that_gives_a_password_is_not_saved(tmp_path, reply):
 @pytest.mark.parametrize("text", [
     "Your access code is A7K2", "รหัส OTP ของคุณคือ ๑๒๓๔๕๖", "確認コード：８９３１", "인증코드는 9 2 3 6입니다", "พิน 4829", "핀번호 4829",
     "wifi pass Tulip77x", "card 4111 1111 1111 1111 08/29", "REDIS_URL=redis://:Tulip77x@cache:6379/0", "api_key=oranges",
-    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "API key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "API key: oranges",
+    "인증번호는 4  8  2  9입니다", "Lockbox: 4829", "도어락 4829", "オートロックは4829です", "recovery codes: 1234-5678-9012",
 ])
 def test_masking_reviewers_examples(text):
-    assert not re.search("A7K2|๑๒|８９|8931|1234|9 2 3|4829|Tulip77|4111|oranges|wJalr|EXAMPLE", mask_text(text)), mask_text(text)
+    assert not re.search("A7K2|๑๒|８９|8931|1234|9 2 3|4829|4  8|Tulip77|4111|oranges|wJalr|EXAMPLE", mask_text(text)), mask_text(text)
 
 
 @pytest.mark.parametrize("text", [
     "Next session: I'll send notes.", "The key: I'll call Sam first.", "Cookie: I'll bake them tomorrow.",
-    "Turkey: I'll book the hotel.", "I'll send the password reset guide on Friday.", "I'll renew my passport on Friday.",
+    "Turkey: I'll book the hotel.", "API key: I'll send it tomorrow.", "Your boarding pass is ready, I'll send it.",
+    "암호화폐 가격은 내일 알려드릴게요.", "キャンパスは明日案内します。", "I'll rotate the credentials on Friday.", "I'll renew my passport on Friday.",
 ])
 def test_masking_keeps_promises(text):
     assert mask_text(text) == text
@@ -724,7 +731,8 @@ def test_field_that_gives_a_password_is_hidden_whole():
 def test_masking_a_long_run_of_source_keys_is_bounded():
     started = perf_counter()
     mask_text(("hermes:." * 7000)[:50_000])
-    mask_text(("password " * 7000)[:50_000])
+    mask_text(("password\n" * 7000)[:50_000])
+    mask_text((("1 " * 64 + ",") * 500)[:50_000])
     assert perf_counter() - started < 0.6
 
 
@@ -818,3 +826,29 @@ def test_blind_export_takes_the_newest_day_and_only_model_fields(tmp_path, capsy
     with pytest.raises(SystemExit):
         judge.main([*base, "--verdicts", str(taken)])
     assert taken.read_text() == "keep"
+
+
+def test_labelled_rules_see_the_unmasked_turn(tmp_path):
+    title = "confirm order 723901"
+    row = {"hook": "promise_unrecorded", "label": False, "messages": [{"role": "assistant", "content": f"I'll {title}."}],
+           "open_rows": [{"action_id": "pa:desk:1234567890abcdef", "state": "open", "title": title,
+                         "loop_kind": "our_promise"}]}
+    path = tmp_path / "labels.jsonl"
+    path.write_text(json.dumps(row))
+    (_, (turn, _, _, flags, sensitive), error), = judge.entries(path, True)
+    assert error is None and flags == [] and not sensitive
+    assert "723901" not in json.dumps(turn)
+
+
+def test_day_limits_a_plain_run_and_a_bad_verdict_path_leaves_no_export(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(judge, "judge_turn", lambda turn, route, *_, **__: judge.verdict_record(turn, route, "timeout"))
+    today, directory, out = datetime.now(timezone.utc).date(), tmp_path / "turns", tmp_path / "blind"
+    for day in (today, today - timedelta(days=1)):
+        append_turn(directory, day, {"reply": str(day), "desk_recorded": False, "open_rows": [], "deliveries": []})
+    base = ["--judge", "claude", "--turns", str(directory), "--json"]
+    judge.main([*base, "--day", str(today - timedelta(days=1))])
+    turn, = json.loads(capsys.readouterr().out)["turns"]
+    assert turn["file"] == f"turns-{today - timedelta(days=1)}.jsonl"
+    with pytest.raises(SystemExit):
+        judge.main([*base, "--blind-export", str(out), "--verdicts", str(tmp_path / "missing" / "file")])
+    assert not list(out.iterdir())

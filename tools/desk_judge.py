@@ -122,11 +122,16 @@ def _usage(data, fields):
 
 
 def _codex_failed(stdout):
+    """Codex can report a failed turn or a switched model and still exit 0. Other errors may be retried."""
     for line in stdout.splitlines():
         with suppress(ValueError, AttributeError):
-            if json.loads(line).get("type") in ("turn.failed", "error"):
-                return True
-    return False
+            event = json.loads(line)
+            item = event.get("item") or {}
+            if event.get("type") == "turn.failed":
+                return "turn_failed"
+            if item.get("type") == "error" and "rerouted" in str(item.get("message")):
+                return "wrong_model"
+    return None
 
 
 def _codex_usage(stdout):
@@ -251,8 +256,7 @@ def judge_turn(turn, route, command=None, home=None, *, launcher=False, timeout=
                 argv = _codex_argv(command, home, launcher, env, root, cwd, schema, output)
                 stdout, error = _run(argv, prompt, env, cwd, timeout)
                 metrics = _codex_usage(stdout)
-                if error is None and _codex_failed(stdout):
-                    error = "turn_failed"
+                error = error or _codex_failed(stdout)
                 if error is None:
                     answer = json.loads(output.read_text(encoding="utf-8"))
             else:
@@ -288,7 +292,7 @@ def labelled_turn(row, capture):
         at=row.get("at"), session_id=row.get("session_id"), turn_id=row.get("turn_id"), source=row.get("source"),
         reply=reply, open_rows=rows, deliveries=capture.deliveries(calls, results),
         desk_recorded=_desk_recorded(messages),
-    ), reply
+    ), {"reply": reply, "open_rows": rows, "desk_recorded": _desk_recorded(messages)}
 
 
 def entries(path, labelled):
@@ -308,13 +312,13 @@ def entries(path, labelled):
                     raise ValueError("invalid label")
                 if not labelled and row.get("format", TURN_FORMAT) != TURN_FORMAT:
                     raise ValueError("unsupported turn format")
-                turn, raw = labelled_turn(row, capture) if labelled else (row, None)
+                turn, raw = labelled_turn(row, capture) if labelled else (row, row)
                 if not isinstance(turn.get("reply"), str):
                     raise ValueError("invalid reply")
                 json.dumps(model_turn(turn), ensure_ascii=False, allow_nan=False).encode()
                 yield line_no, (turn, row["hook"] if labelled else None,
-                                row["label"] if labelled else None, rule_flags(dict(turn, reply=raw) if labelled else turn),
-                                labelled and gives_password(raw)), None
+                                row["label"] if labelled else None, rule_flags(raw),
+                                labelled and gives_password(raw["reply"])), None
             except (AttributeError, KeyError, TypeError, ValueError):
                 yield line_no, None, "invalid_input"
 
@@ -335,8 +339,8 @@ def write_jsonl(stream, records):
 
 def _input_hash(samples, errors, unsupported):
     digest = hashlib.sha256()
-    for _, _, turn, hook, label, *_ in samples:
-        data = (model_turn(turn), turn.get("desk_recorded"), hook, label)
+    for _, _, turn, hook, label, flags, _ in samples:
+        data = (model_turn(turn), turn.get("desk_recorded"), hook, label, flags)
         digest.update((json.dumps(data, ensure_ascii=False, allow_nan=False) + "\n").encode())
     digest.update(json.dumps(([(r["line"], r["reason"]) for r in errors], unsupported)).encode())
     return digest.hexdigest()
@@ -395,7 +399,7 @@ def main(argv=None):
     parser.add_argument("--codex-cmd", type=shlex.split)
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=4)
     parser.add_argument("--blind-export", type=Path)
-    parser.add_argument("--day", type=date.fromisoformat, help="UTC day to export (default: the newest)")
+    parser.add_argument("--day", type=date.fromisoformat, help="UTC day to judge (a blind export defaults to the newest)")
     parser.add_argument("--verdicts", type=Path)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -410,6 +414,8 @@ def main(argv=None):
         parser.error("--judge is required when judging turns")
     if args.blind_export and not args.turns:
         parser.error("--blind-export requires --turns")
+    if args.day and not args.turns:
+        parser.error("--day requires --turns")
     command = args.codex_cmd if args.codex_cmd is not None else ["codex"]
     home, launcher, report_note = None, False, None
     if args.judge == "codex":
@@ -441,10 +447,11 @@ def main(argv=None):
         report["judge_prune"] = {"count": pruned, "oldest": oldest}
         paths = sorted(p for p in args.turns.iterdir()
                        if day_of(p.name) and not p.is_symlink() and p.is_file())
-        if args.blind_export:
+        if args.day or args.blind_export:
             paths = [p for p in paths if day_of(p.name) == args.day] if args.day else paths[-1:]
             if not paths:
                 parser.error("no captured turns for that day")
+        if args.blind_export:
             report["day"] = str(day_of(paths[0].name))
             report["delete_export_by"] = str(day_of(paths[0].name) + timedelta(days=7))
     else:
@@ -469,13 +476,14 @@ def main(argv=None):
         blind = args.blind_export / "blind-turns.jsonl"
         if os.path.lexists(sealed) or os.path.lexists(blind):
             parser.error("blind export requires a directory without existing export files")
-        sealed_file = private_file(sealed)
-        write_jsonl(private_file(blind), ({"sample_id": i, "at": sample[2].get("at"), **model_turn(sample[2])}
-                                          for i, sample in enumerate(samples, 1)))
     try:
         verdict_file = private_file(args.verdicts) if args.verdicts else None
     except OSError as exc:
         parser.error(f"cannot create the verdict file: {exc}")
+    if args.blind_export:
+        sealed_file = private_file(sealed)
+        write_jsonl(private_file(blind), ({"sample_id": i, "at": sample[2].get("at"), **model_turn(sample[2])}
+                                          for i, sample in enumerate(samples, 1)))
 
     report["input_sha256"] = _input_hash(samples, errors, unsupported)
     rules, judges = ({hook: Counter() for hook in CHECKS} for _ in range(2))

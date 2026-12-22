@@ -13,7 +13,7 @@ raises the number after the slash in `format`. Timestamps use ISO 8601 in UTC.
 | `session_id` | Hermes session identifier |
 | `turn_id` | Hermes identifier of the finished turn |
 | `source` | Desk source key for the assistant message |
-| `reply` | Masked assistant reply, at most 8,000 characters. Full-width characters and digits of other scripts are saved in their ASCII form |
+| `reply` | Masked assistant reply, at most 8,000 characters. Text is saved in Unicode NFKC form, and digits of other scripts as ASCII digits |
 | `reply_truncated` | Whether the reply exceeded the character limit before or after masking |
 | `desk_recorded` | Whether a desk recording operation succeeded during the turn. Used for offline rule replay |
 | `open_rows` | Array of open rows with `id` (desk row ID), `title`, `deliverable` (outcome owed), `counterparty` (party involved), `loop_kind` (desk category), `next_at` (chase or next date), and `source_ref` (origin link or key) |

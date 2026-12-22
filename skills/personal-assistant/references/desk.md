@@ -129,10 +129,10 @@ long tokens, authorization headers, cookies, URL credentials, card numbers,
 any lone six-digit number, and anything that looks like a code or password
 within 48 characters of a word such as `code`, `PIN`, `login` or `password`
 in English, Thai, Japanese and Korean. Ordinary numbers near those words are
-hidden too. A reply that seems to give out a password is not saved, because a
-password can be any words. `desk-shadow.jsonl` then logs
-`judge_capture_skipped` with `reason: sensitive`. Some harmless replies that
-mention a password are skipped too. A secret written as a plain word with
+hidden too. A reply that mentions a password in any of these
+languages is not saved, because a password can be any words.
+`desk-shadow.jsonl` then logs `judge_capture_skipped` with
+`reason: sensitive`. A secret written as a plain word with
 nothing to mark it is not recognized, so treat the files as private. A turn
 is also skipped when the desk cannot be read.
 
@@ -147,7 +147,9 @@ Delete the `desk-judge` directory under the profile to erase saved captures.
 
 Run the repo-only `tools/desk_judge.py` with `--judge codex` for gpt-6.2-sol
 at medium or `--judge claude` for claude-sonnet-5-6 at low. Both use the same
-prompt and run up to four turns at once. Set `--jobs 1` for serial runs.
+prompt and run up to four turns at once. In a labelled reply that mentions a
+password, the rest of that line is hidden from the model, and the report
+counts it in `sensitive_replies`. Set `--jobs 1` for serial runs.
 Use `--labelled FILE` for scoring or `--turns DIR` for captured turns.
 Save scores with `--json` and compare two reports with
 `--compare REPORT_A REPORT_B`. Use `--verdicts FILE` for JSON Lines.

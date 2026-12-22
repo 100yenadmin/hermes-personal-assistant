@@ -28,27 +28,31 @@ SENSITIVE = re.compile(
     r"""|(?<![0-9])[0-9]{8,10}:[a-z0-9_-]{20,}"""
     r"""|(?<![\w/+.=-])(?=[a-z0-9/+]*[0-9])(?=[a-z0-9/+]*[/+])[a-z0-9/+]{40}(?![\w/+=-])"""
     r"""|\b(?:set-)?cookie[ \t]*:[ \t]*[^\s=]{1,64}=[^\r\n]*|\bpassphrase[ \t]*[:=][ \t]*[^\r\n]+"""
+    r"""|(?<![a-z0-9])(?:api|access|secret|private|license)[ _-]?(?:key|token)["']?[ \t]*(?:[:=]|\bis\b)[ \t]*"""
+    r"""(?!(?:i|we|it|you|they)\b)[^\s,;"'<>]+"""
     # A bare word such as "key:" may start a sentence, so an unquoted value needs a digit or real length.
     r"""|(?<![\w-])(?:[\w-]{0,40}[_-])?(?:key|token|password|passwd|secret|cookie|session|pwd|pw)\b["']?[ \t]*[:=][ \t]*"""
     r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'(?![a-z])|(?=[^\s,;"'’<>]{0,200}[0-9]|[^\s,;"'’<>]{16})[^\s,;"'<>]+)"""
     r"""|(?<![\w-])[\w-]{0,60}(?:key|token|password|passwd|secret|session|pwd|pw)=[^\s,;"'<>]+"""
     r"""|\bcvv\b[ \t]*[:=]?[ \t]*[0-9]{3,4}(?![0-9])""", re.I
 )
+# A password can be any words, so no pattern can tell which ones it is. Any mention counts as giving one.
 PASSWORD_WORD = (
-    r"(?<![a-z0-9])(?:passwords?|passwd|passphrase|passcode|pwd?|secret|credentials?"
-    r"|(?:wi-?fi|door|gate|login)[ \t]pass|pass(?=[ \t]*(?:[:=]|is\b)))(?![a-z0-9])"
-    r"|รหัสผ่าน|พาสเวิร์ด|パスワード|暗証番号|パス(?=[ \t]*(?:は|[:=]))|비밀번호|비번|암호"
+    r"(?<![a-z0-9])(?:passwords?|passwd|passphrases?|passcodes?|pwd?|(?:wi-?fi|door|gate|login)[ \t]pass)(?![a-z0-9])"
+    r"|รหัส|พาสเวิร์ด|パスワード|暗証番号|(?<![ァ-ヶー])パス(?=[ \t]*[はを:=])|비밀번호|비번|패스워드|암호(?!화)"
 )
-# A password can be any words, so no pattern can tell where it ends. This only finds where one may be given.
-PASSWORD_GIVEN = re.compile(
-    rf"(?:{PASSWORD_WORD})(?:[^\r\n]{{0,32}}?(?:['’]s(?=\s)|\bis\b|คือ|は|는|은|[:=→–—]|\s-\s)\s{{0,8}}|[ \t]*[\r\n]+)", re.I)
+# These words are common in ordinary replies, so they count only when a value seems to follow.
+VALUE_WORD = r"(?<![a-z0-9])(?:secrets?|credentials?)\b[^\r\n]{0,32}?(?:\bis\b|\bare\b|[:=])|(?<![a-z0-9])pass(?=[ \t]*[:=])"
+PASSWORD_GIVEN = re.compile(rf"(?:{PASSWORD_WORD}|{VALUE_WORD})", re.I)
+# In a labelled reply, hide the rest of that line, or the next line when the value stands there.
+PASSWORD_REST = re.compile(rf"({PASSWORD_GIVEN.pattern})([^\r\n]*)((?:[\r\n]\s*[^\s][^\r\n]*){{0,2}})", re.I)
 SECRET_WORD = re.compile(
-    rf"{PASSWORD_WORD}|(?<![a-z0-9])(?:codes?|otp|pin|cvv|verif(?:y|ication)|activation|2fa|mfa|tokens?|api[ _-]?keys?"
+    rf"{PASSWORD_WORD}|(?<![a-z0-9])(?:secrets?|credentials?|lockbox|keypad|codes?|otp|pin|cvv|verif(?:y|ication)|activation|2fa|mfa|tokens?|api[ _-]?keys?"
     r"|pass|sign(?:ing)?[ -]?in|log(?:ging)?[ -]?in)(?![a-z0-9])"
-    r"|รหัส|พิน|핀|ยืนยัน|เข้าสู่ระบบ|認証|確認|コード|ログイン|サインイン|인증|확인|코드|로그인", re.I)
+    r"|รหัส|พิน|핀|ยืนยัน|เข้าสู่ระบบ|認証|確認|コード|ログイン|サインイン|인증|확인|코드|로그인|도어락|オートロック", re.I)
 # Anything that could be a code or password is masked this close to such a word, before or after it.
 NEAR = 48
-CANDIDATE = re.compile(r"(?<![A-Za-z0-9])(?:[0-9]{2,4}[ -][0-9]{2,4}|[0-9](?:[ -][0-9]){3,7})(?![A-Za-z0-9-])|[A-Za-z0-9+=.@#$%^&!~_-]+")
+CANDIDATE = re.compile(r"(?<![A-Za-z0-9])(?:[0-9]{2,4}[ -]{1,3}[0-9]{2,4}|[0-9](?:[ -]{1,3}[0-9]){3,7})(?![A-Za-z0-9-])|[A-Za-z0-9+=.@#$%^&!~_-]+")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2})?")
 CARD_DIGITS = re.compile(r"[0-9]+(?:[ -]+[0-9]+)*")
 LONG_TOKEN = re.compile(r"(?<![\w-])[A-Za-z0-9_+-]{24,}={0,2}(?![\w-])")
@@ -56,7 +60,7 @@ LONG_TOKEN = re.compile(r"(?<![\w-])[A-Za-z0-9_+-]{24,}={0,2}(?![\w-])")
 
 def _mask_card(match):
     groups = re.findall("[0-9]+", match[0])
-    if sum(map(len, groups)) > 64:
+    if len(groups) > 8 or len(match[0]) > 64:  # Longer than a card number with its neighbours.
         return MASK
     for start in range(len(groups)):  # An expiry date or another number may touch the card number.
         for end in range(start + 1, len(groups) + 1):
@@ -87,7 +91,7 @@ def _mask_near(text):
         plain = re.sub(r"[^A-Za-z0-9]", "", value)
         digits = sum(char.isdigit() for char in plain)
         if not digits or DATE.fullmatch(value) or not (
-            4 <= digits <= 8 if digits == len(plain) else len(plain) >= 4
+            4 <= digits <= 12 if digits == len(plain) else len(plain) >= 4
         ):
             return match[0]
         if digits == len(plain) == 6:  # Most sign-in codes, even when sent on their own.
@@ -113,13 +117,22 @@ def _mask_token(match):
 
 def mask_text(text, host=None):
     """Hide likely secrets. Over-masking is preferred, because a promise rarely depends on a number."""
-    # After a password word, hide the rest of the line.
-    text = re.sub(rf"({PASSWORD_GIVEN.pattern})[^\r\n]+", lambda m: m[1] + MASK, _plain(text), flags=re.I)
+    def hide_rest(match):
+        rest, following = match[2].strip(" \t*_"), match[3]
+        if following and (rest.endswith((":", "=")) or re.fullmatch("is|are|คือ|は|는|은|", rest, re.I)):
+            lines = following.split("\n")
+            first = next(index for index, line in enumerate(lines) if line.strip())
+            fenced = lines[first].lstrip().startswith("```")
+            following = "" if fenced else "".join("\n" + line for line in lines[first + 1:])
+            rest = "hidden"
+        return match[1] + (MASK if rest else "") + following
+
+    text = PASSWORD_REST.sub(hide_rest, _plain(text))
     # Only these exact structured IDs bypass the masks.
     parts = IDENTIFIER.split(text)
     for index in range(0, len(parts), 2):
-        part = _mask_near(CARD_DIGITS.sub(_mask_card, parts[index]))
-        part = SENSITIVE.sub(MASK, part)
+        part = SENSITIVE.sub(MASK, parts[index])
+        part = _mask_near(CARD_DIGITS.sub(_mask_card, part))
         if host:
             part = host(part, force=True)
         parts[index] = LONG_TOKEN.sub(_mask_token, part)
