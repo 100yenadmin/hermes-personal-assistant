@@ -4,6 +4,8 @@ import ast
 IMPORTS = {"time", "datetime", "json", "re", "math", "html", "zoneinfo"}
 # http_get doesn't go through the browser, so the browser's address rules don't hold for it. The others touch files or other browsers.
 BANNED = {"os", "sys", "urllib", "Path", "subprocess", "shutil", "socket", "importlib", "builtins",  # The tool has some of these loaded already.
+          "auth", "ipc", "paths", "recorder", "telemetry", "webbrowser", "asyncio", "run_update", "start_remote_daemon",
+          "sync_local_profile", "list_local_profiles", "list_cloud_profiles",
           "http_get", "upload_file", "use_browser", "list_browsers", "solve_captcha", "open", "exec", "eval", "compile", "getattr", "globals", "vars", "breakpoint", "input"}
 SAY = "Only the browser helpers and plain modules such as time, json and re work here: no files, processes, other browsers or direct web requests."
 

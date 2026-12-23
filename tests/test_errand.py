@@ -194,7 +194,7 @@ def test_a_time_in_words(text, named):
     ("terminal", "", True), ("pa", "", False), ("browser_exec", "import subprocess", True), ("browser_exec", "print(open('/x').read())", True),
     ("browser_exec", "http_get('https://example.com')", True), ("browser_exec", "import time, httpx", True), ("browser_exec", "from urllib import request", True),
     ("browser_exec", "urllib.request.urlopen('https://example.com')", True), ("browser_exec", "os.system('ls')", True), ("browser_exec", "print(Path('/x'))", True),
-    ("browser_exec", "goto_url('file:///x')", True), ("browser_exec", "__import__('os')", True), ("browser_exec", "f = http_get", True), ("browser_exec", "().__class__", True),
+    ("browser_exec", "goto_url('file:///x')", True), ("browser_exec", "auth.webbrowser.open_new('https://example.com')", True), ("browser_exec", "__import__('os')", True), ("browser_exec", "f = http_get", True), ("browser_exec", "().__class__", True),
     ("browser_exec", "import time, re\nnew_tab('http://tablely.localhost:1/')\nprint(re.compile('a'), js('document.title'))", False)])
 def test_the_guard_keeps_the_browser_tool_on_the_page(tool, code, blocked):
     assert bool(pre(tool_name=tool, args={"code": code})) is blocked
