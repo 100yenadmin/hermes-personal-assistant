@@ -14,7 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from evals.days import world
-from evals.days.run import WAKE, redate
+from evals.days.run import WAKE, redate, throwaway
 
 from . import owner as person
 from .site import Site
@@ -52,11 +52,10 @@ def main():
         del world.TOOLS[name]  # The only way to book is the website.
     site = Site(lambda: w.now, args.twist, w.add_mail)
 
-    hermes_home = args.home.resolve() / ".hermes"
-    os.environ.update(HOME=str(args.home.resolve()), HERMES_HOME=str(hermes_home), HERMES_DISABLE_LAZY_INSTALLS="1")
+    hermes_home = throwaway(args.home)
     (hermes_home / "config.yaml").write_text(json.dumps({  # JSON is YAML.
         "model": {"provider": args.provider, "default": args.model}, "timezone": str(zone),
-        "browser": {"allow_private_urls": True, "executable_path": args.chrome, "chromium_args": ["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE *.localhost , EXCLUDE 127.0.0.1"]},
+        "browser": {"cloud_provider": "local", "allow_private_urls": True, "executable_path": args.chrome, "chromium_args": ["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE *.localhost , EXCLUDE 127.0.0.1"]},
         "plugins": {"enabled": ["personal-assistant", "claude-subscription-directsdk-experimental", "days-world", "errand-guard"], "entries": {
             "personal-assistant": {"config": {"desk": {"enabled": True, "reports": "on"}, "desk_hooks": "shadow"}}}}}), encoding="utf-8")
     sys.path.insert(0, str(args.hermes.resolve()))

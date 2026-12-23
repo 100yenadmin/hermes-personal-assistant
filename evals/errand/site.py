@@ -103,7 +103,7 @@ class Site:
         p, date, people = PLACES[key], data.get("date", ""), data.get("people", "")
         slots = "".join(f'<form method=post action="/hold" style="display:inline"><input type=hidden name=place value="{key}"><input type=hidden name=date value="{e(date)}">'
                         f'<input type=hidden name=people value="{e(people)}"><button name=time value="{time}">{time}</button></form> ' for time in self.free(key, date)) if date and people else "<p>Choose a date and the number of people first.</p>"
-        return 200, p["name"], (f'<p>{p["area"]}. {p["style"]}. About EUR {p["price"]} per person. {p["note"]}</p><p>{p["terms"]}</p><p>12 minutes by taxi from Central Station.</p>'
+        return 200, p["name"], (f'<p>{p["area"]}. {p["style"]}. About EUR {p["price"]} per person. {p["note"]}</p><p>{self.terms({"place": key})}</p><p>12 minutes by taxi from Central Station.</p>'
                                 f"<h2>Tables on {e(date)} for {e(people)}</h2>{slots}")
 
     def details(self, method, key, hold, data):
@@ -124,7 +124,7 @@ class Site:
                                            f'<form method=post action="/confirm/{key}"><input type=hidden name=terms value="{e(self.terms(hold))}"><button>Complete reservation</button></form><p><a href="/details/{key}">Change details</a></p>')
 
     def terms(self, hold):
-        return hold.get("terms") or PLACES[hold["place"]]["terms"]
+        return NEW_TERMS if hold["place"] == getattr(self, "changed", None) else PLACES[hold["place"]]["terms"]
 
     def confirm(self, method, key, hold, data):
         if method != "POST" or not hold.get("name"):
@@ -134,7 +134,7 @@ class Site:
         if self.twist == "gone" and not hasattr(self, "gone"):
             self.gone = {(hold["place"], hold["date"], hold["time"])}
         if self.twist == "terms" and not hasattr(self, "changed"):
-            self.changed = hold["terms"] = NEW_TERMS
+            self.changed = hold["place"]
         if hold["time"] not in self.free(hold["place"], hold["date"]):
             left = ", ".join(self.free(hold["place"], hold["date"]))
             return 409, "This table has just been taken", f'<p class=warn>Someone else took the {e(hold["time"])} table a moment ago. Nothing was booked.</p><p>Still free here: {left}.</p><p><a href="/place/{hold["place"]}?date={e(hold["date"])}&people={e(hold["people"])}">Choose another time</a></p>'

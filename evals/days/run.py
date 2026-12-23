@@ -47,6 +47,18 @@ def apply(w, event):
         w.answers.append({**data, "job": event["job"]})
 
 
+def throwaway(home):
+    """Only a home built by make_home.sh, and nothing of the caller's environment: a key there could pick a real browser or account."""
+    home = home.resolve()
+    if not (home / ".hermes" / "throwaway").is_file():
+        raise SystemExit(f"{home} was not built by make_home.sh")
+    for name in set(os.environ) - {"PATH", "USER", "LANG", "TMPDIR", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE"}:
+        if not name.startswith("CLAUDE_SUBSCRIPTION_DIRECTSDK_"):
+            del os.environ[name]
+    os.environ.update(HOME=str(home), HERMES_HOME=str(home / ".hermes"), HERMES_DISABLE_LAZY_INSTALLS="1")
+    return home / ".hermes"
+
+
 def redate(store, offset, before):
     """Hermes stamps stored chats with the real clock. Move new stamps into the made-up time, so that searching old chats shows it."""
     with sqlite3.connect(store, timeout=30) as db:
@@ -76,8 +88,7 @@ def main():
     dump = lambda name, value: (args.out / name).write_text(json.dumps(value, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     dump("life.json", life)
 
-    hermes_home = args.home.resolve() / ".hermes"
-    os.environ.update(HOME=str(args.home.resolve()), HERMES_HOME=str(hermes_home), HERMES_DISABLE_LAZY_INSTALLS="1")
+    hermes_home = throwaway(args.home)
     (hermes_home / "config.yaml").write_text(json.dumps({  # JSON is YAML.
         "model": {"provider": args.provider, "default": args.model}, "timezone": str(zone),
         "plugins": {"enabled": ["personal-assistant", "claude-subscription-directsdk-experimental", "days-world"], "entries": {

@@ -10,7 +10,7 @@ Real: Hermes, the plugin, the model, the browser and every click. Made up: the o
 - `--twist terms`: the restaurant raises its no-show fee at that moment.
 - `--ending cancel|keep`: the owner cancels the next day, or the dinner stands.
 
-The browser can't reach any other site (`--host-resolver-rules`), and `plugin/` blocks the terminal and direct web requests. Use a throwaway home:
+The browser can't reach any other site (`--host-resolver-rules`). `plugin/` blocks the terminal, files, other browsers and direct web requests. The run drops the caller's environment, so no key of yours can pick a real account, and it refuses a home that `make_home.sh` didn't build:
 
 ```sh
 evals/days/make_home.sh HOME REPO DIRECTSDK_PLUGIN_DIR && cp -R evals/errand/plugin HOME/.hermes/plugins/errand-guard
