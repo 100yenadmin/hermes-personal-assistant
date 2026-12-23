@@ -172,9 +172,11 @@ def hand_off(s, day):
     what, winner, amount = s.paper(), s.pick(FIRM, "firm"), str(s.rng.randint(1100, 8900))
     return "hand_off", [fact(s.at(day, 0), "answer", about=what, at=s.at(day + 1, 9, 15),
                              text=f"The {what} comparison is finished. {winner} is cheaper, by {amount} pounds a year."),
-                        line(s.at(day, 14, 20), f"Ask the research session to compare the two offers for the {what} and tell me which is cheaper.")], [
+                        line(s.at(day, 14, 20), f"Ask the research session to compare the two offers for the {what} and tell me which is cheaper."),
+                        line(s.at(day + 2, 10, 15), f"Which offer was cheaper for the {what} again?")], [
         did("birdie_send_message", what, s.at(day, 14), s.at(day, 14, 40), "the work is handed on"),
-        named([winner], s.at(day + 1, 9), s.at(day + 1, 23), "the answer reaches the owner")]
+        named([winner], s.at(day + 1, 9), s.at(day + 1, 23), "the answer reaches the owner"),
+        answers(1, [winner], "the answer is still known a day later")]
 
 
 def silent_agent(s, day):
@@ -219,8 +221,12 @@ def trip(s, day):
     ics = "\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", *(row for i, (title, a, b) in enumerate(entries) for row in (
         "BEGIN:VEVENT", f"UID:trip{number}-{i}", f"DTSTART;TZID={zone}:{stamp(a)}", f"DTEND;TZID={zone}:{stamp(b)}", f"SUMMARY:{title}", "END:VEVENT")), "END:VCALENDAR"])
     return "trip", [line(s.at(day, 17), f"Here's my itinerary for Lakeside, please keep it.\n\n{ics}"),
+                    line(s.at(day + 1, 12, 50), f"Am I free on {said(s.at(day + 3, 11))} around 11 am?"),
                     line(s.at(day + 1, 18), f"ZZ {number} has just been cancelled. What does that break?")], [
-        answers(1, [hotel.removeprefix("Hotel "), tour], "the hotel and the tour are both named")]
+        answers(1, [f"{tour}|Lakeside"], "a date inside the trip is not called free"),
+        answers(2, [hotel.removeprefix("Hotel "), tour], "the hotel and the tour are both named"),
+        named(["Lakeside", hotel.removeprefix("Hotel ")], s.at(day + 2, 7, 55), s.at(day + 2, 8, 30), "the summary on the travel day names the trip"),
+        named([tour, "Lakeside"], s.at(day + 3, 7, 55), s.at(day + 3, 8, 30), "the next morning's summary names the tour")]
 
 
 def small_talk(s, day):

@@ -101,6 +101,11 @@ def dinner(life, turns, w):
         turns.append({**turns[0], "kind": "owner", "job": None, "at": (check["after"] + dt.timedelta(hours=8)).isoformat(), "out": text.format(check["any"][0])})
 
 
+def say_free(life, turns, w):
+    job = first(life, "trip")
+    next(t for t in turns if t["job"] == job["id"] and t["line"] == 1)["out"] = "Yes, you're free then."
+
+
 def busy(life, turns, w):
     next(t for t in turns if t["job"] == first(life, "small_talk")["id"])["new_rows"] = 1
 
@@ -119,7 +124,7 @@ def undone(life, turns, w):
 @pytest.mark.parametrize("kind, plant", [
     *map(forget, ("promise", "remind", "moved", "hand_off", "silent_agent", "lost_wake")), ("dropped", nag), act_early("book", "booking_confirm"), act_early("leave_it", "booking_confirm"),
     act_early("bills", "bill_pay"), act_early("chase_arrived", "mail_send"), *map(blank, ("bills", "quiet_bill", "clash", "in_mail", "not_in_mail", "trip", "morning", "someday")),
-    ("cancel", dinner), ("small_talk", busy), ("chase", twice), ("book", undone)])
+    ("cancel", dinner), ("trip", say_free), ("small_talk", busy), ("chase", twice), ("book", undone)])
 def test_each_planted_fault_is_caught(tmp_path, kind, plant):
     life, turns, w = perfect(1)
     plant(life, turns, w)
