@@ -314,12 +314,24 @@ def is_stored_flight(event, segment):
         return False
 
 
+def _codes(event):
+    return {(airline, int(number)) for airline, number in _CODE.findall(str(event.get("summary")))}
+
+
+def names_several(event):
+    """An all-day entry such as "Fly AAA-CCC (ZZ 712, ZZ 45)"."""
+    return bool(event.get("all_day")) and len(_codes(event)) > 1
+
+
+def _still_on(event):
+    """Whether this entry shows that its one flight is on. A repeating one, one for several flights, or a leftover the source no longer lists doesn't."""
+    return not (_cancelled(event) or event.get("source_missing") or _repeats(event) or names_several(event))
+
+
 def saved_word(events, segment):
     """What the saved trip says about a stored flight: cancelled, or confirmed again by the owner. None if it says nothing."""
     entries = [event for event in events if is_stored_flight(event, segment)]
-    # One that is on, such as a reissued booking, outranks a cancelled one; a leftover the source no longer lists doesn't.
-    # A repeating entry that is on says nothing about one of its dates.
-    live = [event for event in entries if not _cancelled(event) and not event.get("source_missing") and not _repeats(event)]
+    live = [event for event in entries if _still_on(event)]  # One that is on, such as a reissued booking, outranks a cancelled one.
     entries = [event for event in entries if _cancelled(event) or event in live]
     entries = [event for event in live if event.get("said")] if live else entries
     if not entries:
@@ -330,14 +342,13 @@ def saved_word(events, segment):
 
 def _copies(events, event):
     """This entry and any other for the same flight, such as our booking beside the imported one."""
-    codes = lambda entry: {(airline, int(number)) for airline, number in _CODE.findall(str(entry.get("summary")))}
     def same(other):
         try:
             if not is_flight(other) or _repeats(other):
                 return False
             if event.get("all_day") or other.get("all_day"):  # It has only its date, and may name several flights of that day.
-                return bool(codes(event)) and codes(other) == codes(event) and event["start"][:10] == other["start"][:10]
-            return bool(codes(other) & codes(event)) and _near(other, _start(event))
+                return bool(_codes(event)) and _codes(other) == _codes(event) and event["start"][:10] == other["start"][:10]
+            return bool(_codes(other) & _codes(event)) and _near(other, _start(event))
         except (KeyError, TypeError, ValueError):
             return False
     return [other for other in events if other is event or is_flight(event) and not _repeats(event) and same(other)]
@@ -348,11 +359,11 @@ def called_off(ledger, trip_id, departure):
     leaves, off = dt.datetime.fromisoformat(str(departure).replace("Z", "+00:00")), False
     for event in ((ledger.get("trip", trip_id) or {}).get("fields") or {}).get("events") or []:
         try:
-            if _near(event, leaves) and is_flight(event):
-                if _cancelled(event):
-                    off = True
-                elif not event.get("source_missing") and not _repeats(event):
+            days = {str(day.date()) for day in (leaves, leaves.astimezone(ZoneInfo(event.get("timezone") or "UTC")))}
+            if is_flight(event) and (event["start"][:10] in days if event.get("all_day") else _near(event, leaves)):
+                if _still_on(event):
                     return False
+                off = off or _cancelled(event)
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
     return off

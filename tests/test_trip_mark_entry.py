@@ -533,11 +533,13 @@ def test_a_new_cancellation_after_other_news_counts(ledger):
     assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
 
 
-@pytest.mark.parametrize(("other", "off"), [({}, False), ({"source_missing": True}, True), ({"rrule": [{"value": "FREQ=WEEKLY", "params": {}}]}, True)])
+@pytest.mark.parametrize(("other", "off"), [
+    ({}, False), ({"source_missing": True}, True), ({"rrule": [{"value": "FREQ=WEEKLY", "params": {}}]}, True),
+    ({"summary": "Fly (ZZ 712, ZZ 45)", "all_day": True}, True), ({"all_day": True}, False)])
 def test_without_flight_facts_only_an_entry_that_is_really_on_keeps_the_flight_on(ledger, other, off):
     from personal_assistant.trips import called_off
     start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
-    ledger.put("trip", "lake", {"events": [entry("a", "Flight ZZ 712", start, status="CANCELLED"), entry("b", "Flight ZZ 712", start, **other)]})
+    ledger.put("trip", "lake", {"events": [entry("a", "Flight ZZ 712", start, status="CANCELLED"), entry("b", **{"summary": "Flight ZZ 712", **other, "start": start[:10] if other.get("all_day") else start})]})
     assert called_off(ledger, "lake", start) is off
 
 
@@ -549,6 +551,8 @@ def test_an_all_day_entry_that_names_two_flights_is_no_copy_of_one(ledger):
     mark(ledger, "f")
     status = {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]}
     assert status == {"f": "CANCELLED", "both": "CONFIRMED"}
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
+    assert mark(ledger, "both")["status"] == "CANCELLED"
 
 
 def test_a_new_title_does_not_age_what_the_owner_said(ledger, monkeypatch):
@@ -593,3 +597,10 @@ def test_a_series_and_a_booking_that_both_fit_are_asked_about(ledger, series_fir
     ledger.put("trip", "lake", {"events": both if series_first else both[::-1]})
     with pytest.raises(ValueError, match="more than one entry fits"):
         mark(ledger)
+
+
+@pytest.mark.parametrize(("days", "off"), [(2, True), (3, False)])
+def test_without_flight_facts_a_cancelled_all_day_entry_counts_on_its_day(ledger, days, off):
+    from personal_assistant.trips import called_off
+    ledger.put("trip", "lake", {"events": [entry("a", "Flight ZZ 712", str(DAY + dt.timedelta(days=days)), all_day=True, status="CANCELLED")]})
+    assert called_off(ledger, "lake", f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00") is off

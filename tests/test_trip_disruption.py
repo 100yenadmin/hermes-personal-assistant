@@ -539,3 +539,9 @@ def test_a_moved_flight_then_cancelled_does_not_list_its_own_old_entry(ledger, h
     flight(ledger, scheduled_departure=f"2026-11-10T{hour}:00:00Z", status="cancelled")
     imported(ledger, ("ZZ 101 to Sapporo", "20261110T190000", "20261110T210000"), ("hotel", "20261110T220000", "20261112T110000"))
     assert [item["title"] for item in read(ledger)["unlinked"]] == ["hotel"]
+
+
+def test_an_all_day_entry_for_the_cancelled_flight_is_not_listed_as_affected(ledger):
+    flight(ledger, status="cancelled")
+    imported(ledger, ("ZZ 101 to Sapporo", "20261110", "20261111"), ("Fly home (ZZ 101 ZZ 45)", "20261110", "20261111"), ("hotel", "20261110T220000", "20261112T110000"))
+    assert {item["title"] for item in read(ledger)["unlinked"]} == {"Fly home (ZZ 101 ZZ 45)", "hotel"}
