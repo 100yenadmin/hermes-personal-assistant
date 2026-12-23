@@ -12,6 +12,7 @@ Optional fields include `title`, `project`, `tags`, `source_ref`, `priority` and
 Use `update` with `action_id` and the changed fields. Give a `reason` when
 changing the recipient, deliverable or trigger. Use `park` with `action_id`,
 `reason` and either a new `next_at` or `state` of `optional` or `dropped`.
+A row that nobody needs any more is `dropped`; `update` alone leaves it open.
 Set a new date to resume an optional row. Use `list` with `state` of `open`
 (default), `parked`, `closed` or `all`. Only open legacy loops have
 `needs_triage`. Dismissed legacy loops are closed. Completed legacy loops

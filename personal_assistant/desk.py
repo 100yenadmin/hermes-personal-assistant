@@ -37,7 +37,8 @@ SCHEMA = {
     "description": "Track one promise, ask, wait or task per row. See personal-assistant references/desk.md for gates and HeartBeat wakes.",
     "parameters": {"type": "object", "required": ["operation"], "properties": {
         "operation": {"type": "string", "enum": [*KINDS, "update", "deliver", "park", "list", "wake_receipt"]},
-        "data": {"type": "object", "properties": {
+        "data": {"type": "object", "description": (
+            "A new row (owe, ask, wait, task) needs recipient, deliverable, trigger, next_at, done_when and proof_kind."), "properties": {
             **{name: {"type": "string"} for name in (
                 "action_id", "title", "recipient", "deliverable", "done_when", "project",
                 "source_ref", "reason", "wake_id",
@@ -300,6 +301,11 @@ def _edit(ledger, operation, data, at, reports=None):
             raise DeskError("revision", "expected the row's current wake request")
         return identity, {"wake": _text(data, "wake_id"), "wake_request": None}, None, None
 
+    if operation == "update" and "state" in data:
+        # Ignoring the state would leave a row open that the caller now believes is dropped.
+        if data["state"] not in PARK_STATES or not data.keys() <= {"action_id", "state", "reason"}:
+            raise DeskError("state", "update cannot set a state; use park with a reason and state optional or dropped, or deliver with proof")
+        operation = "park"
     if operation == "park":
         reason = _text(data, "reason")
         if "state" in data:

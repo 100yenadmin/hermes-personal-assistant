@@ -141,6 +141,30 @@ def test_date_atomicity_and_park_gates(call):
     reject(call("park", action_id=row["action_id"], state="optional"), "reason")
 
 
+def test_update_never_ignores_a_state(call):
+    """A row once stayed open after update answered ok to `state: dropped`."""
+    row = create(call)
+    identity = row["action_id"]
+    call("wake_receipt", action_id=identity, wake_id="wake-1", revision=row["wake"]["create"]["revision"])
+    reject(call("update", action_id=identity, state="dropped"), "reason")
+    for state in ("closed", "open", "done", None, ["dropped"]):
+        reject(call("update", action_id=identity, state=state, reason="Not needed"), "state")
+    reject(call("update", action_id=identity, state="dropped", reason="Not needed", title="New"), "state")
+    assert [item["action_id"] for item in call("list")["rows"]] == [identity]
+    dropped = call("update", action_id=identity, state="dropped", reason="Not needed")
+    assert dropped["ok"] and dropped["status"] == "cancelled" and dropped["wake"] == {"cancel": "wake-1"}
+    assert call("list")["rows"] == [] and [item["action_id"] for item in call("list", state="closed")["rows"]] == [identity]
+
+
+def test_the_schema_names_what_a_new_row_needs(call):
+    text = desk.SCHEMA["parameters"]["properties"]["data"]["description"]
+    full = {"recipient": "Fixture Recipient", "deliverable": "Fix", "trigger": "at", "next_at": "2099-01-01", "done_when": "Fixed", "proof_kind": "artifact"}
+    assert call("owe", **full)["ok"]
+    for field in full:
+        assert field in text
+        reject(call("owe", **{key: value for key, value in full.items() if key != field}), field)
+
+
 @pytest.mark.parametrize("rung", [-1, 6, True, 2.0, "2", None])
 def test_rung_validation_on_create_and_update(call, rung):
     reject(create(call, rung=rung), "rung")
