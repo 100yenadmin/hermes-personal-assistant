@@ -141,7 +141,7 @@ def test_confirmed_bookkeeping_through_dispatch(ledger, governed):
     assert "ATTENDEE" not in parsed[0] and not parsed[0].walk("VALARM")
     assert not (path.parent / "Trip.ics").exists()
     assert follow["calendar_write_allowed"] is False
-    assert "say the booking is not on their calendar yet and offer the calendar file" in follow["next_step"]
+    assert "offer to add it, or the calendar file if you have no such tool" in follow["next_step"]
     assert "MEDIA:<ics_path>; only where files can't be sent, such as a terminal, give the path instead" in follow["next_step"]
     assert "never offer or send it in a group" in follow["next_step"]
 
@@ -240,7 +240,7 @@ def test_required_item_fields(ledger, field):
 def test_failed_transition_does_not_bookkeep(ledger):
     prepare(ledger, claim=False)
     before = ledger.path.read_bytes()
-    with pytest.raises(ValueError, match="state"):
+    with pytest.raises(ValueError, match="never saw the approved call"):
         record(ledger)
     assert ledger.path.read_bytes() == before
     assert not (ledger.root / "exports").exists()

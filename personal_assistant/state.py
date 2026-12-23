@@ -296,6 +296,9 @@ class Ledger:
         else:
             target = outcome
             expected = {"submitting", "unknown"}
+        if governed and current["status"] == "approved_revision":
+            raise ValueError("PA never saw the approved call run: what you ran differs from the prepared tool_name or tool_args. If the provider "
+                             "shows it done, never run it again; save the outcome and its reference with action_upsert and set the reminders with pulse")
         fields = {"provider_proof": proof, "verified_at": verified_at}
         if follow_through is not None:
             if item is not None:

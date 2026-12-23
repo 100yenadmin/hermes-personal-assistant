@@ -114,6 +114,23 @@ class AutomaticExactActionTests(unittest.TestCase):
         self.assertEqual(blocked["reason_code"], "DENY_APPROVAL_REQUIRED")
         self.assertEqual(self.provider_calls, 0)
 
+    def test_a_tool_name_as_a_claude_connection_shows_it_is_the_same_tool(self):
+        data = {**governed_data(), "tool_name": "mcp__hermes__" + TOOL}
+        dispatch(self.profile, {"operation": "action_prepare", "data": dict(data)}, runtime_scope=self.scope)
+        self.assertEqual(self.provider_dispatch()["reason_code"], "DENY_APPROVAL_REQUIRED")
+        self.confirm(data)
+        self.assertIsNone(self.provider_dispatch())
+        done = {"action_id": data["action_id"], "outcome": "confirmed", "proof": {"id": "event-1"}}
+        self.assertEqual(dispatch(self.profile, {"operation": "action_result", "data": done}, runtime_scope=self.scope)["status"], "verified")
+
+    def test_a_result_for_a_call_pa_never_saw_says_what_to_do(self):
+        data = governed_data()
+        self.prepare()
+        self.confirm(data)
+        done = {"action_id": data["action_id"], "outcome": "confirmed", "proof": {"id": "event-1"}}
+        with self.assertRaisesRegex(ValueError, "never saw the approved call .* never run it again"):
+            dispatch(self.profile, {"operation": "action_result", "data": done}, runtime_scope=self.scope)
+
     def test_unrelated_same_tool_target_is_not_captured(self):
         self.prepare()
         unrelated = dict(ARGS, summary="Unrelated event")

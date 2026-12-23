@@ -260,7 +260,8 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         "next_step": (
             "Create a private event on one of calendar_ids with these exact fields (no attendees, no notifications), read it back, then record it with action_upsert."
             if allowed else
-            "Calendar write is not granted: say the booking is not on their calendar yet and offer the calendar file. If they want it, send it with a "
+            "No calendar is set for writing here. If the owner already agreed to it and you have a calendar tool, add the booking and read it back. "
+            "Otherwise say that it is not on their calendar yet and offer to add it, or the calendar file if you have no such tool. If they want the file, send it with a "
             "line MEDIA:<ics_path>; only where files can't be sent, such as a terminal, give the path instead. It holds the booking reference: "
             "never offer or send it in a group."
         ),

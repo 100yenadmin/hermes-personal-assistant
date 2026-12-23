@@ -418,6 +418,8 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         missing = [key for key in GOVERNED_PREPARE_KEYS if key not in data]
         if missing:
             raise ValueError("governed action_prepare is missing: " + ", ".join(missing))
+        # A Claude connection shows the model Hermes's own tools under this prefix; the gateway sees them without it.
+        data["tool_name"] = str(data["tool_name"]).removeprefix("mcp__hermes__")
         scope = runtime_scope or {}
         store = _authorization_store(profile_root, ledger, runtime_scope)
         envelope = {
