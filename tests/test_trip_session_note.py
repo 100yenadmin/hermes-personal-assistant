@@ -63,9 +63,10 @@ def test_dates_as_the_owner_would_say_them(tmp_path, ask, event, when):
 def test_a_trip_runs_from_its_first_to_its_last_event(tmp_path, ask):
     trip(tmp_path, "one", timed(4, 5), timed(2, 2), timed(-9, -9, rrule="FREQ=DAILY"), timed(6, 9), timed(7, 7))
     trip(tmp_path, "old", timed(-40, -38), timed(-40, -40, rrule="FREQ=DAILY;COUNT=2"))
-    trip(tmp_path, "listed-dates", timed(-40, -40, rdate=["20300101T100000"]))
+    trip(tmp_path, "listed-over", timed(-40, -40, rdate=[{"value": "20200101,20209999", "params": {}}]))
+    trip(tmp_path, "listed-dates", timed(-40, -40, rdate=[{"value": "20291231T100000Z,20300101T100000Z", "params": {}}]))
     trip(tmp_path, "only-repeating", timed(-40, -40, rrule="FREQ=WEEKLY"))
-    assert ask().splitlines()[1:] == [f"- One, {day(-9)} to {day(9)} (trip_id one)", f"- Listed-Dates, from {day(-40)}, repeating (trip_id listed-dates)", f"- Only-Repeating, from {day(-40)}, repeating (trip_id only-repeating)"]
+    assert ask().splitlines()[1:] == [f"- Listed-Dates, {day(-40)} to 2030-01-01 (trip_id listed-dates)", f"- One, {day(-9)} to {day(9)} (trip_id one)", f"- Only-Repeating, from {day(-40)}, repeating (trip_id only-repeating)"]
 
 
 @pytest.mark.parametrize("fields", [{"events": "Flight"}, {"events": {"a": 1}}, {"events": 7}, {"events": None}, {"note": "no events"},

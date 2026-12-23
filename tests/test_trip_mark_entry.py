@@ -539,3 +539,55 @@ def test_without_flight_facts_only_an_entry_that_is_really_on_keeps_the_flight_o
     start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
     ledger.put("trip", "lake", {"events": [entry("a", "Flight ZZ 712", start, status="CANCELLED"), entry("b", "Flight ZZ 712", start, **other)]})
     assert called_off(ledger, "lake", start) is off
+
+
+def test_an_all_day_entry_that_names_two_flights_is_no_copy_of_one(ledger):
+    from personal_assistant.trip_facts import facts as stored
+    day = str(DAY + dt.timedelta(days=2))
+    facts(ledger)
+    ledger.put("trip", "lake", {"events": [entry("f", "Flight ZZ 712", f"{day}T18:00:00+00:00"), entry("both", "Fly AAA-CCC (ZZ 712, ZZ 45)", day, all_day=True)]})
+    mark(ledger, "f")
+    status = {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]}
+    assert status == {"f": "CANCELLED", "both": "CONFIRMED"}
+
+
+def test_a_new_title_does_not_age_what_the_owner_said(ledger, monkeypatch):
+    from personal_assistant import trips
+    from personal_assistant.trip_facts import facts as stored
+    status = lambda: stored(ledger, "lake")["segments"][0]["status"]
+    for said, wanted in (("cancelled", "cancelled"), ("confirmed", "cancelled")):
+        monkeypatch.setattr(trips, "now", lambda: "2026-01-01T01:00:00+00:00")
+        import_trip(ledger, "lake", ics(flight_status="CANCELLED"), title="Lake", timezone="UTC")
+        facts(ledger, status="delayed", estimated_arrival=f"{DAY + dt.timedelta(days=2)}T23:00:00+00:00", observed_at="2026-01-01T02:00:00+00:00")
+        monkeypatch.setattr(trips, "now", lambda: "2026-01-01T03:00:00+00:00")
+        mark(ledger, "fly", said)
+        monkeypatch.setattr(trips, "now", lambda: "2026-01-01T04:00:00+00:00")
+        import_trip(ledger, "lake", ics(flight_status="CANCELLED").replace(b"SUMMARY:Flight", b"SUMMARY:Canceled: Flight"), title="Lake", timezone="UTC")
+        assert status() == wanted, said
+        ledger.put("trip", "lake", {"events": []})
+
+
+@pytest.mark.parametrize("first", ["a", "b"])
+def test_a_second_copy_that_is_cancelled_later_is_news(ledger, monkeypatch, first):
+    from personal_assistant import trips
+    from personal_assistant.trip_facts import facts as stored
+    event = lambda uid, status: (f"BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:Flight ZZ 712\r\nDTSTART:{DAY + dt.timedelta(days=2):%Y%m%d}T180000Z\r\n"
+                                 f"STATUS:{status}\r\nEND:VEVENT\r\n")
+    calendar = lambda b: ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\n" + "".join(sorted((event("a", "CANCELLED"), event("b", b)), reverse=first == "b")) + "END:VCALENDAR\r\n").encode()
+    monkeypatch.setattr(trips, "now", lambda: "2026-01-01T01:00:00+00:00")
+    import_trip(ledger, "lake", calendar("CONFIRMED"), title="Lake", timezone="UTC")
+    facts(ledger, status="delayed", estimated_arrival=f"{DAY + dt.timedelta(days=2)}T23:00:00+00:00", observed_at="2026-01-01T02:00:00+00:00")
+    assert stored(ledger, "lake")["segments"][0]["status"] == "delayed"
+    monkeypatch.setattr(trips, "now", lambda: "2026-01-01T03:00:00+00:00")
+    import_trip(ledger, "lake", calendar("CANCELLED"), title="Lake", timezone="UTC")
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("series_first", [True, False])
+@pytest.mark.parametrize("repeat", [{"rrule": [{"value": "FREQ=WEEKLY", "params": {}}]}, {"rdate": [{"value": "20300101T180000Z", "params": {}}]}])
+def test_a_series_and_a_booking_that_both_fit_are_asked_about(ledger, series_first, repeat):
+    start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
+    both = [entry("series", "Flight ZZ 712", start, **repeat), entry("b", "ZZ 712 AAA-BBB", start)]
+    ledger.put("trip", "lake", {"events": both if series_first else both[::-1]})
+    with pytest.raises(ValueError, match="more than one entry fits"):
+        mark(ledger)

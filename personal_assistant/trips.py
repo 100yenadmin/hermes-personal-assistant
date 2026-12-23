@@ -147,7 +147,9 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
         if _cancelled(item) and previous:  # The same file read again is no news, so the cancellation keeps its first date.
             before = _source_facts(previous)
             if _cancelled(before) and _same_start(previous, before["start"], item):
-                item["cancelled_at"] = previous.get("cancelled_at") or previous.get("verified_at")
+                # What the owner said about it since is newer; if they said it was on, this is news.
+                item["cancelled_at"] = (previous["said"]["at"] if _cancelled(previous) else now()) if previous.get("said") \
+                    else previous.get("cancelled_at") or previous.get("verified_at")
         if _keep_said(previous, item):
             ended.append({"entry": item["summary"], "start": item["start"], "owner_said": previous["status"], "now": item["status"]})
         changed = [key for key in ("start", "end", "location", "status", "timezone") if key in previous and previous[key] != item[key]]
@@ -186,13 +188,18 @@ def _trip_days(row):
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
         first = min(first or start, start)
-        if _repeats(event):
+        if event.get("rrule"):
             continue  # The ordinary events say when the trip ends.
         try:
             # The stored end of an all-day event is the day after it.
             end = dt.date.fromisoformat(event["end"][:10]) - dt.timedelta(days=bool(event.get("all_day")))
         except (KeyError, TypeError, ValueError):
             end = start
+        for listed in re.findall(r"\d{8}", str(event.get("rdate") or "")):  # RDATE names further days one by one.
+            try:
+                end = max(end, dt.datetime.strptime(listed, "%Y%m%d").date())
+            except ValueError:
+                continue
         last = max(last or start, start, end)
     return first, last
 
@@ -317,7 +324,8 @@ def saved_word(events, segment):
     entries = [event for event in live if event.get("said")] if live else entries
     if not entries:
         return None
-    return {"cancelled": not live, "at": (entries[0].get("said") or {}).get("at") or entries[0].get("cancelled_at") or entries[0].get("verified_at")}
+    dates = [(event.get("said") or {}).get("at") or event.get("cancelled_at") or event.get("verified_at") for event in entries]
+    return {"cancelled": not live, "at": max(filter(None, dates), default=None)}
 
 
 def _copies(events, event):
@@ -325,12 +333,14 @@ def _copies(events, event):
     codes = lambda entry: {(airline, int(number)) for airline, number in _CODE.findall(str(entry.get("summary")))}
     def same(other):
         try:
-            return is_flight(other) and not _repeats(other) and bool(codes(other) & codes(event)) and (
-                # An all-day entry has only its date.
-                event["start"][:10] == other["start"][:10] if event.get("all_day") or other.get("all_day") else _near(other, _start(event)))
+            if not is_flight(other) or _repeats(other):
+                return False
+            if event.get("all_day") or other.get("all_day"):  # It has only its date, and may name several flights of that day.
+                return bool(codes(event)) and codes(other) == codes(event) and event["start"][:10] == other["start"][:10]
+            return bool(codes(other) & codes(event)) and _near(other, _start(event))
         except (KeyError, TypeError, ValueError):
             return False
-    return [other for other in events if other is event or is_flight(event) and same(other)]
+    return [other for other in events if other is event or is_flight(event) and not _repeats(event) and same(other)]
 
 
 def called_off(ledger, trip_id, departure):
