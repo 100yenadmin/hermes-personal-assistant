@@ -185,6 +185,7 @@ def test_awaited_unwatched(tmp_path, kind, priority, send_result, watch, logged)
     ("question", "p3", {"content": "Is no reply needed when the build passes?"}, True),
     ("question", "p3", {"message": "- No reply needed.\r\nThanks"}, False),
     ("question", "p3", {"content": "Can you approve?\n> WAIT: none"}, True),
+    ("question", "p3", {"content": "Can you approve?\n> FYI. No reply needed."}, True),
     ("question", "p3", {"content": "WAIT: none of these work. Can you send another?"}, True),
     ("question", "p3", {"content": "WAIT:\n\nNone of these fit. A or B?"}, True),
     ("question", "p3", {"content": "No reply needed. Item 2: A or B?"}, True),
