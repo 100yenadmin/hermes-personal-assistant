@@ -207,6 +207,8 @@ def test_awaited_unwatched_reply(tmp_path, kind, priority, reply_args, logged):
     ("WAIT:\n\nNone of these fit.", True),
     ("Can you approve?\n> WAIT: none", True),
     ("Can you approve?\n- > Status: No reply needed.", True),
+    ("Can you approve?\n```text\nWAIT: none\n```", True),
+    ("```text\nexample\n```\nWAIT: none", False),
     ("No reply needed. Item 2: A or B", True),
     ("Tell me if no reply needed.", True),
     ("Is that right, no reply needed?", True),

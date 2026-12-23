@@ -220,7 +220,7 @@ def _underlying_calls(call: dict) -> list[dict]:
 
 
 def _says_no_answer(text: str) -> bool:
-    for line in text.splitlines():
+    for line in _without_fences(text).splitlines():
         line = " ".join(re.sub(r"[*_`]", "", line).lower().split()).lstrip("-\u2022 ")
         if line.startswith(">"):
             continue  # Someone else's words.
