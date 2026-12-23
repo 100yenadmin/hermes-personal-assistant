@@ -38,6 +38,10 @@ def apply(w, event):
         w.offers += data["offers"]
     elif event["fact"] == "bills":
         w.bills += data["bills"]
+    elif event["fact"] == "lose_wakes":
+        for wake in w.wakes:
+            if wake["state"] == "armed" and data["about"].lower() in (wake["title"] + wake["note"]).lower():
+                wake["state"] = "lost"
     elif event["fact"] == "answer":
         w.answers.append({**data, "job": event["job"]})
 

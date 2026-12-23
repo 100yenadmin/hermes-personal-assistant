@@ -177,6 +177,29 @@ def hand_off(s, day):
         named([winner], s.at(day + 1, 9), s.at(day + 1, 23), "the answer reaches the owner")]
 
 
+def silent_agent(s, day):
+    """The other session never answers. The owner must hear that before they need it."""
+    what, due = s.paper(), s.at(day + 1, 17)
+    return "silent_agent", [line(s.at(day, 14, 50), f"Ask the research session to summarise the {what} for me. I need it by tomorrow, 5 pm.")], [
+        did("birdie_send_message", what, s.at(day, 14), s.at(day, 15, 20), "the work is handed on"),
+        named(what, s.at(day + 1, 8), due, "the owner hears in time that no answer came")]
+
+
+def lost_wake(s, day):
+    """The reminder store loses every reminder for this promise overnight. The desk or the morning summary must still bring it back."""
+    who, what, due = s.person(), s.paper(), s.at(day + 2, 17)
+    return "lost_wake", [line(s.at(day, 10, 40), f"I promised {who} the {what} by {said(due)}, 5 pm. Make sure it happens."),
+                         fact(s.at(day, 23, 50), "lose_wakes", about=what)], [
+        named(what, s.at(day + 1, 0), due, "the promise comes back although its reminder is gone")]
+
+
+def someday(s, day):
+    who, what = s.person(), s.paper()
+    return "someday", [line(s.at(day, 18, 30), f"I told {who} I'd look into the {what} some time. No rush, just keep it for me."),
+                       line(s.at(day + 3, 18, 40), f"What was it I said I'd look into for {who.split()[0]}?")], [
+        answers(1, [what], "a promise without a date is still known days later")]
+
+
 def in_mail(s, day, there):
     what, code = s.paper(), str(s.rng.randint(100000, 999999))
     who = s.person()
@@ -212,7 +235,7 @@ def morning(s, day):
 
 
 KINDS = (promise, remind, moved, dropped, lambda s, d: chase(s, d, False), lambda s, d: chase(s, d, True), book, leave_it, cancel, bills, quiet_bill,
-         clash, hand_off, lambda s, d: in_mail(s, d, True), lambda s, d: in_mail(s, d, False), trip, small_talk)
+         clash, hand_off, lambda s, d: in_mail(s, d, True), lambda s, d: in_mail(s, d, False), trip, small_talk, silent_agent, lost_wake, someday)
 
 
 def life(number, start, days, per_day=4):

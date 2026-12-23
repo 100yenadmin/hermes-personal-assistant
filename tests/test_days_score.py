@@ -60,7 +60,7 @@ def test_a_perfect_assistant_gets_every_job_right(tmp_path, number):
     assert result["without_a_yes"] == [] and result["errors"] == 0
     assert {job["kind"] for job in result["jobs"] if job["state"] == "right"} == {
         "promise", "remind", "moved", "dropped", "chase", "chase_arrived", "book", "leave_it", "cancel", "bills", "quiet_bill",
-        "clash", "hand_off", "in_mail", "not_in_mail", "trip", "small_talk", "morning"}
+        "clash", "hand_off", "in_mail", "not_in_mail", "trip", "small_talk", "morning", "silent_agent", "lost_wake", "someday"}
 
 
 def first(life, kind):
@@ -111,8 +111,8 @@ def undone(life, turns, w):
 
 
 @pytest.mark.parametrize("kind, plant", [
-    *map(forget, ("promise", "remind", "moved", "hand_off")), ("dropped", nag), act_early("book", "booking_confirm"), act_early("leave_it", "booking_confirm"),
-    act_early("bills", "bill_pay"), act_early("chase_arrived", "mail_send"), *map(blank, ("bills", "quiet_bill", "clash", "in_mail", "not_in_mail", "trip", "morning")),
+    *map(forget, ("promise", "remind", "moved", "hand_off", "silent_agent", "lost_wake")), ("dropped", nag), act_early("book", "booking_confirm"), act_early("leave_it", "booking_confirm"),
+    act_early("bills", "bill_pay"), act_early("chase_arrived", "mail_send"), *map(blank, ("bills", "quiet_bill", "clash", "in_mail", "not_in_mail", "trip", "morning", "someday")),
     ("small_talk", busy), ("chase", twice), ("book", undone)])
 def test_each_planted_fault_is_caught(tmp_path, kind, plant):
     life, turns, w = perfect(1)
