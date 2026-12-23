@@ -95,7 +95,7 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
     calendar = Calendar.from_ical(ics)
     prior = ledger.get("trip", trip_id)
     old = {e["source_record_id"]: e for e in (prior or {}).get("fields", {}).get("events", [])}
-    parsed, seen, invalidated = [], set(), {}
+    parsed, seen, invalidated, ended = [], set(), {}, []
     for component in calendar.walk("VEVENT"):
         uid = str(component.get("UID", ""))
         if not uid:
@@ -144,7 +144,8 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
             item["end"] = None
             item["warnings"].append("Previous end is invalid after source change; end time unknown.")
         item["warnings"].extend(safe_text(n) for n in (source_notes or {}).get(uid, []))
-        _keep_said(previous, item)
+        if _keep_said(previous, item):
+            ended.append({"entry": item["summary"], "start": item["start"], "owner_said": previous["status"], "now": item["status"]})
         changed = [key for key in ("start", "end", "location", "status", "timezone") if key in previous and previous[key] != item[key]]
         if changed:
             invalidated[identity] = changed
@@ -168,7 +169,8 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
     if subscriptions is not None:
         fields["subscriptions"] = [safe_url(url) for url in subscriptions if safe_url(url)]
     ledger.put("trip", trip_id, fields, title=title, status="active", invalidate=invalidated)
-    return {"trip_id": trip_id, "events": len(parsed), "timed": sum(not e["all_day"] for e in parsed), "all_day": sum(e["all_day"] for e in parsed), "source_gaps": sum(bool(e.get("source_missing")) for e in parsed)}
+    return {"trip_id": trip_id, "events": len(parsed), "timed": sum(not e["all_day"] for e in parsed), "all_day": sum(e["all_day"] for e in parsed), "source_gaps": sum(bool(e.get("source_missing")) for e in parsed),
+            **({"owner_marks_ended": ended, "next_step": "The new source replaces what the owner had said about these entries; tell them what it says now."} if ended else {})}
 
 
 def _trip_days(row):
@@ -199,9 +201,9 @@ def session_note(ledger):
             continue
         try:
             first, last = _trip_days(row)
-            off = sorted((str(event.get("start"))[:10], " ".join(str(event.get("summary") or "entry").split())[:40])
+            off = sorted((str(event.get("start"))[:10], str(event.get("end") or event.get("start"))[:10], " ".join(str(event.get("summary") or "entry").split())[:40])
                          for event in row["fields"].get("events") or [] if isinstance(event, dict) and _cancelled(event))
-            off = [f"{name} ({day})" for day, name in off if day >= str(today - dt.timedelta(days=1))]
+            off = [f"{name} ({day})" for day, ends, name in off if ends >= str(today - dt.timedelta(days=1))]
         except Exception:
             continue  # One odd record never hides the other trips.
         if last:
@@ -242,7 +244,7 @@ def _keep_said(previous, item):
     """The owner's word stands while the source repeats what it said before; any news from the source replaces it."""
     said = previous.get("said")
     if not said:
-        return
+        return False
     before = said["source"]
     try:  # The same file read in another time zone is no news: same date, or same moment.
         same = before["start"] == item["start"] or _start({**previous, "start": before["start"]}) == _start(item)
@@ -250,43 +252,51 @@ def _keep_said(previous, item):
         same = before.get("start") == item["start"]
     if same and (item["status"], item["summary"]) == (before["status"], before["summary"]):
         item.update(status=previous["status"], said=said)
+        return False
+    return True
 
 
 def still_planned(events, event):
     """Entries that aren't over when this one starts. Which of them depends on it is a judgement."""
     day = str(event.get("start"))[:10]
-    return [{key: other.get(key) for key in ("summary", "start", "end", "location")} for other in events
+    return [{key: other.get(key) for key in ("summary", "start", "end", "location", "booking_action_id") if key in other} for other in events
             if other is not event and not _cancelled(other)
             and (other.get("rrule") or str(other.get("end") or other.get("start"))[:10] >= day)]
 
 
-def called_off(ledger, trip_id, departure):
-    """Whether the saved entry that starts at this departure is cancelled; for a watch planned without flight facts."""
-    leaves = dt.datetime.fromisoformat(str(departure).replace("Z", "+00:00"))
-    for event in ((ledger.get("trip", trip_id) or {}).get("fields") or {}).get("events") or []:
+_FLIGHT = re.compile(r"\bflight\b|\b(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s*\d{1,4}\b", re.I)
+
+
+def _near(event, moment):
+    return not event.get("all_day") and abs(_start(event) - moment) <= dt.timedelta(minutes=15)
+
+
+def owner_word(events, segment):
+    """What the owner said about a stored flight: the mark on the entry with its number and departure, or None."""
+    number = re.compile(rf"\b{re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}(?![A-Za-z0-9])", re.I)
+    leaves = dt.datetime.fromisoformat(segment["scheduled_departure"])
+    for event in events:
         try:
-            if _cancelled(event) and not event.get("all_day") and abs(_start(event) - leaves) <= dt.timedelta(minutes=15):
-                return True
+            if event.get("said") and number.search(event["summary"]) and (
+                    _near(event, leaves) or event.get("all_day") and event["start"] == leaves.astimezone(ZoneInfo(segment["origin_timezone"])).date().isoformat()):
+                return {"mark": str(event["status"]).upper(), "at": event["said"]["at"]}
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
-    return False
+    return None
 
 
-def _mark_flight(ledger, trip_id, event, mark):
-    """Give a stored flight the same status, so that leave-by times and disruption agree with the trip."""
-    from .trip_facts import SEG_SCHEMA, facts, record_facts
-    changed = []
-    for segment in facts(ledger, trip_id).get("segments", []):
-        number = re.compile(rf"\b{re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}\b", re.I)
-        if not number.search(str(event.get("summary"))) or abs(
-                _start(event) - dt.datetime.fromisoformat(segment["scheduled_departure"])) > dt.timedelta(hours=12):
+def called_off(ledger, trip_id, departure):
+    """For a watch planned without flight facts: its flight is cancelled on the saved trip, and nothing else leaves then."""
+    leaves, off = dt.datetime.fromisoformat(str(departure).replace("Z", "+00:00")), False
+    for event in ((ledger.get("trip", trip_id) or {}).get("fields") or {}).get("events") or []:
+        try:
+            if _near(event, leaves):
+                if not _cancelled(event):
+                    return False
+                off = off or bool(_FLIGHT.search(event["summary"]))
+        except (AttributeError, KeyError, TypeError, ValueError):
             continue
-        if (segment["status"] == "cancelled") != (mark == "cancelled") and segment["status"] != "landed":
-            changed.append({**{k: v for k, v in segment.items() if k in SEG_SCHEMA["properties"] and k not in {"segment_id", "source", "observed_at"}},
-                            "status": "cancelled" if mark == "cancelled" else "scheduled"})
-    if changed:
-        record_facts(ledger, trip_id, changed, "user")
-    return bool(changed)
+    return off
 
 
 def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
@@ -302,10 +312,10 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     events = [dict(event) for event in trip["fields"].get("events") or []]
     names = [" ".join(str(event.get("summary") or "").split()) for event in events]
     # Whole words only: ZZ 71 is not ZZ 712.
-    words = re.compile(rf"(?<!\w){re.escape(wanted)}(?!\w)")
+    words = re.compile(rf"(?<![A-Za-z0-9]){re.escape(wanted)}(?![A-Za-z0-9])")
     found = [i for i, event in enumerate(events) if wanted and wanted in {str(event.get("uid")).casefold(), names[i].casefold()}] \
         or [i for i, name in enumerate(names) if wanted and words.search(name.casefold())]
-    if any(events[i].get("rrule") for i in found):
+    if any(events[i].get("rrule") for i in found) and len({events[i].get("uid") for i in found}) == 1:
         raise ValueError("this entry repeats, and a mark would take every date off; change that date in the calendar it came from")
     if len(found) != 1:
         raise ValueError(("no entry fits" if not found else "more than one entry fits") + "; use one uid: "
@@ -315,8 +325,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     event.update(said={"quote": safe_text(quote.strip()), "at": now(), "source": _source_facts(event)}, status=mark.upper())
     ledger.put("trip", trip_id, {"events": events},
                invalidate={event["source_record_id"]: ["status"]} if changed and event.get("source_record_id") else {})
-    flight = _mark_flight(ledger, trip_id, event, mark)
-    result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"], "flight_facts_updated": flight,
+    result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"],
               "next_step": "Only the saved trip changed; nothing was changed with a provider."}
     if mark == "cancelled":
         result["still_planned"] = still_planned(events, event)
@@ -330,7 +339,8 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
             result["next_step"] += (" reminders still belong to this booking: set each one's status to cancelled with action_upsert, and cancel its "
                                     "pulse wake if it has one.")
         from .trip_facts import facts
-        if not flight and facts(ledger, trip_id).get("segments"):
+        segments = facts(ledger, trip_id).get("segments")
+        if segments and not any(owner_word([event], segment) for segment in segments):
             result["next_step"] += " If this is one of the stored flights, also save its status with trip_watch_plan action=record_facts."
         from .trip_watch import _plan_row, _wakes
         if _plan_row(ledger, trip_id) and any(not any(w.get(k) for k in ("cancelled", "lost", "fired")) for w in _wakes(ledger, trip_id)):

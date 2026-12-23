@@ -125,7 +125,7 @@ def disruption(ledger):
 def test_a_stored_flight_gets_the_same_status_and_disruption_sees_it(ledger):
     facts(ledger)
     assert disruption(ledger)["changed_legs"] == []
-    assert mark(ledger)["flight_facts_updated"] is True
+    assert "record_facts" not in mark(ledger)["next_step"]
     result = disruption(ledger)
     assert [leg["reason"] for leg in result["changed_legs"]] == ["cancelled"]
     assert {item["title"] for item in result["unlinked"]} == {"Hotel Papillon", "Lantern tour"}
@@ -136,8 +136,10 @@ def test_a_stored_flight_gets_the_same_status_and_disruption_sees_it(ledger):
 def test_another_stored_flight_is_left_alone(ledger):
     facts(ledger, number="99")
     result = mark(ledger)
-    assert result["flight_facts_updated"] is False and "action=record_facts" in result["next_step"]
-    assert disruption(ledger)["changed_legs"] == []
+    assert "action=record_facts" in result["next_step"]
+    result = disruption(ledger)
+    assert result["changed_legs"] == [] and [item["summary"] for item in result["cancelled_entries"]] == ["Flight ZZ 712 to Lakeside"]
+    assert {item["title"] for item in result["unlinked"]} == {"Hotel Papillon", "Lantern tour"}
 
 
 def test_disruption_works_from_the_mark_without_flight_facts(ledger):
@@ -145,7 +147,7 @@ def test_disruption_works_from_the_mark_without_flight_facts(ledger):
     mark(ledger)
     result = disruption(ledger)
     assert [item["summary"] for item in result["cancelled_entries"]] == ["Flight ZZ 712 to Lakeside"]
-    assert [item["summary"] for item in result["unlinked"]] == ["Hotel Papillon", "Lantern tour"]
+    assert [item["title"] for item in result["unlinked"]] == ["Hotel Papillon", "Lantern tour"]
 
 
 @pytest.mark.parametrize("stored", [False, True])
@@ -162,6 +164,91 @@ def test_nobody_is_told_to_leave_for_a_flight_that_is_off(ledger, stored):
     assert departures(ledger) and status()["leave_by"]
     mark(ledger)
     assert departures(ledger) == [] and status()["leave_by"] is None and status()["at_airport_by"] is None
+    assert not {"leave_by", "at_airport_by"} & {moment["key"] for moment in status()["moments"]}
+    import_trip(ledger, "lake", ics(flight_status="TENTATIVE"), title="Lake", timezone="UTC")  # News from the source ends the mark.
+    assert departures(ledger) and status()["leave_by"] and disruption(ledger)["changed_legs"] == []
+
+
+def entry(uid, summary, start, **more):
+    return {"uid": uid, "summary": summary, "start": start, "all_day": False, "timezone": "UTC", "status": "CONFIRMED", **more}
+
+
+@pytest.mark.parametrize(("other", "hour", "stored"), [
+    ("Taxi to the airport for ZZ 712", 16, True), ("Call with Ann", 18, True), ("Call with Ann", 18, False), ("Flight ZZ 714 to Lakeside", 18, False)])
+def test_calling_off_something_else_leaves_the_flight_alone(tmp_path, other, hour, stored):
+    from personal_assistant.trip_watch import departures
+    ledger = Ledger(tmp_path)
+    at = lambda h: f"{DAY + dt.timedelta(days=2)}T{h:02d}:00:00+00:00"
+    events = [entry("o", other, at(hour))] + ([] if other == "Call with Ann" else [entry("f", "Flight ZZ 712 to Lakeside", at(18))])
+    ledger.put("trip", "lake", {"events": events}, title="Lake")
+    if stored:
+        facts(ledger)
+    dispatch(ledger.root, {"operation": "trip_watch_plan", "data": {"trip_id": "lake", "departure_at": at(18), "arrival_at": at(21), "arrival_timezone": "UTC", "origin_timezone": "UTC"}})
+    mark(ledger, "o", quote="That one is off.")
+    assert len(departures(ledger)) == 1 and disruption(ledger)["changed_legs"] == []
+
+
+def test_the_mark_leaves_the_stored_flight_itself_untouched(ledger):
+    facts(ledger, source="inbox")
+    raw = lambda: ledger.get("action", "pa:trip-facts:lake")["fields"]
+    before = raw()
+    mark(ledger)
+    assert raw() == before and disruption(ledger)["changed_legs"]
+    facts(ledger, source="inbox")  # The same facts again, without a status.
+    assert disruption(ledger)["changed_legs"]
+
+
+def test_the_owner_can_overrule_an_older_cancellation_but_not_a_later_one(ledger):
+    facts(ledger, status="cancelled")
+    assert disruption(ledger)["changed_legs"]
+    mark(ledger, mark="confirmed", quote="They reinstated it.")
+    assert disruption(ledger)["changed_legs"] == []
+    facts(ledger, status="cancelled")
+    assert disruption(ledger)["changed_legs"]
+
+
+def test_an_all_day_flight_entry_counts_for_its_day(tmp_path):
+    ledger = Ledger(tmp_path)
+    day = lambda n: str(DAY + dt.timedelta(days=n))
+    ledger.put("trip", "lake", {"events": [entry("a", "ZZ712便", day(2), all_day=True), entry("b", "ZZ712便", day(5), all_day=True)]}, title="Lake")
+    facts(ledger)
+    mark(ledger, "b", quote="Off.")
+    assert disruption(ledger)["changed_legs"] == []
+    mark(ledger, "a", quote="Off.")
+    assert disruption(ledger)["changed_legs"]
+
+
+def test_an_import_says_when_it_ends_a_mark(ledger):
+    mark(ledger)
+    again = lambda **change: import_trip(ledger, "lake", ics(**change), title="Lake", timezone="UTC")
+    assert "owner_marks_ended" not in again()
+    ended = again(number="ZZ 718")
+    assert [(item["entry"], item["owner_said"], item["now"]) for item in ended["owner_marks_ended"]] == [("Flight ZZ 718 to Lakeside", "CANCELLED", "CONFIRMED")]
+    assert "tell them" in ended["next_step"] and "owner_marks_ended" not in again(number="ZZ 718")
+
+
+def test_a_booking_of_ours_after_the_cancelled_flight_is_listed_as_ours(ledger):
+    start = f"{DAY + dt.timedelta(days=3)}T19:00:00+00:00"
+    event = entry("pa-booking:a1", "Dinner at Osteria", start, booking_action_id="a1")
+    ledger.put("trip", "lake", {"events": [*ledger.get("trip", "lake")["fields"]["events"], event]})
+    mark(ledger)
+    result = disruption(ledger)
+    assert [(item["booking_action_id"], item["title"]) for item in result["affected"]] == [("a1", "Dinner at Osteria")]
+    assert "Dinner at Osteria" not in [item["title"] for item in result["unlinked"]]
+
+
+def test_a_cancelled_stay_that_is_still_running_is_named(tmp_path):
+    ledger = Ledger(tmp_path)
+    day = lambda n: str(DAY + dt.timedelta(days=n))
+    ledger.put("trip", "lake", {"events": [entry("h", "Hotel Papillon", day(-3), end=day(4), all_day=True, status="CANCELLED"), entry("t", "Tour", day(2), all_day=True)]}, title="Lake")
+    assert "CANCELLED: Hotel Papillon" in session_note(ledger)
+
+
+def test_two_fitting_entries_are_listed_even_when_one_repeats(tmp_path):
+    ledger = Ledger(tmp_path)
+    ledger.put("trip", "lake", {"events": [entry("d", "Breakfast tour", str(DAY), all_day=True, rrule=[{"value": "FREQ=DAILY", "params": {}}]), entry("l", "Lantern tour", str(DAY), all_day=True)]}, title="Lake")
+    with pytest.raises(ValueError, match="more than one entry fits.*uid d.*uid l"):
+        mark(ledger, "tour")
 
 
 def test_a_booking_keeps_the_mark_and_its_reminders_are_named(ledger):

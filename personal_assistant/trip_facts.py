@@ -33,7 +33,21 @@ def _time(value):
 
 
 def facts(ledger, trip_id):
-    return (ledger.get('action', 'pa:trip-facts:' + trip_id) or {}).get('fields', {})
+    """The stored flights, with the owner's word on a saved entry applied. Kept in one place, it can't drift from the trip."""
+    from .trips import owner_word
+    data = (ledger.get('action', 'pa:trip-facts:' + trip_id) or {}).get('fields', {})
+    events = ((ledger.get('trip', trip_id) or {}).get('fields') or {}).get('events') if data.get('segments') else None
+    if not isinstance(events, list) or not any(isinstance(e, dict) and e.get('said') for e in events):
+        return data
+    segments = []
+    for segment in data['segments']:
+        word = owner_word(events, segment)
+        if word and word['mark'] == 'CANCELLED' and segment['status'] != 'landed':
+            segment = {**segment, 'status': 'cancelled'}
+        elif word and word['mark'] == 'CONFIRMED' and segment['status'] == 'cancelled' and _time(segment['observed_at']) <= _time(word['at']):
+            segment = {**segment, 'status': 'scheduled'}
+        segments.append(segment)
+    return {**data, 'segments': segments}
 
 
 def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expected_digest=None):

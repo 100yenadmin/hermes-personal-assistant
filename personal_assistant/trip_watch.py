@@ -291,16 +291,14 @@ def disruption(ledger, trip_id, at=None):
     current = _time(at or now())
     segments = sorted(facts(ledger, trip_id).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
     result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "unlinked": [], "reminders": [], "next_step": ""}
-    if not segments:
-        from .trips import still_planned
-        events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []
-        off = [event for event in events if event.get("said") and str(event.get("status")).upper() == "CANCELLED"]
+    from .trips import _FLIGHT, owner_word, still_planned
+    events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []
+    # Entries the owner called off that no stored flight covers; with flights stored, only another flight counts.
+    off = [event for event in events if isinstance(event, dict) and event.get("said") and str(event.get("status")).upper() == "CANCELLED"
+           and str(event.get("end") or event.get("start"))[:10] >= str(current.date() - dt.timedelta(days=1))
+           and not any(owner_word([event], segment) for segment in segments) and (not segments or _FLIGHT.search(str(event.get("summary"))))]
+    if not segments and not off:
         result["next_step"] = "Flight facts are needed first: use trip_watch_plan action=record_facts. For a cancellation the owner reported, action=mark_entry works without them."
-        if off:
-            result["cancelled_entries"] = [{key: event.get(key) for key in ("summary", "start", "end")} for event in off]
-            result["unlinked"] = still_planned(events, min(off, key=lambda event: str(event.get("start"))))
-            result["next_step"] = ("The owner said the entries in cancelled_entries are off. Name every entry in unlinked that depends on one of them, "
-                                   "and say what can be kept, moved or cancelled. Change nothing until the owner picks.")
         return result
     prior = _plan_row(ledger, trip_id)
     saved = json.loads(prior["payload_json"]).get("inputs", {}) if prior else {}
@@ -308,7 +306,6 @@ def disruption(ledger, trip_id, at=None):
     baseline = {entry[0]: times for entry, times in zip(signature or [], schedule or [])
                 if isinstance(entry, list) and len(entry) == 4 and isinstance(times, list) and len(times) == 2}
     baseline_routes = {entry[0]: entry[2:] for entry in signature if isinstance(entry, list) and len(entry) == 4}
-    events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events", [])
     for index, segment in enumerate(segments):
         departure = _time(segment["scheduled_departure"])
         if (segment["status"] == "landed"
@@ -396,6 +393,14 @@ def disruption(ledger, trip_id, at=None):
                 **({"booking_action_id": linked} if linked else {"missing_from_latest_import": True} if item.get("source_missing") else {}), "title": item.get("summary", ""),
                 **{k: item.get(k) for k in ("start", "end", "timezone", "location")},
                 "leg": segment["segment_id"], "reason": affected_reason, "feasibility": feasibility})
+    if off:
+        result["cancelled_entries"] = [{key: event.get(key) for key in ("summary", "start", "end")} for event in off]
+        listed = {(item["title"], item["start"]) for item in result["affected"] + result["unlinked"]}
+        for item in still_planned(events, min(off, key=lambda event: str(event.get("start")))):
+            linked = item.pop("booking_action_id", None)
+            if (item["summary"], item["start"]) not in listed:
+                result["affected" if linked else "unlinked"].append({
+                    **({"booking_action_id": linked} if linked else {}), "title": item.pop("summary"), **item, "reason": "after_cancelled_entry"})
     affected_ids = {item["booking_action_id"] for item in result["affected"]}
     for row in ledger.list("action") if affected_ids else []:
         fields = row["fields"]
@@ -409,6 +414,10 @@ def disruption(ledger, trip_id, at=None):
             "affected booking (keep, move or cancel, with its cancellation deadline) and the cost and time difference the "
             "provider pages show. Change nothing until the owner picks one option; then prepare each change as its own "
             "exact action and record each confirmed readback with action_result follow_through.")
+    if off:
+        result["next_step"] += (" The owner said the entries in cancelled_entries are off. Name every entry listed here that depends on one of them, "
+                                "and say what can be kept, moved or cancelled. Change nothing until the owner picks.")
+        result["next_step"] = result["next_step"].strip()
     if result["unlinked"]:
         result["next_step"] += (
             " unlinked lists trip entries PA did not book, such as an imported hotel stay. Name each one to the owner and "
@@ -448,7 +457,7 @@ def _timing(ledger, trip_id, payload, facts, current):
                                included_minutes=inputs.get("weather_included_minutes", 0)) if departure and origin and "airport_lead_minutes" in inputs else None
     leave = trip_math.leave_by(departure, inputs["airport_lead_minutes"], origin, transfer,
         estimated=first.get("estimated_departure"), severity=airport["severity"], included_minutes=inputs.get("weather_included_minutes", 0)) if airport and transfer is not None else None
-    moments = _moments(payload)
+    moments = [m for m in _moments(payload) if departure or m["key"] not in {"leave_by", "at_airport_by"}]
     for moment in moments:
         if moment["key"] == "first_commitment" and arrival:
             moment["feasibility"] = trip_math.feasibility(arrival, moment["at"], destination or str(_time(arrival).tzinfo),
