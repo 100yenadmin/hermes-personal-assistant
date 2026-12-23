@@ -85,6 +85,7 @@ def main():
     start = dt.datetime(2027, 3, 1, tzinfo=zone)
     life = [job for job in jobs.life(args.owner, start, args.days, args.per_day) if not args.kinds or job["kind"] in args.kinds.split(",")]
     owner = jobs.Seed(args.owner * 7919, start).person()
+    args.out = args.out.resolve()  # The run changes folders later.
     args.out.mkdir(parents=True, exist_ok=False)
     dump = lambda name, value: (args.out / name).write_text(json.dumps(value, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     dump("life.json", life)
