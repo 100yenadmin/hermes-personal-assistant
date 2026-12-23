@@ -182,7 +182,7 @@ def _trip_days(row):
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
         first = min(first or start, start)
-        if event.get("rrule"):
+        if _repeats(event):
             continue  # The ordinary events say when the trip ends.
         try:
             # The stored end of an all-day event is the day after it.
@@ -231,6 +231,10 @@ def _start(event):
     return value if value.utcoffset() is not None else value.replace(tzinfo=ZoneInfo(event.get("timezone") or "UTC"))
 
 
+def _repeats(event):
+    return bool(event.get("rrule") or event.get("rdate"))
+
+
 def _cancelled(event):
     return str(event.get("status")).upper() == "CANCELLED"
 
@@ -261,12 +265,12 @@ def still_planned(events, event):
     day = str(event.get("start"))[:10]
     return [{key: other.get(key) for key in ("summary", "start", "end", "location", "booking_action_id") if key in other} for other in events
             if other is not event and not _cancelled(other)
-            and (other.get("rrule") or str(other.get("end") or other.get("start"))[:10] >= day)]
+            and (_repeats(other) or str(other.get("end") or other.get("start"))[:10] >= day)]
 
 
 _FLIGHT = re.compile(r"(?i:\b(?:flights?|fly|flying|flug|vuelo|vol|air|airlines?|airways|delta|\w+jet)\b)|航空|フライト|항공|비행|→|✈"
                      r"|(?<![A-Za-z0-9])(?:[A-Z]{2,3}|[A-Z]\d|\d[A-Z])\s*\d{1,4}(?![A-Za-z0-9])|\b[A-Z]{3}\s*(?:-|–|>|to)\s*[A-Z]{3}\b")
-_CODE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z]{2,3}|[A-Z]\d|\d[A-Z])\s*\d{1,4}(?![A-Za-z0-9])")
+_CODE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2,3}|[A-Z]\d|\d[A-Z])\s*(\d{1,4})(?![A-Za-z0-9])")
 _AROUND_A_FLIGHT = re.compile(r"\b(?:check.?in|taxi|cab|transfer|shuttle|parking|lounge|pick.?up|drop.?off|hotel)\b", re.I)
 
 
@@ -308,11 +312,12 @@ def saved_word(events, segment):
 
 def _copies(events, event):
     """This entry and any other for the same flight, such as our booking beside the imported one."""
-    codes = lambda entry: {re.sub(r"\s+0*", "", code) for code in _CODE.findall(str(entry.get("summary")))}
+    codes = lambda entry: {(airline, int(number)) for airline, number in _CODE.findall(str(entry.get("summary")))}
     def same(other):
         try:
             return is_flight(other) and bool(codes(other) & codes(event)) and (
-                event["start"] == other["start"] if event.get("all_day") or other.get("all_day") else _near(other, _start(event)))
+                # An all-day entry has only its date.
+                event["start"][:10] == other["start"][:10] if event.get("all_day") or other.get("all_day") else _near(other, _start(event)))
         except (KeyError, TypeError, ValueError):
             return False
     return [other for other in events if other is event or is_flight(event) and same(other)]
@@ -348,7 +353,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     words = re.compile(rf"(?<![A-Za-z0-9]){re.escape(wanted)}(?![A-Za-z0-9])")
     found = [i for i, event in enumerate(events) if wanted and wanted in {str(event.get("uid")).casefold(), names[i].casefold()}] \
         or [i for i, name in enumerate(names) if wanted and words.search(name.casefold())]
-    if any(events[i].get("rrule") for i in found) and len({events[i].get("uid") for i in found}) == 1:
+    if any(_repeats(events[i]) for i in found) and len({events[i].get("uid") for i in found}) == 1:
         raise ValueError("this entry repeats, and a mark would take every date off; change that date in the calendar it came from")
     copies = _copies(events, events[found[0]]) if found else []
     if not found or any(events[i] not in copies for i in found):
