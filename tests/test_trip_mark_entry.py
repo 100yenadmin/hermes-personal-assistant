@@ -471,3 +471,10 @@ def test_two_copies_that_both_fit_are_marked_together(ledger):
     ledger.put("trip", "lake", {"events": [*ledger.get("trip", "lake")["fields"]["events"], entry("b", "ZZ 712 AAA-BBB", start)]})
     mark(ledger)
     assert [e["status"] for e in ledger.get("trip", "lake")["fields"]["events"] if "712" in e["summary"]] == ["CANCELLED"] * 2
+
+
+def test_a_flight_the_calendar_no_longer_lists_is_not_thereby_cancelled(ledger):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger)
+    import_trip(ledger, "lake", ics(number="ZZ 999").replace(b"UID:fly", b"UID:else"), title="Lake", timezone="UTC")
+    assert flight(ledger)["source_missing"] and stored(ledger, "lake")["segments"][0]["status"] == "scheduled"
