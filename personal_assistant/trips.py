@@ -170,21 +170,22 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
 
 
 def _trip_days(row):
-    """First and last day of a trip; (None, None) without a readable date. A repeating event has no last day."""
+    """First and last day of a trip, None without a readable date. The last day is None if every event repeats."""
     first = last = None
-    events = (row.get("fields") or {}).get("events")
-    for event in events if isinstance(events, list) else []:
+    for event in row["fields"].get("events") or []:
         try:
             start = dt.date.fromisoformat(event["start"][:10])
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
+        first = min(first or start, start)
+        if event.get("rrule"):
+            continue  # The ordinary events say when the trip ends.
         try:
             # The stored end of an all-day event is the day after it.
             end = dt.date.fromisoformat(event["end"][:10]) - dt.timedelta(days=bool(event.get("all_day")))
         except (KeyError, TypeError, ValueError):
             end = start
-        first = min(first or start, start)
-        last = dt.date.max if event.get("rrule") else max(last or start, start, end)
+        last = max(last or start, start, end)
     return first, last
 
 
@@ -194,16 +195,19 @@ def session_note(ledger):
     for row in ledger.list("trip"):
         if str(row.get("status")).lower() in {"cancelled", "completed", "archived"}:
             continue
-        first, last = _trip_days(row)
-        if first:
-            current = last >= today - dt.timedelta(days=1)  # One spare day covers every time zone.
-            when = f"from {first}, repeating" if last == dt.date.max else f"{first} to {last}"
-        else:  # Still being planned, unless nobody has touched it for two months.
-            current, when = str(row.get("updated_at"))[:10] >= str(today - dt.timedelta(days=60)), "no dates yet"
+        try:
+            first, last = _trip_days(row)
+        except Exception:
+            continue  # One odd record never hides the other trips.
+        if last:
+            current, when = last >= today - dt.timedelta(days=1), f"{first} to {last}"  # A spare day covers every time zone.
+        else:  # Repeating or still being planned: over once nobody has touched it for two months.
+            current = str(row.get("updated_at"))[:10] >= str(today - dt.timedelta(days=60))
+            when = f"from {first}, repeating" if first else "no dates yet"
         if current:
-            title = " ".join(str(row.get("title") or "Trip").split())[:60]
-            plain = re.fullmatch(r"[\w.:@/ -]{1,100}", row["trip_id"])  # An odd id could add its own lines here.
-            held.append((first or dt.date.max, row["trip_id"], f"- {title}, {when}" + (f" (trip_id {row['trip_id']})" if plain else "")))
+            title, identity = " ".join(str(row.get("title") or "Trip").split())[:60], str(row["trip_id"])
+            plain = identity.isprintable() and len(identity) <= 100  # An odd id could add its own lines here.
+            held.append((first if last else dt.date.max, identity, f"- {title}, {when}" + (f" (trip_id {identity})" if plain else "")))
     if not held:
         return ""
     lines = [line for _, _, line in sorted(held)]

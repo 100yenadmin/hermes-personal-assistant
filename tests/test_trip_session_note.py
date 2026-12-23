@@ -53,13 +53,22 @@ def test_a_new_chat_names_the_trips_that_are_not_over(tmp_path, ask):
     (timed(3, 3, end="soon"), f"{day(3)} to {day(3)}"),
     (timed(3, 1), f"{day(3)} to {day(3)}"),
     (timed(-30, -30, rrule="FREQ=DAILY;COUNT=60"), f"from {day(-30)}, repeating"),
-    (timed(3, 4, start="tomorrow"), "no dates yet"), ("Flight 10:00", "no dates yet"), ({"start": 5}, "no dates yet")])
+    (timed(3, 4, start="tomorrow"), "no dates yet"), ("Flight 10:00", "no dates yet"), ({"start": 5}, "no dates yet"),
+    ({"start": day(3), "end": "0001-01-01", "all_day": True}, None)])
 def test_dates_as_the_owner_would_say_them(tmp_path, ask, event, when):
     trip(tmp_path, "one", event)
     assert ask() == (f"{HEAD}\n- One, {when} (trip_id one)" if when else "")
 
 
-@pytest.mark.parametrize("fields", [{"events": "Flight"}, {"events": {"a": 1}}, {"events": 7}, {"events": None}, {"note": "no events"}])
+def test_a_trip_runs_from_its_first_to_its_last_event(tmp_path, ask):
+    trip(tmp_path, "one", timed(4, 5), timed(2, 2), timed(-9, -9, rrule="FREQ=DAILY"), timed(6, 9), timed(7, 7))
+    trip(tmp_path, "old", timed(-40, -38), timed(-40, -40, rrule="FREQ=DAILY;COUNT=2"))
+    trip(tmp_path, "only-repeating", timed(-40, -40, rrule="FREQ=WEEKLY"))
+    assert ask().splitlines()[1:] == [f"- One, {day(-9)} to {day(9)} (trip_id one)", f"- Only-Repeating, from {day(-40)}, repeating (trip_id only-repeating)"]
+
+
+@pytest.mark.parametrize("fields", [{"events": "Flight"}, {"events": {"a": 1}}, {"events": 7}, {"events": None}, {"note": "no events"},
+                                    {"events": [{"start": day(3), "end": "0001-01-01", "all_day": True}]}])
 def test_an_odd_record_does_not_hide_the_other_trips(tmp_path, ask, fields):
     trip(tmp_path, "odd", fields=fields)
     trip(tmp_path, "later", timed(20, 22))
