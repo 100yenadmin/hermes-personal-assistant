@@ -17,7 +17,7 @@ Provider skills own browser details; `pa` owns action state and confirmation.
 4. Read provider state and call `pa.action_result` with confirmed, failed, or unknown plus safe proof when known.
    With a confirmed readback, pass `follow_through` with its own item values and reminders such as leave-by, check-in or the cancellation deadline. Never add a fact the readback does not show. Reminders are your own timing: set leave-by from the readback's start minus the travel time, and for a flight or train also the check-in and boarding time; when a time is unknown, use a stated assumption (for a local dinner or appointment, about an hour) and say so.
    Include `follow_through.expense` when the readback states the total charged or due.
-   Do the returned `next_step`. Report exactly what is on the itinerary, which reminders `pulse` has armed or the due check covers, and whether the booking is on the calendar or only in the ICS file.
+   Do the returned `next_step`. Report exactly what is on the itinerary, which reminders `pulse` has armed, and whether the booking is on the calendar or only in the ICS file.
 5. Never change a transaction through `action_upsert`; after timeout or restart, read provider state and never replay an unknown submit.
 Expected outcome: a prepared or verified travel action. Provider reference links
 are resolved relative to the selected provider skill directory.

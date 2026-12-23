@@ -303,7 +303,7 @@ def test_a_future_reminder_asks_for_its_wake(ledger):
     assert f'"action_id":"{identity}"' in wake["note"] and f"its due_at is {due}" in wake["note"]
     assert "pass each entry of wakes to pulse" in follow["next_step"] and "armed: true" in follow["next_step"] and "say that the reminder is not set" in follow["next_step"]
 
-    assert "say so if that time has passed" in wake["note"] and "status to dismissed" in wake["note"]
+    assert "say so if it is over 15 minutes late" in wake["note"] and "status to dismissed" in wake["note"] and "Otherwise change nothing" in wake["note"]
 
     # What the note asks for works, and a second wake then finds nothing to say.
     read = lambda: dispatch(ledger.root, {"operation": "context", "data": {"kind": "action", "action_id": identity}})["action"]
@@ -320,11 +320,21 @@ def accept_due_check(ledger):
         "destination": "fixture-owner", "destination_verified": True})
 
 
-def test_an_accepted_due_check_replaces_the_wake(ledger):
+def test_an_accepted_due_check_does_not_replace_the_wake(ledger):
+    """The rule is saved before its job exists, and a job can be paused or removed."""
     accept_due_check(ledger)
     prepare(ledger)
-    follow = record(ledger, coming({"label": "Leave", "due_at": in_days(19)}))["follow_through"]
-    assert follow["wakes"] == [] and follow["reminders"] and "pulse" not in follow["next_step"]
+    assert len(record(ledger, coming({"label": "Leave", "due_at": in_days(19)}))["follow_through"]["wakes"]) == 1
+
+
+def test_a_told_reminder_leaves_the_next_actions(ledger):
+    prepare(ledger)
+    record(ledger, coming({"label": "Leave", "due_at": in_days(19)}))
+    identity = f"{ACTION}:reminder:1"
+    listed = lambda: json.dumps(dispatch(ledger.root, {"operation": "next_action", "data": {}}))
+    assert identity in listed()
+    dispatch(ledger.root, {"operation": "action_upsert", "data": {"action_id": identity, "status": "dismissed"}})
+    assert identity not in listed()
 
 
 @pytest.mark.parametrize("status", ["dismissed", "completed"])
