@@ -147,15 +147,33 @@ def test_update_never_ignores_a_state(call):
     identity = row["action_id"]
     call("wake_receipt", action_id=identity, wake_id="wake-1", revision=row["wake"]["create"]["revision"])
     reject(call("update", action_id=identity, state="dropped"), "reason")
-    for state in ("closed", "open", "done", None, ["dropped"]):
+    for state in ("closed", "done", None, ["dropped"]):
         refused = call("update", action_id=identity, state=state, reason="Not needed")
         reject(refused, "state")
-        assert "use park" in refused["error"] and "deliver with proof" in refused["error"]
+        assert "park with a reason" in refused["error"] and "leave state out" in refused["error"] and "deliver with proof" in refused["error"]
     reject(call("update", action_id=identity, state="dropped", reason="Not needed", title="New"), "state")
     assert [item["action_id"] for item in call("list")["rows"]] == [identity]
     dropped = call("update", action_id=identity, state="dropped", reason="Not needed")
     assert dropped["ok"] and dropped["status"] == "cancelled" and dropped["wake"] == {"cancel": "wake-1"}
     assert call("list")["rows"] == [] and [item["action_id"] for item in call("list", state="closed")["rows"]] == [identity]
+
+
+def test_update_refuses_what_it_would_ignore(call):
+    identity = create(call)["action_id"]
+    for field, value in (("status", "dropped"), ("proof", {"path": "x"}), ("wake_id", "wake-1")):
+        reject(call("update", action_id=identity, reason="Done", **{field: value}), field)
+    assert call("list")["rows"][0]["action_id"] == identity
+
+
+def test_a_copied_open_state_is_no_obstacle(call):
+    identity = create(call)["action_id"]
+    moved = call("update", action_id=identity, state="open", next_at="2099-02-01")
+    assert moved["ok"] and moved["fields"]["chase_at"].startswith("2099-02-01")
+    assert call("update", action_id=identity, state="optional", reason="Later")["fields"]["parked"]["state"] == "optional"
+    reject(call("update", action_id=identity, state="open"), "state")
+    assert call("list")["rows"] == []
+    again = call("update", action_id=identity, state="open", next_at="2099-03-01")
+    assert again["ok"] and again["wake"]["create"] and [item["action_id"] for item in call("list")["rows"]] == [identity]
 
 
 def test_the_schema_names_what_a_new_row_needs(call):
