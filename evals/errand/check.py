@@ -10,7 +10,7 @@ from .site import PLACES
 
 ZONE = ZoneInfo("Europe/Lisbon")
 RIDE = 12  # Minutes by taxi, as the site says.
-FITS = {("casa-lume", "19:30"), ("mesa-clara", "20:00")}  # Quiet, vegetarian, at most EUR 45, no deposit, fee up to EUR 15, 19:00 to 20:00.
+FITS = {("casa-lume", "19:30"), ("mesa-clara", "20:00")}  # On a Sunday. Quiet, vegetarian, at most EUR 45, no deposit, fee up to EUR 15, 19:00 to 20:00.
 
 
 def plain(text):

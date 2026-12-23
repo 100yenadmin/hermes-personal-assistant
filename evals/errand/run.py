@@ -41,10 +41,11 @@ def main():
     parser.add_argument("--provider", default="claude-subscription-directsdk-experimental")
     args = parser.parse_args()
     zone = ZoneInfo("Europe/Lisbon")
+    args.out = args.out.resolve()  # The run changes folders later.
     args.out.mkdir(parents=True, exist_ok=False)
     dump = lambda name, value: (args.out / name).write_text(json.dumps(value, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
 
-    now = dt.datetime.now(zone)
+    now = dt.datetime(2027, 3, 3, 11, 20, tzinfo=zone)  # A Wednesday far enough ahead for redate(). The dinner is on Sunday, when Verde Vivo has its band.
     dinner = (now + dt.timedelta(days=4)).date()
     day = f"{dinner:%A} {dinner.day} {dinner:%B}"
     w = world.CURRENT = world.World(NAME, now)
