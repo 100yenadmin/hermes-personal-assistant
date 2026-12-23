@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.37.0-rc.1 — 2026-12-24
+
+The desk can list what recently closed, there are fewer false alarms, and finished turns can be saved for an offline judge. Saving is off by default, and the judge has not passed its quality bar. The desk hooks are still shadow-first. A profile that leaves `desk_hooks` off gets only the desk changes.
+
+- **Recently closed rows (#411, for #410).** `pa_desk list` with `state: closed` and `since` (an ISO time with an offset) returns the rows closed after that time, newest first. Each has `landed_at` in UTC and an `outcome` of `done` or `dropped`. An older row with no recorded closing time uses its last edit instead, so it can look more recent than it is.
+- **Fewer false alarms (#411).**
+  - **Dismissed older rows.** They now count as closed on the desk, and only open rows need triage. A completed older row with no confirmation stays open. The follow-through list can still chase a dismissed row. Set its status to `cancelled` to stop that.
+  - **Released wakes.** A row remembers the last wake it let go of. Cancelling that wake no longer logs `wake_change_untracked`, unless an open row still holds it. Only `pa_desk` can change this record (`last_wake`).
+  - **Availability checks.** A terminal command that only asks an agent for a fixed reply of one to three words, such as `codex exec "Reply with exactly: OK" </dev/null`, logs `dispatch_probe` and needs no desk row. Without `</dev/null`, or with a `$` or a backtick, it still counts as a launch. The desk reference lists all the conditions.
+- **New rows no longer cover promises (#411).** Before, any row created in the last 10 minutes could hide an unrelated promise. A new row can still cover one launch. Expect more `promise_unrecorded` lines. In enforce mode, that means more warnings.
+- **Turn capture for an offline judge (#412, for #410).** `desk.judge_capture: true` saves finished replies, each with the open desk rows and the deliveries it recognised. It needs `desk_hooks` in shadow or enforce, and a gateway restart.
+  - **What is saved:** up to 8,000 characters of the reply and 300 of each delivery. The user's message is not saved as such, but a reply can quote it.
+  - **What is skipped:** helper sessions, empty and `[SILENT]` replies, and turns where the desk cannot be read.
+  - **Privacy:** the files stay in the profile and only its user can read them. Recognised keys, tokens, card numbers and sign-in codes are masked first. A reply that contains a common word for a password in English, Thai, Japanese or Korean is not saved. **Anything these patterns do not recognise is saved as it is**, such as a password in another language or a secret written as an ordinary word, so treat the files as private.
+  - **How long:** while capture is on, the plugin deletes files more than `desk.judge_keep_days` UTC days old (default 7) when the gateway starts and as turns are saved. Set `keep` to delete nothing. The setting is read once at start, so set it before you turn capture on.
+  - **To stop:** set `desk.judge_capture: false` and restart the gateway. Without the restart it can keep saving.
+  - **No model runs in the gateway.** The judge is a separate repository tool that someone runs by hand. It sends the saved text to the chosen model.
+- **The judge has not passed (repository tool, not packaged; #412, #415).** The bar is 85% precision and 85% recall on a day it has not seen. On its first such day it reached 78% and 97%. The word rules reached 52% and 53% on the same 51 turns. Its prompt was changed once since, and it has not yet been scored on another unseen day.
+- **CI (#414, for #413).** Every pull request now installs PA on Hermes v1.0.8, in place of v1.0.0, and fires the desk hooks there with made-up turns.
+- **Known limits** are tracked on #398. They include agent launches disguised by `eval` or a wrapper script, and short unmasked excerpts in `desk-shadow.jsonl`, which has no age limit.
+
+Python files change, so the gateway needs a restart.
+
+**No lab result in this release.** The scorecard in `releases/0.37.0-rc.1/` is CI-only, so every lab cell reads unproven.
+
 ## 0.36.0-rc.1 — 2026-12-23
 
 The desk hooks add a check for files the owner likely did not get, and act on the false-alarm patterns from the owner's labelled review of the first shadow day. Precision has not been re-measured since these changes. Everything is still shadow-first. A profile that leaves `desk_hooks` off sees no change.
