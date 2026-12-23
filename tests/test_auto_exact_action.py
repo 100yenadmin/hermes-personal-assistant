@@ -130,6 +130,10 @@ class AutomaticExactActionTests(unittest.TestCase):
         done = {"action_id": data["action_id"], "outcome": "confirmed", "proof": {"id": "event-1"}}
         with self.assertRaisesRegex(ValueError, "never saw the approved call .* never run it again"):
             dispatch(self.profile, {"operation": "action_result", "data": done}, runtime_scope=self.scope)
+        # What the refusal advises works, and the open approval is gone.
+        dispatch(self.profile, {"operation": "action_upsert", "data": {"action_id": "outcome", "action_type": "note", "fields": {"title": "Done, event-1"}}}, runtime_scope=self.scope)
+        dispatch(self.profile, {"operation": "action_cancel", "data": {"action_id": data["action_id"]}}, runtime_scope=self.scope)
+        self.assertEqual(self.provider_dispatch()["reason_code"], "DENY_ACTION_CANCELLED")
 
     def test_unrelated_same_tool_target_is_not_captured(self):
         self.prepare()

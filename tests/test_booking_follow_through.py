@@ -144,6 +144,7 @@ def test_confirmed_bookkeeping_through_dispatch(ledger, governed):
     assert "offer to add it, or the calendar file if you have no such tool" in follow["next_step"]
     assert "MEDIA:<ics_path>; only where files can't be sent, such as a terminal, give the path instead" in follow["next_step"]
     assert "never offer or send it in a group" in follow["next_step"]
+    assert "one private event on their own calendar, never a shared or work one, with no attendees and no notifications" in follow["next_step"]
 
 
 @pytest.mark.parametrize("governed", [True, False])
@@ -363,6 +364,41 @@ def test_a_moved_reminder_asks_for_a_new_wake_and_a_dropped_one_for_none(ledger)
     assert f"its due_at is {stored}," in new["note"] and f"its due_at is {stored}," not in old["note"]  # The old wake stays silent.
     dropped = record(ledger, coming())["follow_through"]
     assert dropped["wakes"] == [] and "pulse" not in dropped["next_step"]
+
+
+@pytest.mark.parametrize("told", [False, True])
+def test_moving_only_the_reminder_returns_the_wake_for_its_new_time(ledger, told):
+    prepare(ledger)
+    old = record(ledger, coming({"label": "Cancel", "due_at": in_days(17)}, {"label": "Leave", "due_at": in_days(18)}))["follow_through"]["wakes"][1]
+    row, new = f"{ACTION}:reminder:2", in_days(19)
+    write = lambda **data: dispatch(ledger.root, {"operation": "action_upsert", "data": {"action_id": row, **data}})
+    if told:
+        assert "wakes" not in write(status="dismissed")
+    result = write(fields={"due_at": new})
+    assert result["status"] == "pending" and "armed: true" in result["next_step"]
+    [wake] = result["wakes"]
+    assert wake["trigger"] == {"kind": "at", "at": new} and wake["owner_asked"] is True and wake["title"] == old["title"]
+    stored = ledger.get("action", row)["fields"]["due_at"]
+    assert f"its due_at is {stored}," in wake["note"] and f"its due_at is {stored}," not in old["note"]  # The old wake stays silent.
+    assert ledger.get("action", f"{ACTION}:reminder:1")["status"] == "pending"
+    assert "wakes" not in write(fields={"due_at": new, "title": "Leave now"})  # Nothing moved.
+    assert "wakes" not in write(fields={"due_at": in_days(-1)})
+    assert "wakes" not in write(fields={"due_at": in_days(20)}, status="cancelled")
+
+
+def test_a_reminder_time_without_an_offset_is_refused_before_it_is_stored(ledger):
+    prepare(ledger)
+    record(ledger, coming({"label": "Leave", "due_at": in_days(18)}))
+    row = f"{ACTION}:reminder:1"
+    before = ledger.get("action", row)
+    with pytest.raises(ValueError, match="offset"):
+        dispatch(ledger.root, {"operation": "action_upsert", "data": {"action_id": row, "fields": {"due_at": "2030-01-01T10:00:00"}}})
+    assert ledger.get("action", row) == before
+
+
+def test_an_ordinary_reminder_gets_no_booking_wake(ledger):
+    dispatch(ledger.root, {"operation": "action_upsert", "data": {"action_id": "call", "action_type": "commitment", "fields": {"title": "Call", "due_at": in_days(3)}}})
+    assert "wakes" not in dispatch(ledger.root, {"operation": "action_upsert", "data": {"action_id": "call", "fields": {"due_at": in_days(4)}}})
 
 
 def test_without_follow_through_preserves_result_contract(ledger):
