@@ -197,6 +197,8 @@ def test_awaited_unwatched_reply(tmp_path, kind, priority, reply_args, logged):
     ("Done, no answer needed!", False),
     ("FYI \u2014 No reply needed", False),
     ("(No reply needed)", False),
+    ("\u2022 No reply needed.", False),
+    ("Done? No reply needed.", False),
     ("DECISION: A or B\nWAIT: no rush, tomorrow is fine", True),
     ("DECISION: A or B\nWAIT: holding until you reply", True),
     ("WAIT: none of these work. Send another.", True),

@@ -227,7 +227,7 @@ def _says_no_answer(text: str) -> bool:
         line = line.rstrip(" .!)")
         if line in ("wait: none", "wait: none from me"):
             return True
-        if re.split(r"[.!:;,(\u2013\u2014]", line)[-1].strip() in NO_ANSWER:
+        if re.split(r"[.!?:;,(\u2013\u2014]", line)[-1].strip() in NO_ANSWER:
             return True
     return False
 
