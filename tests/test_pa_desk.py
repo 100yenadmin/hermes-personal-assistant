@@ -161,7 +161,9 @@ def test_update_never_ignores_a_state(call):
 def test_update_refuses_what_it_would_ignore(call):
     identity = create(call)["action_id"]
     for field, value in (("status", "dropped"), ("proof", {"path": "x"}), ("wake_id", "wake-1")):
-        reject(call("update", action_id=identity, reason="Done", **{field: value}), field)
+        refused = call("update", action_id=identity, reason="Done", **{field: value})
+        reject(refused, field)
+        assert "leave it out" in refused["error"]
     assert call("list")["rows"][0]["action_id"] == identity
 
 

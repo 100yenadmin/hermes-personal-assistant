@@ -305,7 +305,7 @@ def _edit(ledger, operation, data, at, reports=None):
         # Answering ok to a field that changes nothing lets the caller tell the owner that a row is closed.
         for field in data:
             if field not in {"action_id", "reason", "state", *ROW_FIELDS}:
-                raise DeskError(field, "update does not take this field; to close a row, use deliver with proof, or park with a reason and state dropped")
+                raise DeskError(field, "update does not take this field, so leave it out; to close a row, use deliver with proof, or park with a reason and state dropped")
         # A copied "open" is true of an open row, and a new date opens a parked one.
         if "state" in data and not (data["state"] == "open" and (_row_state(row) == "open" or "next_at" in data)):
             if data["state"] not in PARK_STATES or not data.keys() <= {"action_id", "state", "reason"}:
