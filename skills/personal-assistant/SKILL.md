@@ -89,6 +89,7 @@ Read profile and owner data with PA's tools and avoid reading profile files thro
 
 `trip_watch_plan` plans trip check-ins and records agent-created pulse wake receipts.
 `trip_offer` checks and records offer outcomes; load `personal-assistant:trip-concierge`.
+When the owner says a flight, hotel or plan of a saved trip is cancelled, save it first with `trip_watch_plan action=mark_entry`; that skill has the details.
 When HeartBeat hands back a held report whose title starts with `Trip "`, in an
 owner turn or its "Report back" wake, load `personal-assistant:trip-concierge` and
 follow it for that trip before replying.

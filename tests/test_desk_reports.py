@@ -446,3 +446,101 @@ def test_a_damaged_entry_does_not_stop_a_row_change(tmp_path):
     result = desk.dispatch(tmp_path, {"operation": "update", "data": {"action_id": row, "priority": 1}}, config=config)
     assert result["ok"] is True and "render_error" not in result
     assert "Reported done" not in _page(tmp_path)
+
+
+@pytest.mark.parametrize("hidden", ["off", "shadow"])
+@pytest.mark.parametrize("move", ["update", "park"])
+def test_a_report_stays_answered_when_the_row_moved_while_reports_were_hidden(tmp_path, hidden, move):
+    hooks, config = setup(tmp_path)
+    row = add_row(tmp_path)
+    proof = tmp_path / "plan.md"
+    proof.write_text("plan")
+    send(hooks, f"Please do this. {short(row)}")
+    receive(hooks, message(f"{short(row)} done: finished | proof: {proof}"))
+    assert desk_reports.current(stored(tmp_path)[row])
+    config["reports"] = hidden
+    data = {"deliverable": "Another plan"} if move == "update" else {"state": "optional"}
+    result = desk.dispatch(tmp_path, {"operation": move, "data": {"action_id": row, "reason": "Changed", **data}}, config=config)
+    assert result["ok"], result
+    config["reports"] = "on"
+    assert not desk_reports.current(stored(tmp_path)[row])
+
+
+def test_a_new_hand_off_in_shadow_answers_the_old_report(tmp_path):
+    hooks, config = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, f"Please do this. {short(row)}")
+    receive(hooks, message(f"{short(row)} done: finished | proof: /x"))
+    config["reports"] = "shadow"
+    send(hooks, f"Please do it again. {short(row)}", thread=T2)
+    assert not desk_reports.current(stored(tmp_path)[row])
+
+
+def test_a_handed_out_row_keeps_its_newest_thread_however_many_follow(tmp_path, monkeypatch):
+    monkeypatch.setattr(desk_reports, "MAX_ENTRIES", 3)
+    hooks, _ = setup(tmp_path)
+    first, busy = add_row(tmp_path), add_row(tmp_path)
+    send(hooks, f"Please do this. {short(first)}", thread="thr_first")
+    for number in range(6):
+        send(hooks, f"And this. {short(busy)}", thread=f"thr_{number}")
+    assert list(desk_reports._load(desk_reports._path(tmp_path))["threads"]) == ["thr_first", "thr_4", "thr_5"]
+    assert desk_reports.handed_out(tmp_path) == {first, busy}
+
+
+def test_a_thread_used_again_counts_as_new_and_keeps_its_new_recipient(tmp_path):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    for thread, to in ((T1, "claude/one"), (T2, "claude/two"), (T1, "claude/three")):
+        send(hooks, f"Please do this. {short(row)}", thread=thread, to=to)
+    threads = desk_reports._load(desk_reports._path(tmp_path))["threads"]
+    assert list(threads) == [T2, T1] and threads[T1]["to"] == "claude/three"
+    assert len(events(hooks, "report_linked")) == 2
+
+
+def test_a_report_that_could_not_be_stored_is_read_again(tmp_path, monkeypatch):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, f"Please do this. {short(row)}")
+    working = desk_reports.update
+    monkeypatch.setattr(desk_reports, "update", lambda *_: (_ for _ in ()).throw(OSError("full")))
+    receive(hooks, message(f"{short(row)} done: finished | proof: /x"))
+    assert not stored(tmp_path)
+    monkeypatch.setattr(desk_reports, "update", working)
+    for _ in range(2):
+        receive(hooks, message(f"{short(row)} done: finished | proof: /x"))
+    assert len(stored(tmp_path)[row]) == 1
+
+
+@pytest.mark.parametrize("proof_first", [True, False])
+def test_two_spellings_of_one_row_keep_the_proof(tmp_path, proof_first):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, f"Please do this. {short(row)}")
+    lines = [f"{row} done: finished | proof: /x", f"{short(row)} done: finished"]
+    receive(hooks, message("\nDetails.\n".join(lines if proof_first else lines[::-1])))
+    assert [item["proof"] for item in stored(tmp_path)[row]] == ["/x"]
+
+
+@pytest.mark.parametrize("damage", ["{", "[]", "null", '{"reports": 5}'])
+@pytest.mark.parametrize("reports", ["off", "on"])
+def test_a_damaged_reports_file_does_not_keep_the_page_old(tmp_path, damage, reports):
+    _, config = setup(tmp_path, reports=reports)
+    row = add_row(tmp_path)
+    desk_reports._path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+    desk_reports._path(tmp_path).write_text(damage)
+    result = desk.dispatch(tmp_path, {"operation": "update", "data": {"action_id": row, "next_at": "2030-02-02", "reason": "Changed"}}, config=config)
+    assert result["ok"] and "render_error" not in result and result["report_error"]
+    assert "2030-02-02" in _page(tmp_path)
+
+
+@pytest.mark.parametrize("damage", [[], None, "x", {"rows": None}, {"rows": 5}, {"rows": [{}]}])
+def test_a_damaged_thread_does_not_stop_new_links(tmp_path, damage):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    path = desk_reports._path(tmp_path)
+    state = json.loads(path.read_text())
+    path.write_text(json.dumps({**state, "threads": {"thr_old": damage, T2: damage, **state["threads"]}}))
+    send(hooks, short(row), thread=T2)
+    receive(hooks, message(f"{short(row)} done: ok", thread=T2))
+    assert stored(tmp_path)[row][-1]["kind"] == "done"
