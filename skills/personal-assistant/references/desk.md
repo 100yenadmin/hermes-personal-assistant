@@ -66,7 +66,18 @@ If the `pulse` create fails, first use `list` to check the row. Retry with `upda
 and the same `next_at` only if the row is still open and its `next_at` (shown as
 `fields.chase_at`) is unchanged. Never reopen a parked row or overwrite a newer
 date when retrying. An open dated row with no stored wake returns a create request
-with `wake.cancel` set to null. A row with a stored wake returns no create request.
+with `wake.cancel` set to null. A row whose stored wake still rings returns no create request.
+
+`list` also gives each open, dated row a `clock`: what HeartBeat says about its
+wake now. `rings` has the next time, `waiting` is due and held for the reason
+given, `paused` needs `pulse` resume or the owner's yes, and `rang` means its turn
+is now. `none` means that nothing will ring: the wake was dropped, ended or never set,
+or it rang and the row is still open. Fix such a row in the same turn: `update` it with the
+same `next_at`, or a new date if that one has passed, and create the wake it returns.
+If the date passed unnoticed, do what the row asks first. `unchecked` means that
+HeartBeat gave no answer: never tell the owner that this promise is covered.
+`DESK.md` marks these rows `NO LIVE CLOCK` or `CLOCK STOPPED`.
+
 Each write refreshes `DESK.md` under the profile in `desk.output_dir`
 (default `exports/desk`).
 

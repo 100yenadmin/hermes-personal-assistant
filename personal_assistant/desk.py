@@ -8,6 +8,7 @@ import tempfile
 from uuid import uuid4
 
 from .context import _confirmed, _iso_time, local_time, loop_fields, loop_state, owner_zone
+from .desk_clocks import clocks
 from .desk_reports import current, handed_out, load_reports, mark_handled, reports_mode
 from .privacy import safe_url
 from .state import Ledger, legacy, now
@@ -341,8 +342,9 @@ def _edit(ledger, operation, data, at, reports=None):
     if date and (date != prior.get("chase_at") or _row_state(row) == "parked"):
         fields["parked"] = None
         return identity, fields, None, _wake(ledger, identity, date, prior.get("wake"))
-    if operation == "update" and date and not prior.get("wake"):
-        return identity, fields, None, _wake(ledger, identity, date, None)
+    if operation == "update" and date and (not prior.get("wake") or (
+            clocks([{**row, "state": "open"}], owner_zone(ledger)).get(identity, {}).get("state") == "none")):
+        return identity, fields, None, _wake(ledger, identity, date, None)  # An ended wake has nothing left to cancel.
     return identity, fields, None, None
 
 
@@ -358,11 +360,32 @@ def _output_dir(root, config):
         raise DeskError("output_dir", "expected a writable directory under the profile") from None
 
 
+NO_CLOCK = ("{count} of these rows have no live clock, so nothing will ring for them. For each row whose clock says none: if it still matters, "
+            "update it with its next_at (a new date if that one has passed), then create the wake it returns.")
+SHOWN_CLOCKS = {"none": "NO LIVE CLOCK", "paused": "CLOCK STOPPED"}
+
+
+def _with_clocks(ledger, rows):
+    """Rows for the caller, each with what HeartBeat says about its wake now."""
+    known = clocks(rows, owner_zone(ledger))
+    return [{**row, **({"clock": known[row["action_id"]]} if row["action_id"] in known else {})} for row in rows]
+
+
+def _listed(ledger, rows):
+    rows = _with_clocks(ledger, list(rows))
+    count = sum(row.get("clock", {}).get("state") == "none" for row in rows)
+    return {"ok": True, "rows": rows, **({"next_step": NO_CLOCK.format(count=count)} if count else {})}
+
+
 def _line(row):
     fields = row["fields"]
     cells = (row["action_id"], fields.get("title") or fields.get("deliverable") or fields.get("summary"),
              fields.get("counterparty"), fields.get("chase_at"), fields.get("done_when"))
-    return " · ".join(" ".join(str(cell).split()) if cell else "—" for cell in cells) + "\n"
+    line = " · ".join(" ".join(str(cell).split()) if cell else "—" for cell in cells)
+    clock = row.get("clock") or {}
+    if clock.get("state") in SHOWN_CLOCKS:
+        line += f" · {SHOWN_CLOCKS[clock['state']]}: {' '.join(str(clock.get('why')).split())}"
+    return line + "\n"
 
 
 def _quote(report):
@@ -454,7 +477,7 @@ def render_locked(root, config):
     fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "rb+") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        _render(ledger.root, _output_dir(ledger.root, config), list(_rows(ledger)),
+        _render(ledger.root, _output_dir(ledger.root, config), _with_clocks(ledger, list(_rows(ledger))),
                 _shown_reports(ledger.root, config))
 
 
@@ -487,8 +510,8 @@ def dispatch(profile_root, args, *, config=None):
                 return {"ok": True, "rows": reported(_landed_rows(_rows(ledger), since))}
             if state == "ready":
                 taken = handed_out(ledger.root) if reports_mode(config) != "off" else set()
-                return {"ok": True, "rows": _ready_rows(list(_rows(ledger)), taken, owner_zone(ledger))}
-            return {"ok": True, "rows": reported(row for row in _rows(ledger) if state in ("all", row["state"]))}
+                return _listed(ledger, _ready_rows(list(_rows(ledger)), taken, owner_zone(ledger)))
+            return _listed(ledger, reported(row for row in _rows(ledger) if state in ("all", row["state"])))
         output = _output_dir(ledger.root, config or {})
         lock = ledger.path.with_name(".pa-desk.lock")
         legacy._validate_existing_path(ledger.root, lock)
@@ -516,7 +539,7 @@ def dispatch(profile_root, args, *, config=None):
             try:
                 if op in ("update", "park"):
                     reports = _shown_reports(ledger.root, config)
-                _render(ledger.root, output, list(_rows(ledger)), reports)
+                _render(ledger.root, output, _with_clocks(ledger, list(_rows(ledger))), reports)
             except Exception:
                 result["render_error"] = "could not render the profile desk"
         return result
