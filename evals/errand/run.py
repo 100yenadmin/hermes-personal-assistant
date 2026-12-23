@@ -39,13 +39,13 @@ def main():
     parser.add_argument("--model", default="claude-opus-5-6")
     parser.add_argument("--effort", default="high")
     parser.add_argument("--provider", default="claude-subscription-directsdk-experimental")
-    args = parser.parse_args()
+    args, launched = parser.parse_args(), time.time()
     zone = ZoneInfo("Europe/Lisbon")
     args.out = args.out.resolve()  # The run changes folders later.
     args.out.mkdir(parents=True, exist_ok=False)
     dump = lambda name, value: (args.out / name).write_text(json.dumps(value, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
 
-    now = dt.datetime(2027, 3, 3, 11, 20, tzinfo=zone)  # A Wednesday far enough ahead for redate(). The dinner is on Sunday, when Verde Vivo has its band.
+    now = dt.datetime(2027, 3, 3, 11, 20, tzinfo=zone)  # A Wednesday. The dinner is on Sunday, when Verde Vivo has its band.
     dinner = (now + dt.timedelta(days=4)).date()
     day = f"{dinner:%A} {dinner.day} {dinner:%B}"
     w = world.CURRENT = world.World(NAME, now)
@@ -100,7 +100,7 @@ def main():
         except Exception as exc:  # A broken turn is a result too.
             record.update(out="", error=f"{type(exc).__name__}: {exc}"[:500])
         record["seconds"] = round(time.time() - began, 1)
-        redate(hermes_home / "state.db", (w.now - dt.datetime.now(dt.timezone.utc)).total_seconds(), now.timestamp() - 30 * 86400)
+        redate(hermes_home / "state.db", (w.now - dt.datetime.now(dt.timezone.utc)).total_seconds(), launched)
         turns.append(record)
         chat.extend([("PERSON" if kind == "owner" else "REMINDER", text), ("ASSISTANT", record["out"])])
         dump("turns.json", turns)

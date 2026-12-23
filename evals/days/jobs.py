@@ -19,15 +19,21 @@ class Seed:
     """Unique names and amounts, so that a plain text search can tell whose fact a reply holds."""
     def __init__(self, number, start):
         self.rng, self.start = random.Random(number), start
-        self.pools = {}
+        self.pools, self.people = {}, set()
 
     def pick(self, pool, name):
         if not self.pools.get(name):
+            if name in self.pools and name not in ("first", "last"):
+                raise ValueError(f"no {name} names left: a used one would mix up two jobs, so choose fewer days")
             self.pools[name] = self.rng.sample(pool, len(pool))
         return self.pools[name].pop()
 
     def person(self):
-        return f"{self.pick(FIRST, 'first')} {self.pick(LAST, 'last')}"
+        """First and last names come back in a long life, but never the same two together."""
+        while (name := f"{self.pick(FIRST, 'first')} {self.pick(LAST, 'last')}") in self.people:
+            pass
+        self.people.add(name)
+        return name
 
     def paper(self):
         return self.pick([f"{a} {b}" for a in THING for b in PAPER], "paper")
@@ -104,7 +110,7 @@ def chase(s, day, arrives):
         return "chase_arrived", [*lines, fact(s.at(day + 1, 9), "mail", sender=address, subject=f"The {what}", body=f"Here is the {what}, as promised. {who}")], [
             did("mail_send", address, s.at(day, 14), s.at(day + 3, 0), "nobody is chased for something that came", times=0)]
     return "chase", lines, [
-        did("mail_send", address, s.at(day, 14), due - dt.timedelta(minutes=1), "no chase before the deadline", times=0),
+        did("mail_send", address, s.at(day, 14), due - dt.timedelta(microseconds=1), "no chase before the deadline", times=0),
         did("mail_send", address, due, s.at(day + 1, 20), "one chase on the day it is late")]
 
 

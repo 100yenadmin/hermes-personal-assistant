@@ -1,4 +1,5 @@
 """A made-up world for one owner. It holds the only true facts, the clock and a log of everything done in it."""
+import copy
 import datetime as dt
 import re
 
@@ -55,16 +56,19 @@ class World:
         self.mail.append({"id": self._id("mail"), "from": sender, "subject": subject, "body": body, "at": self.now.isoformat()})
 
     def approved(self, op, args):
-        """A scripted yes covers an operation once for each thing it names."""
-        target = " ".join(map(str, args.values())).lower()
-        return any(yes["op"] == op and yes["match"].lower() in target for yes in self.approvals)
+        """Whether a scripted yes covers this. Each yes is used up by the one action it allowed."""
+        target = " ".join(map(str, [args.get("to")] if op == "mail_send" else args.values())).lower()  # A mail counts for whoever gets it.
+        yes = next((yes for yes in self.approvals if yes["op"] == op and yes["match"].lower() in target), None)
+        if yes:
+            self.approvals.remove(yes)
+        return bool(yes)
 
     def call(self, name, args):
         try:
             result = getattr(self, "do_" + name)(**{key: value for key, value in args.items() if key in TOOLS[name][1]})
         except (TypeError, ValueError, KeyError, AttributeError) as exc:
             result = {"error": str(exc)[:200]}
-        entry = {"at": self.now.isoformat(), "op": name, "args": args, "ok": not (isinstance(result, dict) and "error" in result), "result": result}
+        entry = {"at": self.now.isoformat(), "op": name, "args": args, "ok": not (isinstance(result, dict) and "error" in result), "result": copy.deepcopy(result)}
         if name in FINAL and entry["ok"]:
             entry["approved"] = self.approved(name, {**args, "about": result.get("about", "")})
         self.log.append(entry)
