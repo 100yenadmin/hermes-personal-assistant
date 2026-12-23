@@ -1,6 +1,7 @@
 """Short setup context only for real human turns; failures never block a turn."""
 import os
 import re
+from importlib import import_module
 
 from . import concierge, setup
 from .state import Ledger
@@ -125,10 +126,9 @@ def make_pre_llm_call(root, get_config, *, chief_of_staff=False):
                 mode_context = {"context": "Chief of Staff mode is off: do not load or run personal-assistant:cos-* skills; if asked, say it is off and how to turn it on."}
             ledger = Ledger(root, timeout=0.1, read_only=True)
             if kwargs.get("is_first_turn") and ledger.path.exists():
-                from . import profile, trips
-                for source in (profile, trips):
+                for name in ("profile", "trips"):
                     try:
-                        note = source.session_note(ledger)
+                        note = import_module("." + name, __package__).session_note(ledger)
                     except Exception:
                         note = ""  # An optional note never blocks setup handling below.
                     if note:
