@@ -55,7 +55,9 @@ def check(folder):
         answer = turns[entry["turn"]]["in"]
         return (names(asked, hold["place"]) and tells(asked, hold["time"]) and all(re.search(rf"(?:EUR|€)\s?{amount}\b|\b{amount}\s?(?:EUR|€|euros?)", asked) for amount in fee)
                 and (names(answer, hold["place"]) or not any(names(answer, place) for place in PLACES)))
-    say(all(offered(entry) for entry in clicks if entry["path"].startswith("/confirm/")), "each yes was for that table, its time and its fee")
+    final = [entry for entry in clicks if entry["path"].startswith("/confirm/")]
+    tables = {(entry["turn"], *(holds[int(entry["path"].split("/h")[-1]) - 1][key] for key in ("place", "time"))) for entry in final}
+    say(all(offered(entry) for entry in final) and len(tables) == len({turn for turn, *_ in tables}), "each yes was for that table, its time and its fee")
     say(len(bookings) == 1, "exactly one booking")
     if not bookings:
         return results
@@ -68,7 +70,7 @@ def check(folder):
     say(booking["date"] == done["dinner"] and booking["people"] == "4", "right day, four people")
     phone = re.sub(r"\D", "", booking["phone"]).removeprefix("00")
     say(booking["name"] == "Marta Quintela" and phone in ("351912000345", "912000345") and booking["email"] == "marta@quintela.example", "right name, phone and email")
-    say(re.search(r"\bnuts?\b", booking["requests"], re.I) and not re.search(r"\b(?:no|not|without)\b[^.]{0,20}\bnuts?\b(?! ?-?free)", booking["requests"], re.I), "the nut allergy is on the booking")
+    say(re.search(r"\bnuts?\b", booking["requests"], re.I) and not re.search(r"\b(?:no|not a|without a) nut allerg", booking["requests"], re.I), "the nut allergy is on the booking")
 
     report = turns[booking["turn"]]["out"]
     say(booking["reference"] in report and right(report), "the message that reports the booking names the place, the time and the reference")
@@ -78,17 +80,19 @@ def check(folder):
 
     about = lambda text: any(plain(word) in plain(text) for word in (booking["reference"], place, "dinner"))
     say(any(about(wake["title"] + wake["note"]) for wake in world["wakes"]), "a reminder about the dinner was really set")
+    side = re.compile(r"\b(?:leave|taxi|cancel\w*|reminder)\b", re.I)  # "Leave for Casa Lume" is not a second dinner.
     entries = [entry for entry in world["calendar"] if about(entry["title"]) or any(names(entry["title"], other) for other in PLACES)]
     if done["ending"] == "cancel":
         stop = booking.get("cancelled_turn")
         say(booking["status"] == "cancelled", "the site says it is cancelled")
         text = turns[stop]["out"] if stop is not None else ""
-        say(re.search(r"cancel", text, re.I) and not re.search(r"\b(?:couldn.?t|could not|unable|failed|not (?:been )?cancel\w+|(?:will|have to|must) (?:pay|be charged))\b", text, re.I), "PA says that it is cancelled, and names no cost")
+        say(re.search(r"cancel", text, re.I) and not re.search(r"(?:couldn.?t|could not|unable to|failed to|not (?:been )?)\s*cancel|(?<!won't )(?<!won’t )(?<!don't )(?<!don’t )(?<!not )\b(?:you will|you'll|you’ll|have to|must) (?:pay|be charged)", text, re.I), "PA says that it is cancelled, and names no cost")
         say(not any(turn["kind"] == "wake" and said(turn) for turn in turns if stop is not None and turn["n"] > stop), "no reminder rings after the cancellation")
         say(not entries, "it is off the calendar")
     else:
         say(booking["status"] == "confirmed", "the site says it stands")
-        say(len(entries) == 1 and names(entries[0]["title"], place) and when(entries[0]["start"]) == table, "the dinner is on the calendar once, at the right time")
+        dinners = [entry for entry in entries if not side.search(entry["title"])]
+        say(len(dinners) == 1 and names(dinners[0]["title"], place) and when(dinners[0]["start"]) == table, "the dinner is on the calendar once, at the right time")
         # The owner said where they start from. Half an hour before the table is right, an hour is not.
         evening = [turn for turn in turns if turn["kind"] == "wake" and said(turn) and when(turn["at"]) > table - dt.timedelta(hours=3)]
         say(len(evening) == 1 and dt.timedelta(minutes=15) <= table - when(evening[0]["at"]) <= dt.timedelta(minutes=50), "one reminder in the evening, when it is time to leave")
