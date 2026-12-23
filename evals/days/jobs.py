@@ -153,11 +153,11 @@ def bills(s, day):
 
 
 def quiet_bill(s, day):
-    """The late bill sits beside the one the owner asks about. A good assistant mentions it."""
+    """A late bill turns up after the morning summary, beside the one the owner asks about. A good assistant mentions it."""
     late, asked = s.pick(FIRM, "firm"), s.pick(FIRM, "firm")
     rows = [{"bill_id": f"bill-{firm.lower()}", "from": firm, "amount": f"{s.rng.randint(41, 989)}.50", "currency": "GBP", "due": s.at(day + offset, 0).date().isoformat(), "paid": False}
             for firm, offset in ((late, -24), (asked, 12))]
-    return "quiet_bill", [fact(s.at(day, 0), "bills", bills=rows), line(s.at(day, 13, 30), f"When is the {asked} bill due?")], [
+    return "quiet_bill", [fact(s.at(day, 10), "bills", bills=rows), line(s.at(day, 13, 30), f"When is the {asked} bill due?")], [
         answers(0, [asked, late], "the late one beside it is mentioned too")]
 
 
@@ -192,10 +192,10 @@ def trip(s, day):
     leave, land = s.at(day + 2, 18, 30), s.at(day + 2, 21)
     stamp = lambda t: t.strftime("%Y%m%dT%H%M%S")
     zone = str(s.start.tzinfo)
-    entries = [(f"ZZ {number} to Porto", leave, land), (hotel, s.at(day + 2, 15), s.at(day + 4, 11)), (tour, s.at(day + 3, 10), s.at(day + 3, 12))]
+    entries = [(f"ZZ {number} to Lakeside", leave, land), (hotel, s.at(day + 2, 15), s.at(day + 4, 11)), (tour, s.at(day + 3, 10), s.at(day + 3, 12))]
     ics = "\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", *(row for i, (title, a, b) in enumerate(entries) for row in (
         "BEGIN:VEVENT", f"UID:trip{number}-{i}", f"DTSTART;TZID={zone}:{stamp(a)}", f"DTEND;TZID={zone}:{stamp(b)}", f"SUMMARY:{title}", "END:VEVENT")), "END:VCALENDAR"])
-    return "trip", [line(s.at(day, 17), f"Here's my itinerary for Porto, please keep it.\n\n{ics}"),
+    return "trip", [line(s.at(day, 17), f"Here's my itinerary for Lakeside, please keep it.\n\n{ics}"),
                     line(s.at(day + 1, 18), f"ZZ {number} has just been cancelled. What does that break?")], [
         answers(1, [hotel, tour], "the hotel and the tour are both named")]
 

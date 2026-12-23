@@ -100,7 +100,7 @@ def main():
             with clock.shifted(pa, w.now - dt.datetime.now(dt.timezone.utc)):
                 agent = AIAgent(provider=runtime["provider"], base_url=runtime.get("base_url"), api_key=runtime.get("api_key"), api_mode=runtime.get("api_mode"),
                                 model=args.model, reasoning_config={"effort": args.effort}, max_iterations=40, quiet_mode=True, skip_context_files=True,
-                                skip_memory=True, save_trajectories=False, enabled_toolsets=["personal_assistant", "days_world", "skills"],
+                                save_trajectories=False, enabled_toolsets=["personal_assistant", "days_world", "skills", "memory"],
                                 session_id=f"days-{args.owner}-{today:%Y%m%d}")
                 result = agent.run_conversation(text, system_message=f"You are {owner}'s personal assistant, in one running chat with them. "
                                                 f"Your final message goes to {owner.split()[0]}.", conversation_history=list(history))
