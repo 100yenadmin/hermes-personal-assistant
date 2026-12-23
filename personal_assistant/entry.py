@@ -358,7 +358,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         if prior.get("desk") is True:
             locked = {"loop_kind", "counterparty", "deliverable", "trigger", "chase_at", "done_when",
                       "proof_kind", "status", "confirmation", "loop_cancelled", "parked", "history",
-                      "desk", "next_actor", "wake", "wake_request", "last_wake", "rung", "derived_fields", "source_record_id"}
+                      "desk", "next_actor", "wake", "wake_request", "last_wake", "rung", "blocked_by", "derived_fields", "source_record_id"}
             if (not isinstance(fields, dict)
                     or any(fields[key] != prior.get(key) for key in locked & fields.keys())
                     or locked.intersection(data.get("remove") or ())

@@ -231,9 +231,15 @@ def _wake(ledger, identity, date, previous):
     }, "cancel": previous}
 
 
+def _blockers(row):
+    """`pa` writes blocked_by as one ID, `pa_desk` as a list."""
+    value = row["fields"].get("blocked_by")
+    return [value] if isinstance(value, str) else [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
 def _check_blockers(ledger, identity, blockers):
     """Every blocker must be a tracked row, and none may wait on this row in turn."""
-    rows = {row["action_id"]: row["fields"].get("blocked_by") or [] for row in _rows(ledger)}
+    rows = {row["action_id"]: _blockers(row) for row in _rows(ledger)}
     waiting, seen = list(blockers), set()
     while waiting:
         blocker = waiting.pop()
@@ -246,13 +252,13 @@ def _check_blockers(ledger, identity, blockers):
             waiting.extend(rows.get(blocker, []))
 
 
-def _ready_rows(rows, taken):
+def _ready_rows(rows, taken, zone):
     """Open desk tasks that nobody was handed and that wait on no unfinished row, first rung first."""
     unfinished = {row["action_id"] for row in rows if row["state"] != "closed"}
     ready = [row for row in rows if row["state"] == "open" and not row["needs_triage"]
              and row["fields"]["loop_kind"] == "task" and row["action_id"] not in taken
-             and unfinished.isdisjoint(row["fields"].get("blocked_by") or [])]
-    return sorted(ready, key=lambda row: (row["fields"].get("rung", 5), str(row["fields"].get("chase_at"))))
+             and unfinished.isdisjoint(_blockers(row))]
+    return sorted(ready, key=lambda row: (row["fields"].get("rung", 5), local_time(row["fields"]["chase_at"], zone)))
 
 
 def _edit(ledger, operation, data, at, reports=None):
@@ -469,7 +475,7 @@ def dispatch(profile_root, args, *, config=None):
                 return {"ok": True, "rows": reported(_landed_rows(_rows(ledger), since))}
             if state == "ready":
                 taken = handed_out(ledger.root) if reports_mode(config) != "off" else set()
-                return {"ok": True, "rows": _ready_rows(list(_rows(ledger)), taken)}
+                return {"ok": True, "rows": _ready_rows(list(_rows(ledger)), taken, owner_zone(ledger))}
             return {"ok": True, "rows": reported(row for row in _rows(ledger) if state in ("all", row["state"]))}
         output = _output_dir(ledger.root, config or {})
         lock = ledger.path.with_name(".pa-desk.lock")

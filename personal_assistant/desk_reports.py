@@ -61,7 +61,8 @@ def handed_out(root) -> set[str]:
         threads = _load(_path(root))["threads"].values()
     except (OSError, ValueError, TypeError, AttributeError):
         return set()
-    return {row_id for thread in threads if isinstance(thread, dict) for row_id in thread.get("rows") or ()}
+    named = [thread["rows"] for thread in threads if isinstance(thread, dict) and isinstance(thread.get("rows"), list)]
+    return {row_id for rows in named for row_id in rows if isinstance(row_id, str)}
 
 
 def current(reports: list[dict]) -> dict:

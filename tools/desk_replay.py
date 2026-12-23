@@ -43,7 +43,7 @@ KINDS = ("owe", "ask", "wait", "task")
 TRIGGERS = ("next_contact", "at", "on_event")
 PROOF_KINDS = ("message_delivered", "live_state_verified", "owner_confirmed", "artifact")
 PARK_STATES = ("optional", "dropped")
-LIST_STATES = ("open", "parked", "closed", "all")
+LIST_STATES = ("open", "parked", "closed", "all", "ready")
 NARROWING_FIELDS = ("trigger", "deliverable", "recipient")
 TURN_OPENERS = {"user_message", "birdie_message", "delegation_complete", "wake_fired"}
 

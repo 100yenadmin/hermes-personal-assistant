@@ -22,8 +22,9 @@ Use `list` with `state: ready` to find work to hand out: open `task` rows that n
 unfinished row in `blocked_by` holds back, lowest rung and then earliest date
 first. A parked row still blocks; a delivered or dropped one does not. With
 `desk.reports` in shadow or on, a row that a sent message has named counts as
-handed out and leaves this list for good. With reports off, the desk cannot tell
-what was handed out.
+handed out and leaves this list. So name only the rows you are handing out, not
+the ones that wait on them. With reports off, the desk cannot tell what was
+handed out.
 
 Use `list` with `state: closed` and `since` to see rows closed after a time.
 Give an ISO timestamp with an offset, such as `2026-12-22T09:00:00Z`.
