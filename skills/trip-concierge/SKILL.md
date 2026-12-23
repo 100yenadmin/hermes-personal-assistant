@@ -128,6 +128,10 @@ call `pa trip_watch_plan action=disruption trip_id=…` before offering; follow 
 orchestrator's "Changed or cancelled leg" packet. Never change anything before
 the owner picks an option. For weather_leave_early, give the new timing and why; for trip_change,
 say what changed and whether to update plans; for watch_attention, explain the trouble.
+When the owner says that a flight, hotel or plan of a saved trip is cancelled, save it in the same turn, before you answer:
+`pa trip_watch_plan action=mark_entry` with trip_id, `entry` (such as the flight number), `mark: cancelled` and `quote` (their words).
+Otherwise the next chat plans around it. `mark: confirmed` undoes it. It changes only the saved trip, never a booking.
+A new time or flight is not a mark: import the new itinerary or record the new facts.
 The arrival offer flow below is for the arrival_logistics wake.
 When `leave_by` is null, say "Be at the airport by HH:MM" and ask ONCE how long the trip from where they're staying to the airport takes; replan with `airport_transfer_minutes`. Never call the at-airport time a leave time.
 

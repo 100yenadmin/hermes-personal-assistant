@@ -49,6 +49,8 @@ SCHEMA = {
             "owner_asked": {"type": "boolean", "description": "record_wake: the created watch's owner_requested from HeartBeat's result."},
             "hb2_timezone": {"type": "string", "description": "HB2 IANA timezone; defaults to the Hermes-resolved timezone when available."},
             "reserve": {"type": "boolean", "default": True},
+            "entry": {"type": "string", "description": "trip_watch_plan mark_entry: the uid, or text that fits one entry of the saved trip, such as the flight number."},
+            "mark": {"type": "string", "enum": ["cancelled", "confirmed"], "description": "trip_watch_plan mark_entry, with quote: the owner's words."},
             "moment": {"type": "string", "enum": list(MOMENTS)},
             "arm": {"type": "array", "items": {"type": "string", "enum": list(MOMENTS)}, "minItems": 1, "uniqueItems": True},
             "check_in_window_hours": {"type": "integer", "minimum": 1, "maximum": 72},

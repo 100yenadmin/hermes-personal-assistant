@@ -292,7 +292,7 @@ def disruption(ledger, trip_id, at=None):
     segments = sorted(facts(ledger, trip_id).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
     result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "unlinked": [], "reminders": [], "next_step": ""}
     if not segments:
-        result["next_step"] = "Flight facts are needed first: use trip_watch_plan action=record_facts."
+        result["next_step"] = "Flight facts are needed first: use trip_watch_plan action=record_facts. For a cancellation the owner reported, action=mark_entry works without them."
         return result
     prior = _plan_row(ledger, trip_id)
     saved = json.loads(prior["payload_json"]).get("inputs", {}) if prior else {}
@@ -953,6 +953,7 @@ def snapshot_settings(ledger, settings):
 def dispatch(ledger, data):
     from .entry import _call_with_supported_data
     from .trip_facts import OPTIONAL, SCHEDULE, record_facts
+    from .trips import mark_entry
     if "action" not in data and any(k in data for k in ("wake_id", "segments", "wakes")):
         raise ValueError("wake_id requires action record_wake or record_cancel; segments/wakes require action")
     action = data.pop("action", "plan")
@@ -968,7 +969,7 @@ def dispatch(ledger, data):
             data["segments"] = json.loads(data["segments"])
         if isinstance(data.get("segments"), dict):
             data["segments"] = [data["segments"]]
-    actions = {"plan": plan, "record_wake": record_wake, "record_cancel": record_cancel, "record_skip": record_skip, "verify": verify, "record_facts": record_facts, "status": read_status, "disruption": disruption}
+    actions = {"plan": plan, "record_wake": record_wake, "record_cancel": record_cancel, "record_skip": record_skip, "verify": verify, "record_facts": record_facts, "status": read_status, "disruption": disruption, "mark_entry": mark_entry}
     if action not in actions:
         raise ValueError("unknown trip watch action")
     result = _call_with_supported_data(actions[action], ledger, data=data)
