@@ -388,3 +388,10 @@ def test_a_long_proof_is_dropped_not_cut(tmp_path):
     send(hooks, short(row))
     receive(hooks, message(f"{short(row)} done: ok | proof: https://example.com/{'a' * 2000}"))
     assert stored(tmp_path)[row][0]["proof"] is None
+
+
+def test_a_repeated_done_line_keeps_the_proof():
+    line = "desk:01234567 done: ok"
+    for body in (f"{line}\n{line} | proof: x", f"{line} | proof: x\n{line}"):
+        report, = desk_reports.report_lines(body)
+        assert report["proof"] == "x"
