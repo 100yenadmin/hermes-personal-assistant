@@ -1,5 +1,6 @@
 """An owner says a saved flight is cancelled: the trip has to know it in every later chat (#434)."""
 import datetime as dt
+import re
 
 import pytest
 
@@ -101,11 +102,13 @@ def test_the_same_file_read_in_another_time_zone_is_no_news(ledger):
     mark(ledger)
     import_trip(ledger, "lake", ics(), title="Lake")  # Defaults to another zone.
     assert flight(ledger)["status"] == "CANCELLED"
-    local = ics().replace(b"0000Z", b"0000")  # Clock times without a zone.
-    import_trip(ledger, "local", local, title="Local", timezone="UTC")
-    mark(ledger, trip_id="local")
-    import_trip(ledger, "local", local, title="Local")
-    assert next(e for e in ledger.get("trip", "local")["fields"]["events"] if e["uid"] == "fly")["status"] == "CANCELLED"
+    days = ics().replace(b"DTSTART:", b"DTSTART;VALUE=DATE:").replace(b"DTEND:", b"DTEND;VALUE=DATE:")
+    days = re.sub(rb"(VALUE=DATE:\d{8})T\d{6}Z", rb"\1", days)
+    days = re.sub(rb"DTEND[^\r]*\r\n", b"", days)
+    import_trip(ledger, "days", days, title="Days", timezone="UTC")
+    mark(ledger, trip_id="days")
+    import_trip(ledger, "days", days, title="Days")
+    assert next(e for e in ledger.get("trip", "days")["fields"]["events"] if e["uid"] == "fly")["status"] == "CANCELLED"
 
 
 def facts(ledger, **data):

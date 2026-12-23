@@ -244,8 +244,8 @@ def _keep_said(previous, item):
     if not said:
         return
     before = said["source"]
-    try:  # The same file read in another time zone is no news: same moment, or same clock time.
-        same = before["start"][:16] == item["start"][:16] or _start({**previous, "start": before["start"]}) == _start(item)
+    try:  # The same file read in another time zone is no news: same date, or same moment.
+        same = before["start"] == item["start"] or _start({**previous, "start": before["start"]}) == _start(item)
     except (KeyError, TypeError, ValueError):
         same = before.get("start") == item["start"]
     if same and (item["status"], item["summary"]) == (before["status"], before["summary"]):
