@@ -540,9 +540,10 @@ def dispatch(profile_root, args, *, config=None):
                 fields["wake"] = None
                 fields["wake_request"] = wake.get("create", {}).get("revision")
             before = ledger.get("action", identity)
-            # Setting the same date again only repairs the wake, so a report that came in still waits for its check.
-            answers = op == "park" or op == "update" and not (set(data) == {"action_id", "next_at"} and before["fields"].get("chase_at") == data["next_at"])
             row = ledger.put("action", identity, loop_fields(fields), action_type="commitment", status=status)
+            # An update that changes nothing but the wake is a repair, so a report that came in still waits for its check.
+            words = lambda item: {key: value for key, value in item["fields"].items() if key not in ("wake", "wake_request", "last_wake")}
+            answers = op == "park" or op == "update" and (_row_state(before) != "open" or words(before) != words(row))
             result = {"ok": True, **row, **({"wake": wake} if wake is not None else {})}
             try:
                 if answers:  # Also while reports are hidden, or an old one would return with the setting.

@@ -161,6 +161,7 @@ def main():
             item["state"] = "ringing"
             turn(at, WAKE.format(title=item["title"], note=item["note"]), "wake")
             item["state"] = "fired"
+            dump("world.json", vars(w))
         elif kind == "answer":
             w.outbox.remove(item)
             turn(at, item["text"], "answer", item["job"])

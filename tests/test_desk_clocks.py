@@ -112,10 +112,14 @@ def test_repairing_the_clock_keeps_a_report_that_waits_for_its_check(call, heart
     identity = promise(call)
     heartbeat.known["w1"] = {"status": "failed"}
     call("update", action_id=identity, next_at=LATER)
+    call("update", action_id=identity, next_at=LATER, deliverable="Send the plan", reason="the wake was gone")
     assert handled == []
     call("update", action_id=identity, next_at=LATER, title="Another title")
     call("update", action_id=identity, next_at=JUST)
     assert handled == [identity, identity]
+    call("park", action_id=identity, reason="later", state="optional")
+    call("update", action_id=identity, next_at=JUST)  # Taking it up again answers what came in before.
+    assert handled == [identity] * 4
 
 
 def test_heartbeat_is_asked_once_per_call_and_before_the_lock(call, heartbeat, tmp_path, monkeypatch):
