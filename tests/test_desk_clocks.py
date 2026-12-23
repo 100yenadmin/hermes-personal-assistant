@@ -60,7 +60,11 @@ FAR = "2026-12-28T10:00:00+00:00"  # 15 days ahead.
     (JUST, {"status": "active", "due": JUST, "reason": "held_daily_cap"}, "waiting", "held_daily_cap"),
     (PAST, {"status": "active", "due": None, "reason": None}, "waiting", "waits for its turn"),
     (JUST, {"status": "active", "due": None, "running": True}, "running", "its turn is now"),
-    (LATER, {"status": "paused", "due": LATER}, "stopped", "resume"),
+    (LATER, {"status": "paused", "due": LATER}, "stopped", "paused; pulse resume brings it back"),
+    (LATER, {"status": "paused", "due": LATER, "reason": "governor:errors"}, "stopped", "paused (governor:errors)"),
+    (LATER, {"status": "paused", "due": LATER, "reason": "command"}, "stopped", "the owner paused it"),
+    (LATER, {"status": "paused", "due": LATER, "reason": "session_off"}, "stopped", "HeartBeat is off"),
+    (LATER, {"status": "cancelled", "reason": "session_off"}, "stopped", "HeartBeat is off"),
     (LATER, {"status": "proposed", "due": LATER}, "stopped", "owner's yes"),
     (LATER, {"status": "cancelled", "reason": "command"}, "stopped", "the owner cancelled it"),
     (JUST, {"status": "done"}, "none", "rang, and the row is still open"),
@@ -215,3 +219,11 @@ def test_a_damaged_answer_hides_no_other_row(call, heartbeat):
     promise(call, "w1"), promise(call, "w2")
     heartbeat.known.update(w1={"status": "active", "due": "soon"}, w2={"status": "active", "due": LATER})
     assert sorted(row["clock"]["state"] for row in call("list")["rows"]) == ["rings", "unchecked"]
+
+
+def test_a_reminder_the_owner_cancelled_comes_back_through_park(call, heartbeat):
+    identity = promise(call)
+    heartbeat.known["w1"] = {"status": "cancelled", "reason": "command"}
+    assert "wake" not in call("update", action_id=identity, next_at=LATER)
+    call("park", action_id=identity, reason="the owner cancelled the reminder", state="optional")
+    assert call("update", action_id=identity, next_at=LATER)["wake"]["create"]["trigger"]["at"] == LATER

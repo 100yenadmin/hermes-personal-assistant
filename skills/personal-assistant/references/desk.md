@@ -68,17 +68,21 @@ and the same `next_at` only if the row is still open and its `next_at` (shown as
 date when retrying. An open dated row with no stored wake returns a create request
 with `wake.cancel` set to null. A row whose stored wake still rings returns no create request.
 
-`list` also gives each open, dated row a `clock`: what HeartBeat says about its
-wake now. `rings` has the next time; `waiting` is due and held for the reason given;
-`running` means its turn is now; `later` is too far ahead for a wake; `stopped` means
-that the owner paused or cancelled it, so leave it and don't set another by yourself.
-`none` means that nothing will ring: the wake was dropped, ended or never set, or it rang
-and the row is still open. Fix such a row in the same turn. If the date passed unnoticed,
-first do what the row asks. Otherwise `update` it with only `action_id` and `next_at`: the
-same one, or a new time if that has passed. Then create the wake it returns. If `pulse`
-refuses, tell the owner once and go on; asking again changes nothing. `unchecked` means
-that HeartBeat gave no answer: never tell the owner that this promise is covered.
-`DESK.md` marks these rows `NO LIVE CLOCK` or `CLOCK STOPPED`.
+`list` also gives each open, dated row a `clock`: what HeartBeat says about its wake
+now. `rings` has the next time; `waiting` is due and held for the reason given;
+`running` means its turn is now; `later` is too far ahead for a wake, so nothing rings
+yet: set it when you see the row within 14 days of its date. `stopped` means that the
+owner paused or cancelled it, that it waits for their yes, or that HeartBeat is off in
+that chat; `why` says which. Leave it and don't set another by yourself. If the owner
+wants a cancelled one back, `park` the row and `update` it with the date. `none` means
+that nothing will ring: the wake was dropped, ended or never set, or it rang and the row
+is still open. Fix such a row in the same turn. If the date passed unnoticed, first do
+what the row asks, and check a report that says done. Otherwise `update` it with only
+`action_id` and `next_at`: the same one, or a new time if that has passed. Then create
+the wake it returns. If `pulse` refuses, tell the owner once and go on; asking again
+changes nothing. `unchecked` means that HeartBeat gave no answer: never tell the owner
+that this promise is covered.
+`DESK.md` marks `none` as `NO LIVE CLOCK` and `stopped` as `CLOCK STOPPED`.
 
 Each write refreshes `DESK.md` under the profile in `desk.output_dir`
 (default `exports/desk`).
@@ -181,7 +185,8 @@ characters, a proof over 1,000 is dropped, and each row keeps its last 20 report
   report is `done` move to the top under "Reported done, check it".
 
 A progress report never replaces an unanswered done report, because messages can
-arrive late. A report counts as answered, and leaves `DESK.md`, once you `update` or `park` the
+arrive late. A report counts as answered, and leaves `DESK.md`, once you `update` (setting the same
+date again doesn't count) or `park` the
 row or send another message that names it. So if the work is not right, send it
 back with the row ID.
 

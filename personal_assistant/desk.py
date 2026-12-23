@@ -363,8 +363,8 @@ def _output_dir(root, config):
         raise DeskError("output_dir", "expected a writable directory under the profile") from None
 
 
-NO_CLOCK = ("{count} of these rows have no live clock, so nothing will ring for them. For each row whose clock says none: if it still matters, "
-            "update it with only its next_at (a new date if that one has passed), then create the wake it returns. If pulse refuses, tell the owner once.")
+NO_CLOCK = ("{count} of these rows have no live clock, so nothing will ring for them. For each row whose clock says none: do what is already due and check "
+            "a report that says done. If the row stays open, update it with only its next_at (a new date if that one has passed), then create the wake it returns. If pulse refuses, tell the owner once.")
 SHOWN_CLOCKS = {"none": "NO LIVE CLOCK", "stopped": "CLOCK STOPPED"}
 
 

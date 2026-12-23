@@ -6,7 +6,8 @@ from .context import local_time
 HORIZON = timedelta(days=14)  # HeartBeat refuses an agent's own wake from here on.
 ENDED = {"done": "its wake rang, and the row is still open", "expired": "its wake expired", "failed": "its wake failed",
          "orphaned": "its wake ended with the old chat", "cancelled": "its wake was cancelled"}
-PAUSED = {"paused": "paused; resume it with pulse when the owner is in the chat", "proposed": "it waits for the owner's yes"}
+STOPPED = {("paused", "command"): "the owner paused it", ("cancelled", "command"): "the owner cancelled it",
+           ("paused", "session_off"): "HeartBeat is off in its chat", ("cancelled", "session_off"): "HeartBeat is off in its chat"}
 
 
 def _pulse():
@@ -50,10 +51,12 @@ def _clock(identity, fields, answer, zone, at):
         if due and local_time(due, zone) > at:
             return {"state": "rings", "due": due, **({"why": reason} if reason else {})}
         return {"state": "waiting", "why": reason or "it is due and waits for its turn"}
-    if status in PAUSED:
-        return {"state": "stopped", "why": PAUSED[status]}
-    if status == "cancelled" and reason == "command":
-        return {"state": "stopped", "why": "the owner cancelled it"}
+    if (status, reason) in STOPPED:
+        return {"state": "stopped", "why": STOPPED[status, reason]}
+    if status == "proposed":
+        return {"state": "stopped", "why": "it waits for the owner's yes"}
+    if status == "paused":
+        return {"state": "stopped", "why": f"paused{f' ({reason})' if reason else ''}; pulse resume brings it back"}
     if status in ENDED:
         return {"state": "none", "why": ENDED[status] + (f" ({reason})" if reason and status != "done" else "")}
     return {"state": "unchecked", "why": "HeartBeat's answer can't be read"}
