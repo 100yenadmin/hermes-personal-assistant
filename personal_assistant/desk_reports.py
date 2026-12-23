@@ -117,9 +117,8 @@ def update(path, change) -> bool:
         state = _load(path)
         if not change(state):
             return False
-        for name in ("threads", "reports"):
-            for key in list(state[name])[:-MAX_ENTRIES]:
-                del state[name][key]
+        for key in list(state["reports"])[:-MAX_ENTRIES]:
+            del state["reports"][key]
         with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=".desk-reports.",
                                          delete=False, encoding="utf-8") as out:
             temporary = Path(out.name)
@@ -142,14 +141,28 @@ class DeskReports:
     def mode(self) -> str:
         return reports_mode(self.hooks.get_config("desk", {}))
 
-    def _link(self, thread_id, row_ids, target):
-        def change(state):
-            thread = state["threads"].pop(thread_id, {"rows": []})
-            new = [row_id for row_id in row_ids if row_id not in thread["rows"]]
-            state["threads"][thread_id] = {"rows": thread["rows"] + new, "to": target or thread.get("to")}
-            return bool(new)
+    def _link(self, thread_id, row_ids, target, unfinished):
+        new = []
 
-        if update(self.path, change):
+        def change(state):
+            threads = state["threads"]
+            newest = next(reversed(threads), None) == thread_id
+            old = threads.pop(thread_id, {"rows": []})
+            new.extend(row_id for row_id in row_ids if row_id not in old["rows"])
+            threads[thread_id] = {"rows": old["rows"] + new, "to": target or old.get("to")}
+            # A row counts as handed out while a thread names it, so an open row keeps its newest thread.
+            named, spare = set(), []
+            for key, thread in reversed(threads.items()):
+                rows = unfinished.intersection(thread.get("rows", ()))
+                if rows <= named:
+                    spare.insert(0, key)
+                named |= rows
+            for key in spare[:max(0, len(threads) - MAX_ENTRIES)]:
+                del threads[key]
+            return not newest or threads.get(thread_id) != old
+
+        update(self.path, change)
+        if new:
             self.hooks.log("report_linked", thread_id=thread_id, rows=list(row_ids))
 
     def _first_time(self, *key) -> bool:
@@ -169,14 +182,16 @@ class DeskReports:
                  if ok and name in tools and (match := THREAD_RE.search(result))]
         if not sends:
             return
-        known = {row["id"] for row in self.hooks._desk_rows()}
+        states = {row["id"]: row["state"] for row in self.hooks._desk_rows()}
+        known, unfinished = set(states), {row_id for row_id, state in states.items() if state != "closed"}
         for args, thread_id in sends:
             rows = named_rows(str(args.get("content") or args.get("message") or ""), known)
             if rows:
-                self._link(thread_id, rows, args.get("to"))
-                if not turn_ended and self.mode == "on":  # The turn check repeats sends already handled as they went out.
+                self._link(thread_id, rows, args.get("to"), unfinished)
+                if not turn_ended:  # The turn check repeats sends already handled as they went out.
                     mark_handled(self.hooks.root, rows)
-                    self._render()
+                    if self.mode == "on":
+                        self._render()
             elif turn_ended and self.hooks._expects_answer(args) and self._first_time("unlinked", thread_id):
                 self.hooks.log("handoff_unlinked", thread_id=thread_id, kind=args.get("kind"),
                                would="name the desk row in the message")
@@ -215,18 +230,27 @@ class DeskReports:
             self.hooks.log("report_matched", **where, row=named[0], kind=report["kind"],
                            has_proof=bool(report["proof"]), stored=mode == "on")
             if mode == "on":
-                stored |= self._store(named[0], {**report, "from": meta.get("from"), **where,
-                                                 "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+                try:
+                    stored |= self._store(named[0], {**report, "from": meta.get("from"), **where,
+                                                     "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+                except Exception:  # Read again, the messages get another try; what is stored stays single.
+                    for _, unread, _, _ in found:
+                        self._seen.pop((unread["thread_id"], unread["message_id"]), None)
+                    raise
         if stored:
             self._render()
 
     def _store(self, row_id, report) -> bool:
         def change(state):
             history = state["reports"].pop(row_id, [])
-            known = any(old.get("message_id") == report["message_id"] and old.get("kind") == report["kind"]
-                        for old in history)
-            if known:
-                return False
+            for old in history:
+                if old.get("message_id") == report["message_id"] and old.get("kind") == report["kind"]:
+                    # The first and last line may name the row differently, and only one of them carries the proof.
+                    if old.get("proof") or not report["proof"]:
+                        return False
+                    old.update(text=report["text"], proof=report["proof"])
+                    state["reports"][row_id] = history
+                    return True
             # Progress can be held back and arrive late, so it never replaces an unanswered done report.
             late = report["kind"] == "progress" and history and current(history).get("kind") == "done"
             history.insert(len(history) - 1 if late else len(history), report)

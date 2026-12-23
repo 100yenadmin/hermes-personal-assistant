@@ -1,10 +1,12 @@
 import json
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from personal_assistant import desk, desk_reports
 from personal_assistant.entry import dispatch as pa
 from personal_assistant.state import Ledger
+from tools.desk_replay import InMemoryDesk
 
 
 ON = {"enabled": True, "reports": "on"}
@@ -150,3 +152,18 @@ def test_an_old_row_without_a_date_does_not_break_the_list(tmp_path):
 
 def test_ready_is_no_way_to_park_a_row(tmp_path):
     assert call(tmp_path, "park", action_id=add(tmp_path), state="ready", reason="x")["field"] == "state"
+
+
+def test_dates_in_the_repeated_hour_sort_by_the_real_time(tmp_path):
+    second = add(tmp_path, next_at="2030-11-03T01:15:00-05:00")
+    first = add(tmp_path, next_at="2030-11-03T01:45:00-04:00")
+    rows = desk._ready_rows(list(desk._rows(Ledger(tmp_path))), set(), ZoneInfo("America/New_York"))
+    assert [row["action_id"] for row in rows] == [first, second]
+
+
+def test_the_replay_model_lists_open_tasks_as_ready(tmp_path):
+    model = InMemoryDesk(tmp_path)
+    model.rows = {name: {"action_id": name, "kind": kind, "state": state} for name, kind, state in
+                  [("a", "task", "open"), ("b", "wait", "open"), ("c", "task", "closed")]}
+    result = model.dispatch({"operation": "list", "data": {"state": "ready"}}, at="2030-01-01T00:00:00Z")
+    assert [row["action_id"] for row in result["rows"]] == ["a"]
