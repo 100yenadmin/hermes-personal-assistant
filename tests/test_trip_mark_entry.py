@@ -101,6 +101,11 @@ def test_the_same_file_read_in_another_time_zone_is_no_news(ledger):
     mark(ledger)
     import_trip(ledger, "lake", ics(), title="Lake")  # Defaults to another zone.
     assert flight(ledger)["status"] == "CANCELLED"
+    local = ics().replace(b"0000Z", b"0000")  # Clock times without a zone.
+    import_trip(ledger, "local", local, title="Local", timezone="UTC")
+    mark(ledger, trip_id="local")
+    import_trip(ledger, "local", local, title="Local")
+    assert next(e for e in ledger.get("trip", "local")["fields"]["events"] if e["uid"] == "fly")["status"] == "CANCELLED"
 
 
 def facts(ledger, **data):
@@ -163,6 +168,7 @@ def test_a_booking_keeps_the_mark_and_its_reminders_are_named(ledger):
     ledger.put("action", "a1", {"title": "Dinner"}, status="completed", action_type="note")
     add_booked_item(ledger, "lake", item, "a1")
     ledger.put("action", "r1", {"title": "Leave for dinner", "reminder_kind": "booking", "booking_action_id": "a1", "due_at": start}, status="pending", action_type="commitment")
+    ledger.put("action", "r2", {"title": "Leave for the show", "reminder_kind": "booking", "booking_action_id": "a2", "due_at": start}, status="pending", action_type="commitment")
     result = mark(ledger, "Dinner at Osteria", quote="The dinner is off.")
     assert [row["action_id"] for row in result["reminders"]] == ["r1"] and "set each one's status to cancelled" in result["next_step"]
     add_booked_item(ledger, "lake", item, "a1")
