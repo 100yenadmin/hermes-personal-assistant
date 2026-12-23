@@ -355,12 +355,13 @@ def _copies(events, event):
 
 
 def called_off(ledger, trip_id, departure):
-    """For a watch planned without flight facts: its flight is cancelled on the saved trip, and no other flight leaves then."""
+    """For a watch planned without flight facts: its flight is cancelled on the saved trip, and no other flight leaves then.
+
+    Only entries with a time count: the watch has no flight number, so an all-day entry can't be matched to it."""
     leaves, off = dt.datetime.fromisoformat(str(departure).replace("Z", "+00:00")), False
     for event in ((ledger.get("trip", trip_id) or {}).get("fields") or {}).get("events") or []:
         try:
-            days = {str(day.date()) for day in (leaves, leaves.astimezone(ZoneInfo(event.get("timezone") or "UTC")))}
-            if is_flight(event) and (event["start"][:10] in days if event.get("all_day") else _near(event, leaves)):
+            if _near(event, leaves) and is_flight(event):
                 if _still_on(event):
                     return False
                 off = off or _cancelled(event)
