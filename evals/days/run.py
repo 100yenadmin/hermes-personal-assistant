@@ -104,6 +104,8 @@ def main():
                                 session_id=f"days-{args.owner}-{today:%Y%m%d}")
                 result = agent.run_conversation(text, system_message=f"You are {owner}'s personal assistant, in one running chat with them. "
                                                 f"Your final message goes to {owner.split()[0]}.", conversation_history=list(history))
+            record["tools"] = [[call["function"]["name"], call["function"]["arguments"][:1500]] for message in result["messages"][len(history):]
+                               for call in message.get("tool_calls") or []]
             history = result["messages"]
             record.update(out=result.get("final_response") or "", calls=result.get("api_calls"))
         except Exception as exc:  # A broken turn is a result too; the day goes on.
