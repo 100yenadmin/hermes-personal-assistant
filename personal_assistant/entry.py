@@ -78,7 +78,7 @@ SCHEMA = {
             "status": {"type": "string", "description": "action_upsert: use completed when ordinary preparation/readback is finished. Provider outcomes use action_result instead."},
             "fields": {"type": "object", "description": "Nontransaction facts for action_upsert. Chief of Staff notes: outcome used, declined, ignored or unknown (unknown when evidence is missing)."},
             "summary": {"type": "object", "description": "Required for action_prepare, action_confirm and action_claim. Include provider and final_action plus current material details. Pass the exact same summary object to confirm and claim."},
-            "confirmation": {"type": "string", "description": "Required for action_confirm: the user's explicit confirmation of these exact details."},
+            "confirmation": {"type": "string", "description": "Required for action_confirm: the user's own words after they saw these exact details. The request that started the work is not a confirmation."},
             "enforcement_profile": {"type": "string", "enum": ["exact_action"], "description": "action_prepare: opt into automatic exact-action enforcement for this durable action."},
             "action_revision": {"type": "string", "description": "Stable revision of the complete proposed provider effect."},
             "semantic_target": {"type": "object", "description": "Exact-action target: paths is a list of tool-argument key paths and value is the corresponding ordered value list."},
