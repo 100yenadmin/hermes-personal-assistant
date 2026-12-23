@@ -430,3 +430,9 @@ def test_a_remark_in_brackets_does_not_make_a_flight_a_transfer(tmp_path):
     facts(ledger)
     mark(ledger, quote="It is off.")
     assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
+
+
+def test_a_calendar_that_still_says_confirmed_does_not_undo_a_reported_cancellation(ledger):
+    facts(ledger, status="cancelled")
+    import_trip(ledger, "lake", ics(), title="Lake", timezone="UTC")  # Read later than the airline's news, but only repeats itself.
+    assert disruption(ledger)["changed_legs"]
