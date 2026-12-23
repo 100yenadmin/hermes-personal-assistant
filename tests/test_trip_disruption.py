@@ -545,3 +545,9 @@ def test_an_all_day_entry_for_the_cancelled_flight_is_not_listed_as_affected(led
     flight(ledger, status="cancelled")
     imported(ledger, ("ZZ 101 to Sapporo", "20261110", "20261111"), ("Fly home (ZZ 101 ZZ 45)", "20261110", "20261111"), ("hotel", "20261110T220000", "20261112T110000"))
     assert {item["title"] for item in read(ledger)["unlinked"]} == {"Fly home (ZZ 101 ZZ 45)", "hotel"}
+
+
+def test_only_the_flight_itself_is_left_out_at_its_departure(ledger):
+    flight(ledger, status="cancelled")  # 19:00 in Tokyo.
+    imported(ledger, ("ZZ101便", "20261110T190000", "20261110T210000"), ("Hotel for ZZ 101", "20261110T190000", "20261111T110000"))
+    assert [item["title"] for item in read(ledger)["unlinked"]] == ["Hotel for ZZ 101"]

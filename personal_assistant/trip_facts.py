@@ -45,9 +45,10 @@ def facts(ledger, trip_id):
         if word:
             later = bool(word['at'] and segment.get('observed_at')) and _time(segment['observed_at']) > _time(word['at'])
             # A flight that left, or news about it since, outranks the trip. "scheduled" is only the default.
-            if word['cancelled'] and segment['status'] != 'landed' and not (later and segment['status'] not in {'scheduled', 'unknown'}):
+            status = segment.get('status', 'scheduled')
+            if word['cancelled'] and status != 'landed' and not (later and status not in {'scheduled', 'unknown'}):
                 segment = {**segment, 'status': 'cancelled'}
-            elif not word['cancelled'] and segment['status'] == 'cancelled' and not later:
+            elif not word['cancelled'] and status == 'cancelled' and not later:
                 segment = {**segment, 'status': 'scheduled'}
         segments.append(segment)
     return {**data, 'segments': segments}

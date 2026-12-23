@@ -131,6 +131,19 @@ SCHEMA = {
 from .profile import SCHEMA as PROFILE_SCHEMA
 
 
+def _registered_tool(shown):
+    """The name the gateway sees. A Claude connection shows Hermes's tools as mcp__<name> or mcp__hermes__<name>; a registered name wins."""
+    if isinstance(shown, str) and shown.startswith("mcp__"):
+        try:
+            from tools.registry import registry
+            for name in (shown, shown.removeprefix("mcp__hermes__"), "mcp_" + shown.removeprefix("mcp__"), shown.removeprefix("mcp__")):
+                if registry.get_entry(name):
+                    return name
+        except Exception:
+            pass  # Outside Hermes, or an older one: keep the name as given.
+    return shown
+
+
 def _strip_profile_limits(schema):
     if isinstance(schema, dict):
         schema.pop("maxLength", None)
@@ -384,6 +397,12 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
+        from .booking_follow_through import moves_reminder, reminder_wake, with_wake
+        if moves_reminder(existing, fields):
+            wake = reminder_wake(identity, fields["due_at"])  # Refuses a time without an offset before anything is written.
+            if existing["status"] != "cancelled":  # A reminder of a cancelled booking comes back only when asked for.
+                data.setdefault("status", "pending")
+            return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake)
         return _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
     identity = data.pop("action_id")
     if str(identity).startswith("pa:browser-session:"):  # Every remaining op here mutates the action row.
@@ -421,6 +440,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         missing = [key for key in GOVERNED_PREPARE_KEYS if key not in data]
         if missing:
             raise ValueError("governed action_prepare is missing: " + ", ".join(missing))
+        data["tool_name"] = _registered_tool(data["tool_name"])
         scope = runtime_scope or {}
         store = _authorization_store(profile_root, ledger, runtime_scope)
         envelope = {

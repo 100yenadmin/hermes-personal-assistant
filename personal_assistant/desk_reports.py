@@ -213,7 +213,7 @@ class DeskReports:
             thread_id, message_id = meta.get("thread_id"), meta.get("message_id")
             if not self._first_time(thread_id, message_id):
                 continue
-            mine = threads.get(thread_id, {}).get("rows", [])
+            mine = _rows_of(threads.get(thread_id))
             where = {"thread_id": thread_id, "message_id": message_id}
             reports = report_lines(body)
             if not reports and mine and meta.get("kind") == "result":

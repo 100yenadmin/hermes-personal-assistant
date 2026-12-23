@@ -42,7 +42,7 @@ within the active profile. Pattern-based data filters are not a guarantee.
 **Model and network.** As with any Hermes tool, what the agent reads and writes
 during PA work (pages, mail, calendar items, ledger records, the notes the hooks
 add) goes to your configured model provider as part of the conversation.
-`pre_llm_call` adds short notes to your own turns; these can include owner memory and the titles, dates and ids of saved trips.
+`pre_llm_call` adds short notes to your own turns; these can include owner memory, the titles, dates and ids of saved trips, and the titles and dates of their cancelled entries.
 Opt-in Daily Ops sends selected mail and calendar items to your configured model
 provider. Opt-in conversation delivery sends packet content to the model and
 the verified Telegram chat. Other provider requests are described in the README;
