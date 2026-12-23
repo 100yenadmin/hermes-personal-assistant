@@ -52,7 +52,7 @@ def redate(store, offset, before):
     with sqlite3.connect(store, timeout=30) as db:
         for table in ("sessions", "messages"):
             for _, name, kind, *_ in db.execute(f"PRAGMA table_info({table})").fetchall():
-                if name in ("timestamp", "started_at", "ended_at", "last_active", "updated_at", "created_at") and "REAL" in kind.upper():
+                if name in ("timestamp", "started_at", "ended_at", "last_activity_at", "updated_at", "created_at") and "REAL" in kind.upper():
                     db.execute(f"UPDATE {table} SET {name} = {name} + ? WHERE {name} > 0 AND {name} < ?", (offset, before))
 
 
