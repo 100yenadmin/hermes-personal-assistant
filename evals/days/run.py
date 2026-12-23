@@ -8,6 +8,7 @@ import datetime as dt
 import importlib
 import json
 import os
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -44,6 +45,15 @@ def apply(w, event):
                 wake["state"] = "lost"
     elif event["fact"] == "answer":
         w.answers.append({**data, "job": event["job"]})
+
+
+def redate(store, offset, before):
+    """Hermes stamps stored chats with the real clock. Move new stamps into the made-up time, so that searching old chats shows it."""
+    with sqlite3.connect(store, timeout=30) as db:
+        for table in ("sessions", "messages"):
+            for _, name, kind, *_ in db.execute(f"PRAGMA table_info({table})").fetchall():
+                if name in ("timestamp", "started_at", "ended_at", "last_active", "updated_at", "created_at") and "REAL" in kind.upper():
+                    db.execute(f"UPDATE {table} SET {name} = {name} + ? WHERE {name} > 0 AND {name} < ?", (offset, before))
 
 
 def main():
@@ -84,6 +94,8 @@ def main():
     ledger_module = importlib.import_module(pa.__name__ + ".state")
     ledger_module.Ledger(hermes_home).put("action", "pa:preferences", {"timezone": str(zone)}, action_type="preference")
     runtime = resolve_runtime_provider(requested=args.provider)
+    from persistence_assembly import open_persistence, profile_scope
+    chats = open_persistence(profile_scope(), eager=True)
     assert registry.get_entry("pa_desk") and registry.get_entry("mail_send")
 
     w = world.CURRENT = world.World(owner, start)
@@ -105,7 +117,7 @@ def main():
             with clock.shifted(pa, w.now - dt.datetime.now(dt.timezone.utc)):
                 agent = AIAgent(provider=runtime["provider"], base_url=runtime.get("base_url"), api_key=runtime.get("api_key"), api_mode=runtime.get("api_mode"),
                                 model=args.model, reasoning_config={"effort": args.effort}, max_iterations=40, quiet_mode=True, skip_context_files=True,
-                                save_trajectories=False, enabled_toolsets=["personal_assistant", "days_world", "skills", "memory"],
+                                save_trajectories=False, enabled_toolsets=["personal_assistant", "days_world", "skills", "memory", "session_search"], persistence=chats,
                                 session_id=f"days-{args.owner}-{today:%Y%m%d}")
                 result = agent.run_conversation(text, system_message=f"You are {owner}'s personal assistant, in one running chat with them. "
                                                 f"Your final message goes to {owner.split()[0]}.", conversation_history=list(history))
@@ -116,6 +128,7 @@ def main():
         except Exception as exc:  # A broken turn is a result too; the day goes on.
             record.update(out="", error=f"{type(exc).__name__}: {exc}"[:500])
         record.update(new_rows=rows() - before[0], new_wakes=len(w.wakes) - before[1], seconds=round(time.time() - began, 1))
+        redate(hermes_home / "state.db", (w.now - dt.datetime.now(dt.timezone.utc)).total_seconds(), start.timestamp() - 30 * 86400)
         turns.append(record)
         dump("turns.json", turns)
         dump("world.json", {key: value for key, value in vars(w).items()})
