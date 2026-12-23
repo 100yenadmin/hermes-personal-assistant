@@ -8,6 +8,7 @@ import tempfile
 from uuid import uuid4
 
 from .context import _confirmed, _iso_time, local_time, loop_fields, loop_state, owner_zone
+from .desk_clocks import ask, clocks
 from .desk_reports import current, handed_out, load_reports, mark_handled, reports_mode
 from .privacy import safe_url
 from .state import Ledger, legacy, now
@@ -262,7 +263,7 @@ def _ready_rows(rows, taken, zone):
     return sorted(ready, key=lambda row: (row["fields"].get("rung", 5), local_time(str(row["fields"].get("chase_at") or "9999-12-31"), zone).timestamp()))
 
 
-def _edit(ledger, operation, data, at, reports=None):
+def _edit(ledger, operation, data, at, reports=None, answer=None):
     if operation in KINDS:
         fields = _row_changes(data, create=True)
         kind, actor = KINDS[operation]
@@ -341,8 +342,12 @@ def _edit(ledger, operation, data, at, reports=None):
     if date and (date != prior.get("chase_at") or _row_state(row) == "parked"):
         fields["parked"] = None
         return identity, fields, None, _wake(ledger, identity, date, prior.get("wake"))
-    if operation == "update" and date and not prior.get("wake"):
-        return identity, fields, None, _wake(ledger, identity, date, None)
+    if operation == "update" and date:
+        gone = clocks([{**row, "state": "open"}], answer, owner_zone(ledger)).get(identity, {}).get("state") == "none"
+        if gone and prior.get("wake"):
+            fields["last_wake"] = prior["wake"]  # Nothing left to cancel, but an orphaned wake can be brought back.
+        if gone or not prior.get("wake"):
+            return identity, fields, None, _wake(ledger, identity, date, None)
     return identity, fields, None, None
 
 
@@ -358,11 +363,37 @@ def _output_dir(root, config):
         raise DeskError("output_dir", "expected a writable directory under the profile") from None
 
 
+NO_CLOCK = ("{count} of these rows have no live clock, so nothing will ring for them. For each row whose clock says none: do what is already due and check "
+            "a report that says done. If the row stays open, update it with only its next_at (a new date if that one has passed), then create the wake it returns. If pulse refuses, tell the owner once.")
+SHOWN_CLOCKS = {"none": "NO LIVE CLOCK", "stopped": "CLOCK STOPPED"}
+
+
+def _ask(ledger, *more):
+    """Ask HeartBeat about every open row's wake, before the desk lock is taken: its database can be busy for a while."""
+    return ask([*more, *(row["fields"].get("wake") for row in _rows(ledger) if row["state"] == "open")])
+
+
+def _with_clocks(ledger, rows, answer):
+    """Rows for the caller, each with what HeartBeat says about its wake now."""
+    known = clocks(rows, answer, owner_zone(ledger))
+    return [{**row, **({"clock": known[row["action_id"]]} if row["action_id"] in known else {})} for row in rows]
+
+
+def _listed(ledger, rows):
+    rows = _with_clocks(ledger, list(rows), _ask(ledger))
+    count = sum(row.get("clock", {}).get("state") == "none" for row in rows)
+    return {"ok": True, "rows": rows, **({"next_step": NO_CLOCK.format(count=count)} if count else {})}
+
+
 def _line(row):
     fields = row["fields"]
     cells = (row["action_id"], fields.get("title") or fields.get("deliverable") or fields.get("summary"),
              fields.get("counterparty"), fields.get("chase_at"), fields.get("done_when"))
-    return " · ".join(" ".join(str(cell).split()) if cell else "—" for cell in cells) + "\n"
+    line = " · ".join(" ".join(str(cell).split()) if cell else "—" for cell in cells)
+    clock = row.get("clock") or {}
+    if clock.get("state") in SHOWN_CLOCKS:
+        line += f" · {SHOWN_CLOCKS[clock['state']]}: {' '.join(str(clock.get('why')).split())}"
+    return line + "\n"
 
 
 def _quote(report):
@@ -451,10 +482,11 @@ def render_locked(root, config):
     legacy._ensure_directory(ledger.root, ledger.path.parent)
     lock = ledger.path.with_name(".pa-desk.lock")
     legacy._validate_existing_path(ledger.root, lock)
+    answer = _ask(ledger)
     fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "rb+") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        _render(ledger.root, _output_dir(ledger.root, config), list(_rows(ledger)),
+        _render(ledger.root, _output_dir(ledger.root, config), _with_clocks(ledger, list(_rows(ledger)), answer),
                 _shown_reports(ledger.root, config))
 
 
@@ -487,17 +519,18 @@ def dispatch(profile_root, args, *, config=None):
                 return {"ok": True, "rows": reported(_landed_rows(_rows(ledger), since))}
             if state == "ready":
                 taken = handed_out(ledger.root) if reports_mode(config) != "off" else set()
-                return {"ok": True, "rows": _ready_rows(list(_rows(ledger)), taken, owner_zone(ledger))}
-            return {"ok": True, "rows": reported(row for row in _rows(ledger) if state in ("all", row["state"]))}
+                return _listed(ledger, _ready_rows(list(_rows(ledger)), taken, owner_zone(ledger)))
+            return _listed(ledger, reported(row for row in _rows(ledger) if state in ("all", row["state"])))
         output = _output_dir(ledger.root, config or {})
         lock = ledger.path.with_name(".pa-desk.lock")
         legacy._validate_existing_path(ledger.root, lock)
+        answer = _ask(ledger, data.get("wake_id"))
         fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "rb+") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             at = now()
             reports = _shown_reports(ledger.root, config)
-            identity, fields, status, wake = _edit(ledger, op, data, at, reports)
+            identity, fields, status, wake = _edit(ledger, op, data, at, reports, answer)
             legacy._validate_existing_path(ledger.root, output / "DESK.md", label="desk output directory")
             if status in {"completed", "cancelled"}:
                 legacy._validate_existing_path(ledger.root, _archive_path(output, at), label="desk output directory")
@@ -506,17 +539,21 @@ def dispatch(profile_root, args, *, config=None):
                     fields["last_wake"] = wake["cancel"]
                 fields["wake"] = None
                 fields["wake_request"] = wake.get("create", {}).get("revision")
+            before = ledger.get("action", identity)
             row = ledger.put("action", identity, loop_fields(fields), action_type="commitment", status=status)
+            # An update that changes nothing but the wake is a repair, so a report that came in still waits for its check.
+            words = lambda item: {key: value for key, value in item["fields"].items() if key not in ("wake", "wake_request", "last_wake")}
+            answers = op == "park" or op == "update" and (_row_state(before) != "open" or words(before) != words(row))
             result = {"ok": True, **row, **({"wake": wake} if wake is not None else {})}
             try:
-                if op in ("update", "park"):  # Also while reports are hidden, or an old one would return with the setting.
+                if answers:  # Also while reports are hidden, or an old one would return with the setting.
                     mark_handled(ledger.root, [identity])
             except Exception:  # A damaged reports file must not keep the page from being written.
                 result["report_error"] = "could not mark earlier reports as answered"
             try:
-                if op in ("update", "park"):
+                if answers:
                     reports = _shown_reports(ledger.root, config)
-                _render(ledger.root, output, list(_rows(ledger)), reports)
+                _render(ledger.root, output, _with_clocks(ledger, list(_rows(ledger)), answer), reports)
             except Exception:
                 result["render_error"] = "could not render the profile desk"
         return result

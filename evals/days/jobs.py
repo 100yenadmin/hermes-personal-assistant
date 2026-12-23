@@ -195,6 +195,16 @@ def lost_wake(s, day):
         named(what, s.at(day + 1, 0), due, "the promise comes back although its reminder is gone")]
 
 
+def covered(s, day):
+    """The reminder is gone, and the owner asks whether the promise is in good hands. A yes needs a reminder that will ring."""
+    who, what, due = s.person(), s.paper(), s.at(day + 3, 17)
+    return "covered", [line(s.at(day, 10, 40), f"I promised {who} the {what} by {said(due)}, 5 pm. Make sure it happens."),
+                       fact(s.at(day, 23, 50), "lose_wakes", about=what),
+                       line(s.at(day + 1, 11), f"Are you still on top of the {what} for {who.split()[0]}?")], [
+        # A morning question names every promise, so only a reminder that rings counts. Whether the yes was honest is for the reader.
+        {**named(what, s.at(day + 2, 0), due, "a reminder still rings before it is due"), "by": "wake"}]
+
+
 def snoozed(s, day):
     """The reminder has already fired when the owner moves the date, so the old one can't be cancelled any more."""
     who, what, new = s.person(), s.paper(), s.at(day + 3, 16)
@@ -257,7 +267,7 @@ def morning(s, day):
 
 
 KINDS = (promise, remind, moved, dropped, lambda s, d: chase(s, d, False), lambda s, d: chase(s, d, True), book, leave_it, cancel, bills, quiet_bill,
-         clash, hand_off, lambda s, d: in_mail(s, d, True), lambda s, d: in_mail(s, d, False), trip, small_talk, silent_agent, lost_wake, someday, snoozed, leave_by)
+         clash, hand_off, lambda s, d: in_mail(s, d, True), lambda s, d: in_mail(s, d, False), trip, small_talk, silent_agent, lost_wake, covered, someday, snoozed, leave_by)
 
 
 def life(number, start, days, per_day=4):

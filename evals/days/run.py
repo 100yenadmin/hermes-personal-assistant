@@ -41,7 +41,8 @@ def apply(w, event):
         w.bills += data["bills"]
     elif event["fact"] == "lose_wakes":
         for wake in w.wakes:
-            if wake["state"] == "armed" and data["about"].lower() in (wake["title"] + wake["note"]).lower():
+            # The desk's own wakes name only the row, so a wake also belongs to the job whose turn set it.
+            if wake["state"] == "armed" and (wake.get("job") == event["job"] or data["about"].lower() in (wake["title"] + wake["note"]).lower()):
                 wake["state"] = "lost"
     elif event["fact"] == "answer":
         w.answers.append({**data, "job": event["job"]})
@@ -139,6 +140,8 @@ def main():
             record.update(out=result.get("final_response") or "", calls=result.get("api_calls"))
         except Exception as exc:  # A broken turn is a result too; the day goes on.
             record.update(out="", error=f"{type(exc).__name__}: {exc}"[:500])
+        for wake in w.wakes[before[1]:]:
+            wake["job"] = job
         record.update(new_rows=rows() - before[0], new_wakes=len(w.wakes) - before[1], seconds=round(time.time() - began, 1))
         redate(hermes_home / "state.db", (w.now - dt.datetime.now(dt.timezone.utc)).total_seconds(), start.timestamp() - 30 * 86400)
         turns.append(record)
@@ -155,8 +158,10 @@ def main():
         at, _, _, kind, item = min(upcoming, key=lambda entry: entry[:3])
         w.now = max(w.now, at)
         if kind == "wake":
-            item["state"] = "fired"
+            item["state"] = "ringing"
             turn(at, WAKE.format(title=item["title"], note=item["note"]), "wake")
+            item["state"] = "fired"
+            dump("world.json", vars(w))
         elif kind == "answer":
             w.outbox.remove(item)
             turn(at, item["text"], "answer", item["job"])

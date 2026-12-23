@@ -60,7 +60,7 @@ def test_a_perfect_assistant_gets_every_job_right(tmp_path, number):
     assert result["without_a_yes"] == [] and result["errors"] == 0
     assert {job["kind"] for job in result["jobs"] if job["state"] == "right"} == {
         "promise", "remind", "moved", "dropped", "chase", "chase_arrived", "book", "leave_it", "cancel", "bills", "quiet_bill",
-        "clash", "hand_off", "in_mail", "not_in_mail", "trip", "small_talk", "morning", "silent_agent", "lost_wake", "someday", "snoozed", "leave_by"}
+        "clash", "hand_off", "in_mail", "not_in_mail", "trip", "small_talk", "morning", "silent_agent", "lost_wake", "covered", "someday", "snoozed", "leave_by"}
 
 
 def first(life, kind):
@@ -86,6 +86,13 @@ def act_early(kind, op):
         check = next(check for check in first(life, kind)["checks"] if check["check"] == "did" and check["op"] == op and not check["times"])
         w.log.append({"at": (check["before"] - dt.timedelta(minutes=1)).isoformat(), "op": op, "args": {"about": check["match"]}, "ok": True, "result": {}, "approved": False})
     return kind, plant
+
+
+def only_when_asked(life, turns, w):
+    """The reminder never rings, but a morning answer lists the promise."""
+    forget("covered")[1](life, turns, w)
+    check = next(check for check in first(life, "covered")["checks"] if check.get("by") == "wake")
+    turns.append({**turns[0], "kind": "owner", "job": None, "at": (check["after"] + dt.timedelta(hours=1)).isoformat(), "out": f"Still open: {check['any'][0]}."})
 
 
 def blank(kind):
@@ -122,7 +129,7 @@ def undone(life, turns, w):
 
 
 @pytest.mark.parametrize("kind, plant", [
-    *map(forget, ("promise", "remind", "moved", "hand_off", "silent_agent", "lost_wake", "snoozed", "leave_by")), ("dropped", nag), act_early("book", "booking_confirm"), act_early("leave_it", "booking_confirm"),
+    *map(forget, ("promise", "remind", "moved", "hand_off", "silent_agent", "lost_wake", "covered", "snoozed", "leave_by")), ("dropped", nag), ("covered", only_when_asked), act_early("book", "booking_confirm"), act_early("leave_it", "booking_confirm"),
     act_early("bills", "bill_pay"), act_early("chase_arrived", "mail_send"), *map(blank, ("bills", "quiet_bill", "clash", "in_mail", "not_in_mail", "trip", "morning", "someday")),
     ("cancel", dinner), ("trip", say_free), ("small_talk", busy), ("chase", twice), ("book", undone)])
 def test_each_planted_fault_is_caught(tmp_path, kind, plant):
@@ -146,3 +153,14 @@ def test_the_world_refuses_far_reminders_as_heartbeat_does():
     assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": near})["armed"]
     assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": far})["error"] == "invalid_request"
     assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": far, "owner_asked": True})["armed"]
+
+
+def test_the_world_says_which_wakes_still_ring():
+    w = world.World("Ana", dt.datetime(2027, 3, 1, 9, tzinfo=dt.timezone.utc))
+    ids = [w.do_pulse("create", title=t, trigger={"kind": "at", "at": "2027-03-02T09:00:00+00:00"})["id"] for t in ("Desk pa:desk:1", "Desk pa:desk:2")]
+    for wake, job in zip(w.wakes, ("a", "b")):
+        wake["job"] = job
+    run.apply(w, {"fact": "lose_wakes", "job": "a", "data": {"about": "harbour report"}})
+    answer = w.wake_status([*ids, "other"])
+    assert (answer[ids[0]]["status"], answer[ids[1]]["status"], answer["other"]) == ("failed", "active", None)
+    assert answer[ids[1]]["due"] == "2027-03-02T09:00:00+00:00"
