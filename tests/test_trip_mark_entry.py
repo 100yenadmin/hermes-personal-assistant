@@ -353,7 +353,7 @@ def test_when_the_calendar_agrees_the_flight_stays_off(ledger):
     assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled" and disruption(ledger)["changed_legs"]
 
 
-@pytest.mark.parametrize("title", ["ZZ712便", "KE123편", "Fly to Lakeside", "ICN-CJU", "Korean Air to Jeju", "Flug nach Lakeside"])
+@pytest.mark.parametrize("title", ["ZZ712便", "KE123편", "Fly to Lakeside", "ICN-CJU", "Korean Air to Jeju", "Flug nach Lakeside", "JAL 712", "easyJet 8123", "Seoul → Jeju", "ZZ 712 (hotel transfer included)"])
 @pytest.mark.parametrize("beside", ["Hotel check-in", "Call with Ann", "Taxi for ZZ 712"])
 def test_without_flight_facts_the_flight_is_recognised_by_its_title(tmp_path, title, beside):
     from personal_assistant.trip_watch import departures
@@ -400,3 +400,33 @@ def test_a_dinner_the_calendar_cancelled_is_not_a_disruption(tmp_path):
     assert "cancelled_entries" not in disruption(ledger)
     ledger.put("trip", "lake", {"events": [entry("f", "Flight ZZ 712", at(1), status="CANCELLED"), entry("t", "Tour", at(2))]})
     assert [item["title"] for item in disruption(ledger)["unlinked"]] == ["Tour"]
+
+
+def test_a_flight_that_is_on_outranks_a_cancelled_entry_for_it(ledger):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger)
+    mark(ledger)
+    reissued = ics().replace(b"UID:fly", b"UID:fly-again")
+    import_trip(ledger, "lake", reissued, title="Lake", timezone="UTC")
+    assert flight(ledger)["status"] == "CANCELLED" and stored(ledger, "lake")["segments"][0]["status"] == "scheduled"
+    assert disruption(ledger)["changed_legs"] == [] and "cancelled_entries" not in disruption(ledger)
+    mark(ledger, "fly-again", quote="That one is off too.")
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
+
+
+def test_the_same_number_on_another_day_is_another_flight(ledger):
+    facts(ledger)
+    later = f"{DAY + dt.timedelta(days=5)}T18:00:00+00:00"
+    ledger.put("trip", "lake", {"events": [*ledger.get("trip", "lake")["fields"]["events"], entry("next", "Flight ZZ 712", later)]})
+    mark(ledger, "next", quote="The second one is off.")
+    result = disruption(ledger)
+    assert result["changed_legs"] == [] and [item["start"] for item in result["cancelled_entries"]] == [later]
+
+
+def test_a_remark_in_brackets_does_not_make_a_flight_a_transfer(tmp_path):
+    from personal_assistant.trip_facts import facts as stored
+    ledger = Ledger(tmp_path)
+    ledger.put("trip", "lake", {"events": [entry("f", "Flight ZZ 712 (online check-in opens 24h before)", f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00")]}, title="Lake")
+    facts(ledger)
+    mark(ledger, quote="It is off.")
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"

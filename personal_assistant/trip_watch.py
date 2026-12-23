@@ -291,12 +291,12 @@ def disruption(ledger, trip_id, at=None):
     current = _time(at or now())
     segments = sorted(facts(ledger, trip_id).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
     result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "unlinked": [], "reminders": [], "next_step": ""}
-    from .trips import is_flight, names_flight, still_planned
+    from .trips import is_flight, is_stored_flight, still_planned
     events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []
     # Cancelled entries that no stored flight covers: what the owner called off, or a flight. With flights stored, only another flight counts.
     off = [event for event in events if isinstance(event, dict) and str(event.get("status")).upper() == "CANCELLED" and (event.get("said") or is_flight(event))
            and str(event.get("end") or event.get("start"))[:10] >= str(current.date() - dt.timedelta(days=1))
-           and not any(names_flight(event, segment) for segment in segments) and (not segments or is_flight(event))]
+           and not any(is_stored_flight(event, segment) for segment in segments) and (not segments or is_flight(event))]
     if not segments and not off:
         result["next_step"] = "Flight facts are needed first: use trip_watch_plan action=record_facts. For a cancellation the owner reported, action=mark_entry works without them."
         return result

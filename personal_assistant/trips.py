@@ -264,36 +264,43 @@ def still_planned(events, event):
             and (other.get("rrule") or str(other.get("end") or other.get("start"))[:10] >= day)]
 
 
-_FLIGHT = re.compile(r"(?i:\b(?:flights?|fly|flying|flug|vuelo|vol|air|airlines?|airways)\b)|航空|フライト|항공|비행"
-                     r"|(?<![A-Za-z0-9])(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s*\d{1,4}(?![A-Za-z0-9])|\b[A-Z]{3}\s*(?:-|–|→|>|to)\s*[A-Z]{3}\b")
+_FLIGHT = re.compile(r"(?i:\b(?:flights?|fly|flying|flug|vuelo|vol|air|airlines?|airways|delta|\w+jet)\b)|航空|フライト|항공|비행|→|✈"
+                     r"|(?<![A-Za-z0-9])(?:[A-Z]{2,3}|[A-Z]\d|\d[A-Z])\s*\d{1,4}(?![A-Za-z0-9])|\b[A-Z]{3}\s*(?:-|–|>|to)\s*[A-Z]{3}\b")
 _AROUND_A_FLIGHT = re.compile(r"\b(?:check.?in|taxi|cab|transfer|shuttle|parking|lounge|pick.?up|drop.?off|hotel)\b", re.I)
 
 
+def _around_a_flight(event):
+    """The taxi or the check-in, not the flight itself. A remark in brackets doesn't count."""
+    return bool(_AROUND_A_FLIGHT.search(re.sub(r"\([^)]*\)", "", str(event.get("summary")))))
+
+
 def is_flight(event):
-    """Whether an entry looks like the flight itself, not the taxi or the check-in around it."""
-    title = str(event.get("summary"))
-    return bool(_FLIGHT.search(title)) and not _AROUND_A_FLIGHT.search(title)
-
-
-def names_flight(event, segment):
-    return bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}(?![A-Za-z0-9])", str(event.get("summary")), re.I))
+    return bool(_FLIGHT.search(str(event.get("summary")))) and not _around_a_flight(event)
 
 
 def _near(event, moment):
     return not event.get("all_day") and abs(_start(event) - moment) <= dt.timedelta(minutes=15)
 
 
+def is_stored_flight(event, segment):
+    """Whether an entry is this stored flight: its number, at its departure or all day on that date."""
+    try:
+        leaves = dt.datetime.fromisoformat(segment["scheduled_departure"])
+        number = rf"(?<![A-Za-z0-9]){re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}(?![A-Za-z0-9])"
+        return bool(re.search(number, event["summary"], re.I)) and not _around_a_flight(event) and (
+            event["start"] == leaves.astimezone(ZoneInfo(segment["origin_timezone"])).date().isoformat() if event.get("all_day") else _near(event, leaves))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def saved_word(events, segment):
     """What the saved trip says about a stored flight: cancelled, or confirmed again by the owner. None if it says nothing."""
-    for event in events:
-        try:
-            leaves = dt.datetime.fromisoformat(segment["scheduled_departure"])
-            if (event.get("said") or _cancelled(event)) and names_flight(event, segment) and not _AROUND_A_FLIGHT.search(event["summary"]) and (
-                    _near(event, leaves) or event.get("all_day") and event["start"] == leaves.astimezone(ZoneInfo(segment["origin_timezone"])).date().isoformat()):
-                return {"cancelled": _cancelled(event), "at": (event.get("said") or {}).get("at") or event.get("verified_at")}
-        except (AttributeError, KeyError, TypeError, ValueError):
-            continue
-    return None
+    entries = [event for event in events if is_stored_flight(event, segment)]
+    live = [event for event in entries if not _cancelled(event)]  # One that is on, such as a reissued booking, outranks a cancelled one.
+    entries = [event for event in live if event.get("said")] if live else entries
+    if not entries:
+        return None
+    return {"cancelled": not live, "at": (entries[0].get("said") or {}).get("at") or entries[0].get("verified_at")}
 
 
 def called_off(ledger, trip_id, departure):
