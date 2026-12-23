@@ -191,7 +191,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
                 ledger.put("action", reminder_id, {}, status="cancelled")
                 cancelled_reminders.append(reminder_id)
     trip_item = add_booked_item(ledger, trip_id, item, identity) if item is not None and trip_id else None
-    reminder_ids = []
+    reminder_ids, wakes = [], []
     for n in (range(1, 4) if item is not None else ()):
         reminder_id = f"{identity}:reminder:{n}"
         if n <= len(reminders):
@@ -206,6 +206,14 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
             ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
                        remove=[] if trip_id else ["trip_ref"])
             reminder_ids.append(reminder_id)
+            if not keep and dt.datetime.fromisoformat(reminder["due_at"].replace("Z", "+00:00")) > dt.datetime.now(dt.timezone.utc):
+                wakes.append({
+                    "action": "create", "title": f"Booking reminder {reminder_id}", "reason": "Booking reminder",
+                    # A moved or cancelled reminder keeps its old wake, so the wake checks the stored row first.
+                    "note": (f'Read pa(operation="context", data={{"kind":"action","action_id":"{reminder_id}"}}). Tell the owner only if '
+                             f'its status is pending and its due_at is {reminder["due_at"]}; then set the status to completed with '
+                             "action_upsert. Otherwise stay silent."),
+                    "trigger": {"kind": "at", "at": reminder["due_at"]}, "owner_asked": False})
         else:
             old = ledger.get("action", reminder_id)
             if old and old["status"] not in _HANDLED | {"cancelled"}:
@@ -245,7 +253,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
     result = {
         "trip_item": trip_item, "trip_note": ("no item in this readback" if item is None else
                                              f"added to {trip_id}" if trip_id else "no trip on this action"),
-        "reminders": reminder_ids, "ics_path": ics_path, "calendar_write_allowed": allowed, "calendar_ids": calendar_ids,
+        "reminders": reminder_ids, "wakes": wakes, "ics_path": ics_path, "calendar_write_allowed": allowed, "calendar_ids": calendar_ids,
         "loop_id": loop_id, "expense_id": expense_id,
         "replaced": replaces, "cancelled_reminders": cancelled_reminders,
         "next_step": (
@@ -256,6 +264,9 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
     }
     if item is None:
         result["next_step"] = ""
+    if wakes:
+        result["next_step"] += (" Nothing reminds the owner yet: pass each entry of wakes to pulse. A reminder is set only once its create succeeds; "
+                                "if pulse is missing or refuses, say that the reminder is not set.")
     if tracked:
         result["next_step"] = (result["next_step"] + " The reply is now tracked and chased on the usual ladder.").strip()
     return result

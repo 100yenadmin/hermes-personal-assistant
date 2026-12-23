@@ -282,6 +282,46 @@ def test_reminder_wakes_before_trip_starts(ledger):
     assert wake["wakeAgent"] and f"{ACTION}:reminder:1" in wake["due_action_ids"]
 
 
+def in_days(count):
+    return (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=count)).replace(microsecond=0).isoformat()
+
+
+def coming(*reminders):
+    """The fixture stay, twenty days from now."""
+    return {"item": {**READBACK["item"], "start": in_days(20), "end": in_days(21)}, "reminders": list(reminders)}
+
+
+def test_a_future_reminder_asks_for_its_wake(ledger):
+    """A stored reminder never fires by itself, so the result has to ask for the wake."""
+    prepare(ledger)
+    due = in_days(19)
+    follow = record(ledger, coming({"label": "Too late already", "due_at": in_days(-1)}, {"label": "Leave for hotel", "due_at": due}))["follow_through"]
+    identity = f"{ACTION}:reminder:2"
+    assert follow["reminders"] == [f"{ACTION}:reminder:1", identity]
+    [wake] = follow["wakes"]
+    assert (wake["action"], wake["trigger"], wake["owner_asked"]) == ("create", {"kind": "at", "at": due}, False)
+    assert f'"action_id":"{identity}"' in wake["note"] and f"its due_at is {due}" in wake["note"]
+    assert "pass each entry of wakes to pulse" in follow["next_step"] and "say that the reminder is not set" in follow["next_step"]
+
+    # What the wake's note asks for works, and a second wake or the due check then finds nothing to say.
+    read = lambda: dispatch(ledger.root, {"operation": "context", "data": {"kind": "action", "action_id": identity}})["action"]
+    assert (read()["status"], read()["fields"]["due_at"]) == ("pending", due)
+    dispatch(ledger.root, {"operation": "action_upsert", "data": {"action_id": identity, "status": "completed"}})
+    assert read()["status"] == "completed"
+    assert record(ledger, coming({"label": "Too late already", "due_at": in_days(-1)}, {"label": "Leave for hotel", "due_at": due}))["follow_through"]["wakes"] == []
+
+
+def test_a_moved_reminder_asks_for_a_new_wake_and_a_dropped_one_for_none(ledger):
+    prepare(ledger)
+    first, moved = in_days(18), in_days(19)
+    old = record(ledger, coming({"label": "Leave", "due_at": first}))["follow_through"]["wakes"][0]
+    new = record(ledger, coming({"label": "Leave", "due_at": moved}))["follow_through"]["wakes"][0]
+    stored = ledger.get("action", f"{ACTION}:reminder:1")["fields"]["due_at"]
+    assert f"its due_at is {stored};" in new["note"] and f"its due_at is {stored};" not in old["note"]  # The old wake stays silent.
+    dropped = record(ledger, coming())["follow_through"]
+    assert dropped["wakes"] == [] and "pulse" not in dropped["next_step"]
+
+
 def test_without_follow_through_preserves_result_contract(ledger):
     prepare(ledger, governed=False)
     result = dispatch(ledger.root, {"operation": "action_result", "data": {
