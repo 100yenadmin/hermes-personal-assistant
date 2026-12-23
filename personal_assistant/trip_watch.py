@@ -270,8 +270,8 @@ def offer_hint(ledger, trip_id, at=None):
     if _plan_row(ledger, trip_id):
         return None
     return {"offer_trip_watch": True, "skill": "personal-assistant:trip-concierge",
-            "question": "Want a check-in reminder, an arrival-planning wake, and a short-lived flight/weather watch?",
-            "then": "On yes call pa trip_watch_plan with trip_id; on no record trip_offer offer_type=trip_watch outcome=declined."}
+            "question": "Shall I remind you when check-in opens, plan your arrival with you just before you fly, and watch the flight and the weather until shortly after you land?",
+            "then": "On yes call pa trip_watch_plan with trip_id and arm [check_in_window, arrival_logistics, watch]; on no record trip_offer offer_type=trip_watch outcome=declined."}
 
 
 def read_status(ledger, trip_id, at=None):
@@ -279,14 +279,26 @@ def read_status(ledger, trip_id, at=None):
     return status(ledger, trip_id, at, unplanned_ok=True)
 
 
+def _entry_time(value, zone):
+    """A stored start or end. A date alone means midnight; a time without an offset is local."""
+    parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.utcoffset() is not None else parsed.replace(tzinfo=zone)
+
+
 def disruption(ledger, trip_id, at=None):
     """Read changed flight legs and their booking consequences without updating the plan."""
     from .trip_facts import facts
     current = _time(at or now())
     segments = sorted(facts(ledger, trip_id).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
-    result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "reminders": [], "next_step": ""}
-    if not segments:
-        result["next_step"] = "Flight facts are needed first: use trip_watch_plan action=record_facts."
+    result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "unlinked": [], "reminders": [], "next_step": ""}
+    from .trips import is_flight, is_stored_flight, names_several, still_planned
+    events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []
+    # Cancelled entries that no stored flight covers: what the owner called off, or a flight. With flights stored, only another flight counts.
+    off = [event for event in events if isinstance(event, dict) and str(event.get("status")).upper() == "CANCELLED" and (event.get("said") or is_flight(event))
+           and str(event.get("end") or event.get("start"))[:10] >= str(current.date() - dt.timedelta(days=1))
+           and not any(is_stored_flight(event, segment) for segment in segments) and (not segments or is_flight(event))]
+    if not segments and not off:
+        result["next_step"] = "Flight facts are needed first: use trip_watch_plan action=record_facts. For a cancellation the owner reported, action=mark_entry works without them."
         return result
     prior = _plan_row(ledger, trip_id)
     saved = json.loads(prior["payload_json"]).get("inputs", {}) if prior else {}
@@ -294,7 +306,6 @@ def disruption(ledger, trip_id, at=None):
     baseline = {entry[0]: times for entry, times in zip(signature or [], schedule or [])
                 if isinstance(entry, list) and len(entry) == 4 and isinstance(times, list) and len(times) == 2}
     baseline_routes = {entry[0]: entry[2:] for entry in signature if isinstance(entry, list) and len(entry) == 4}
-    events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events", [])
     for index, segment in enumerate(segments):
         departure = _time(segment["scheduled_departure"])
         if (segment["status"] == "landed"
@@ -308,6 +319,11 @@ def disruption(ledger, trip_id, at=None):
         shift = max(abs((_time(value) - _time(before)).total_seconds()) for value, before in
                     zip((segment["scheduled_departure"], arrival), old)) if old else 0
         window_start = min(departure, _time(old[0])) if old else departure
+        zone = ZoneInfo(segment["destination_timezone"])
+        planned_arrival = _time(old[1] if old else arrival)
+        landing_day = _time(segment.get("estimated_arrival") or arrival).astimezone(zone).date()
+        number = re.compile(rf"\b{re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}\b", re.I)
+        departures = [departure, *([_time(old[0])] if old else []), _time(segment.get("estimated_departure") or segment["scheduled_departure"])]
         if segment["status"] in {"cancelled", "diverted"}:
             reason, detail = segment["status"], {}
         elif delay is not None and delay >= 45 or segment["status"] == "delayed" and delay is None:
@@ -336,27 +352,55 @@ def disruption(ledger, trip_id, at=None):
             window_end = live_departures[1] if len(live_departures) > 1 else None
         result["changed_legs"].append({**leg, "reason": reason, **detail})
         for item in events:
-            if not item.get("booking_action_id") or not item.get("start"):
+            if not item.get("start"):
                 continue
-            start = _time(item["start"])
-            if start <= window_start or window_end is not None and start >= window_end:
+            linked = item.get("booking_action_id")
+            start = _entry_time(item["start"], zone)
+            own_flight = item.get("all_day") and is_stored_flight(item, segment) and not names_several(item) or number.search(
+                item.get("summary") or "") and any(abs(start - known) <= dt.timedelta(minutes=15) for known in departures)
+            if own_flight or (not linked or item.get("said")) and str(item.get("status")).upper() == "CANCELLED":
                 continue
+            first_day = start.astimezone(zone).date()
+            end = _entry_time(item["end"], zone) if item.get("end") else start + dt.timedelta(days=bool(item.get("all_day")))
+            # A hotel's check-in time, or midnight for an all-day stay, can come before an evening flight leaves.
+            underway = start <= window_start
+            if underway and end <= planned_arrival:
+                continue
+            if window_end is not None and start >= window_end:
+                continue
+            stay = underway or item.get("all_day")
             feasibility = None
             affected_reason = "after_" + reason + "_leg"
-            if connection_at_risk and start >= next_departure:
+            if connection_at_risk and (stay or start >= next_departure):
                 affected_reason = "after_missed_connection"
             elif reason in {"delayed", "rescheduled"}:
-                feasibility = trip_math.feasibility(arrival, item["start"], segment["destination_timezone"],
+                if stay:
+                    # Landing later the same day does not break a stay; landing on a later day loses its first days.
+                    if landing_day <= planned_arrival.astimezone(zone).date() or first_day > landing_day:
+                        continue
+                    affected_reason = "unreachable"
+                feasibility = None if stay else trip_math.feasibility(arrival, start.isoformat(), segment["destination_timezone"],
                                                     estimated=segment.get("estimated_arrival"))
-                if not feasibility["reachable"]:
+                if stay:
+                    pass
+                elif not feasibility["reachable"]:
                     affected_reason = "unreachable"
                 elif feasibility["slack_minutes"] < feasibility["buffer_minutes"] + 30:
                     affected_reason = "tight"
                 else:
                     continue
-            result["affected"].append({"booking_action_id": item["booking_action_id"], "title": item.get("summary", ""),
+            result["affected" if linked else "unlinked"].append({
+                **({"booking_action_id": linked} if linked else {"missing_from_latest_import": True} if item.get("source_missing") else {}), "title": item.get("summary", ""),
                 **{k: item.get(k) for k in ("start", "end", "timezone", "location")},
                 "leg": segment["segment_id"], "reason": affected_reason, "feasibility": feasibility})
+    if off:
+        result["cancelled_entries"] = [{key: event.get(key) for key in ("summary", "start", "end")} for event in off]
+        listed = {(item["title"], item["start"]) for item in result["affected"] + result["unlinked"]}
+        for item in still_planned(events, min(off, key=lambda event: str(event.get("start")))):
+            linked = item.pop("booking_action_id", None)
+            if (item["summary"], item["start"]) not in listed:
+                result["affected" if linked else "unlinked"].append({
+                    **({"booking_action_id": linked} if linked else {}), "title": item.pop("summary"), **item, "reason": "after_cancelled_entry"})
     affected_ids = {item["booking_action_id"] for item in result["affected"]}
     for row in ledger.list("action") if affected_ids else []:
         fields = row["fields"]
@@ -370,6 +414,14 @@ def disruption(ledger, trip_id, at=None):
             "affected booking (keep, move or cancel, with its cancellation deadline) and the cost and time difference the "
             "provider pages show. Change nothing until the owner picks one option; then prepare each change as its own "
             "exact action and record each confirmed readback with action_result follow_through.")
+    if off:
+        result["next_step"] += (" The entries in cancelled_entries are off. Name every entry listed here that depends on one of them, "
+                                "and say what can be kept, moved or cancelled. Change nothing until the owner picks.")
+        result["next_step"] = result["next_step"].strip()
+    if result["unlinked"]:
+        result["next_step"] += (
+            " unlinked lists trip entries PA did not book, such as an imported hotel stay. Name each one to the owner and "
+            "say what every option does to it. Unless the same entry is also in affected, PA has no cancellation deadline for it, so say that it is unknown.")
     return result
 
 
@@ -396,13 +448,16 @@ def _timing(ledger, trip_id, payload, facts, current):
     first, last = _journey(facts, current)
     departure, origin = first.get("scheduled_departure", inputs.get("departure_at")), first.get("origin_timezone", inputs.get("origin_timezone"))
     arrival, destination = last.get("scheduled_arrival", inputs.get("arrival_at")), last.get("destination_timezone", inputs.get("arrival_timezone"))
+    from .trips import called_off
+    if first.get("status") == "cancelled" or not first and departure and called_off(ledger, trip_id, departure):
+        departure = None  # A flight that is off has no time to leave for it.
     transfer = _transfer(inputs, first)
     airport = trip_math.at_airport_by(departure, inputs["airport_lead_minutes"], origin, estimated=first.get("estimated_departure"),
                                severity=trip_math.recent_severity(observer.get("weather", {}), current),
                                included_minutes=inputs.get("weather_included_minutes", 0)) if departure and origin and "airport_lead_minutes" in inputs else None
     leave = trip_math.leave_by(departure, inputs["airport_lead_minutes"], origin, transfer,
         estimated=first.get("estimated_departure"), severity=airport["severity"], included_minutes=inputs.get("weather_included_minutes", 0)) if airport and transfer is not None else None
-    moments = _moments(payload)
+    moments = [m for m in _moments(payload) if departure or m["key"] not in {"leave_by", "at_airport_by"}]
     for moment in moments:
         if moment["key"] == "first_commitment" and arrival:
             moment["feasibility"] = trip_math.feasibility(arrival, moment["at"], destination or str(_time(arrival).tzinfo),
@@ -426,6 +481,7 @@ def _journey(facts, current):
 def departures(ledger, at=None):
     """Read-only airport departures for Daily Ops, with the same leave-by that status() computes."""
     from .trip_facts import facts as flight_facts
+    from .trips import called_off
     current = _time(at or now())
     with ledger.connect() as conn:
         if not conn.execute("select 1 from sqlite_master where type='table' and name='pa_events'").fetchone():
@@ -436,7 +492,7 @@ def departures(ledger, at=None):
         trip_id, payload = row["source_id"], json.loads(row["payload_json"])
         inputs, flight = payload["inputs"], flight_facts(ledger, row["source_id"])
         first, _ = _journey(flight, current)
-        if first.get("status") == "cancelled":
+        if first.get("status") == "cancelled" or not first and called_off(ledger, trip_id, inputs["departure_at"]):
             continue  # No live leg: nothing to leave for.
         legacy = payload.get("derivation", 0) <= 3
         airport = next((m["at"] for m in payload["moments"] if m["key"] == ("leave_by" if legacy else "at_airport_by")), None)
@@ -509,7 +565,8 @@ def record_wake(ledger, trip_id, moment, wake_id, armed=True, expires_at=None, s
         if moment == "watch":
             i = event["payload"]["inputs"]
             current_facts = status(ledger, trip_id)["facts"]
-            flight = current_facts.get("segments", [])
+            # The observer reads the stored flights as they are, so its baseline must not carry a mark from the trip.
+            flight = (ledger.get("action", "pa:trip-facts:" + trip_id) or {}).get("fields", {}).get("segments", [])
             planned_ids = {pair[0] for pair in (i.get("facts_signature") or [])}
             watch_key = "pa:observe-watch:" + _watch_id(trip_id)
             if current_facts.get("digest") == i.get("facts_digest"):
@@ -918,6 +975,7 @@ def snapshot_settings(ledger, settings):
 def dispatch(ledger, data):
     from .entry import _call_with_supported_data
     from .trip_facts import OPTIONAL, SCHEDULE, record_facts
+    from .trips import mark_entry
     if "action" not in data and any(k in data for k in ("wake_id", "segments", "wakes")):
         raise ValueError("wake_id requires action record_wake or record_cancel; segments/wakes require action")
     action = data.pop("action", "plan")
@@ -933,7 +991,7 @@ def dispatch(ledger, data):
             data["segments"] = json.loads(data["segments"])
         if isinstance(data.get("segments"), dict):
             data["segments"] = [data["segments"]]
-    actions = {"plan": plan, "record_wake": record_wake, "record_cancel": record_cancel, "record_skip": record_skip, "verify": verify, "record_facts": record_facts, "status": read_status, "disruption": disruption}
+    actions = {"plan": plan, "record_wake": record_wake, "record_cancel": record_cancel, "record_skip": record_skip, "verify": verify, "record_facts": record_facts, "status": read_status, "disruption": disruption, "mark_entry": mark_entry}
     if action not in actions:
         raise ValueError("unknown trip watch action")
     result = _call_with_supported_data(actions[action], ledger, data=data)

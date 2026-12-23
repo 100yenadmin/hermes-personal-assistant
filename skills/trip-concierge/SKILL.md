@@ -1,6 +1,6 @@
 ---
 name: trip-concierge
-description: Offer a trip watch after importing a trip or recording flight facts, and one arrival plan before a flight, with user-approved pulse wakes; also when HeartBeat hands back a trip watch report.
+description: Offer a trip watch after importing a trip or recording flight facts, and one arrival plan before a flight, with user-approved pulse wakes; also when the owner says a flight, hotel or plan of a saved trip is cancelled, or HeartBeat hands back a trip watch report.
 metadata:
   openclaw:
     skillKey: trip-concierge
@@ -16,7 +16,7 @@ Read `reporting.md` in `../personal-assistant/references/` (relative to this ski
 ## When to arm
 
 Once per trip, after setup, after importing a trip or recording flight facts (`next_step.offer_trip_watch`), or when a flight is known, ask:
-"Want a check-in reminder, an arrival-planning wake, and a short-lived flight/weather watch?"
+"Shall I remind you when check-in opens, plan your arrival with you just before you fly, and watch the flight and the weather until shortly after you land?"
 Arming works only in a messaging chat, such as a Telegram DM.
 On Desktop or TUI, say you will set it up from their phone chat.
 On no, record `trip_offer offer_type=trip_watch outcome=declined`.
@@ -128,6 +128,10 @@ call `pa trip_watch_plan action=disruption trip_id=…` before offering; follow 
 orchestrator's "Changed or cancelled leg" packet. Never change anything before
 the owner picks an option. For weather_leave_early, give the new timing and why; for trip_change,
 say what changed and whether to update plans; for watch_attention, explain the trouble.
+When the owner says that a flight, hotel or plan of a saved trip is cancelled, save it in the same turn, before you answer:
+`pa trip_watch_plan action=mark_entry` with trip_id, `entry` (such as the flight number), `mark: cancelled` and `quote` (their words).
+Otherwise the next chat plans around it. Only for what the owner states as a fact: not a worry, a question, or a request to cancel something. `mark: confirmed` undoes it. It changes only the saved trip, never a booking.
+A new time or flight is not a mark: import the new itinerary or record the new facts.
 The arrival offer flow below is for the arrival_logistics wake.
 When `leave_by` is null, say "Be at the airport by HH:MM" and ask ONCE how long the trip from where they're staying to the airport takes; replan with `airport_transfer_minutes`. Never call the at-airport time a leave time.
 

@@ -141,7 +141,9 @@ def test_confirmed_bookkeeping_through_dispatch(ledger, governed):
     assert "ATTENDEE" not in parsed[0] and not parsed[0].walk("VALARM")
     assert not (path.parent / "Trip.ics").exists()
     assert follow["calendar_write_allowed"] is False
-    assert follow["next_step"] == "Calendar write is not granted: give the owner the ICS file and say the booking is not on their calendar yet."
+    assert "say the booking is not on their calendar yet and offer the calendar file" in follow["next_step"]
+    assert "MEDIA:<ics_path>; only where files can't be sent, such as a terminal, give the path instead" in follow["next_step"]
+    assert "never offer or send it in a group" in follow["next_step"]
 
 
 @pytest.mark.parametrize("governed", [True, False])
@@ -280,6 +282,87 @@ def test_reminder_wakes_before_trip_starts(ledger):
     wake = cron_precheck(ledger, "due_source_check", enabled=True,
                          moment=dt.datetime.fromisoformat("2026-11-10T08:00:00+00:00"))
     assert wake["wakeAgent"] and f"{ACTION}:reminder:1" in wake["due_action_ids"]
+
+
+def in_days(count):
+    return (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=count)).replace(microsecond=0).isoformat()
+
+
+def coming(*reminders):
+    """The fixture stay, twenty days from now."""
+    return {"item": {**READBACK["item"], "start": in_days(20), "end": in_days(21)}, "reminders": list(reminders)}
+
+
+def test_a_future_reminder_asks_for_its_wake(ledger):
+    """A stored reminder never fires by itself, so the result has to ask for the wake."""
+    prepare(ledger)
+    due = in_days(19)
+    follow = record(ledger, coming({"label": "Too late already", "due_at": in_days(-1)}, {"label": "Leave for hotel", "due_at": due}))["follow_through"]
+    identity = f"{ACTION}:reminder:2"
+    assert follow["reminders"] == [f"{ACTION}:reminder:1", identity]
+    [wake] = follow["wakes"]
+    assert (wake["action"], wake["trigger"], wake["owner_asked"]) == ("create", {"kind": "at", "at": due}, True)
+    assert f'"action_id":"{identity}"' in wake["note"] and f"its due_at is {due}" in wake["note"]
+    assert "pass each entry of wakes to pulse" in follow["next_step"] and "armed: true" in follow["next_step"] and "say that the reminder is not set" in follow["next_step"]
+
+    assert "say so if it is over 15 minutes late" in wake["note"] and "status to dismissed" in wake["note"] and "Otherwise change nothing" in wake["note"]
+
+    # What the note asks for works, and a second wake then finds nothing to say.
+    read = lambda: dispatch(ledger.root, {"operation": "context", "data": {"kind": "action", "action_id": identity}})["action"]
+    assert (read()["status"], read()["fields"]["due_at"]) == ("pending", due)
+    dispatch(ledger.root, {"operation": "action_upsert", "data": {"action_id": identity, "status": "dismissed"}})
+    assert read()["status"] == "dismissed"
+    assert record(ledger, coming({"label": "Too late already", "due_at": in_days(-1)}, {"label": "Leave for hotel", "due_at": due}))["follow_through"]["wakes"] == []
+
+
+def accept_due_check(ledger):
+    preferences(ledger, {"timezone": "UTC"})
+    upsert_automation_rule(ledger, "due_source_check", {
+        "kind": "due_source_check", "accepted": True, "timezone": "UTC",
+        "destination": "fixture-owner", "destination_verified": True})
+
+
+def test_an_accepted_due_check_does_not_replace_the_wake(ledger):
+    """The rule is saved before its job exists, and a job can be paused or removed."""
+    accept_due_check(ledger)
+    prepare(ledger)
+    assert len(record(ledger, coming({"label": "Leave", "due_at": in_days(19)}))["follow_through"]["wakes"]) == 1
+
+
+def test_a_told_reminder_leaves_the_next_actions(ledger):
+    prepare(ledger)
+    record(ledger, coming({"label": "Leave", "due_at": in_days(19)}))
+    identity = f"{ACTION}:reminder:1"
+    listed = lambda: json.dumps(dispatch(ledger.root, {"operation": "next_action", "data": {}}))
+    assert identity in listed()
+    dispatch(ledger.root, {"operation": "action_upsert", "data": {"action_id": identity, "status": "dismissed"}})
+    assert identity not in listed()
+
+
+@pytest.mark.parametrize("status", ["dismissed", "completed"])
+def test_a_told_reminder_is_not_told_again_by_a_later_due_check(ledger, status):
+    prepare(ledger)
+    record(ledger)
+    ledger.put("action", f"{ACTION}:reminder:1", {}, status=status)
+    accept_due_check(ledger)
+    due = cron_precheck(ledger, "due_source_check", enabled=True, moment=dt.datetime.fromisoformat("2026-11-10T08:00:00+00:00"))
+    assert f"{ACTION}:reminder:1" not in due.get("due_action_ids", [])
+
+
+def test_an_ungoverned_booking_asks_for_the_same_wake(ledger):
+    prepare(ledger, governed=False)
+    assert len(record(ledger, coming({"label": "Leave", "due_at": in_days(19)}))["follow_through"]["wakes"]) == 1
+
+
+def test_a_moved_reminder_asks_for_a_new_wake_and_a_dropped_one_for_none(ledger):
+    prepare(ledger)
+    first, moved = in_days(18), in_days(19)
+    old = record(ledger, coming({"label": "Leave", "due_at": first}))["follow_through"]["wakes"][0]
+    new = record(ledger, coming({"label": "Leave", "due_at": moved}))["follow_through"]["wakes"][0]
+    stored = ledger.get("action", f"{ACTION}:reminder:1")["fields"]["due_at"]
+    assert f"its due_at is {stored}," in new["note"] and f"its due_at is {stored}," not in old["note"]  # The old wake stays silent.
+    dropped = record(ledger, coming())["follow_through"]
+    assert dropped["wakes"] == [] and "pulse" not in dropped["next_step"]
 
 
 def test_without_follow_through_preserves_result_contract(ledger):

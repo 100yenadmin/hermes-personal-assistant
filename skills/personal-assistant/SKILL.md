@@ -89,6 +89,7 @@ Read profile and owner data with PA's tools and avoid reading profile files thro
 
 `trip_watch_plan` plans trip check-ins and records agent-created pulse wake receipts.
 `trip_offer` checks and records offer outcomes; load `personal-assistant:trip-concierge`.
+When the owner says a flight, hotel or plan of a saved trip is cancelled, save it first with `trip_watch_plan action=mark_entry`; that skill has the details.
 When HeartBeat hands back a held report whose title starts with `Trip "`, in an
 owner turn or its "Report back" wake, load `personal-assistant:trip-concierge` and
 follow it for that trip before replying.
@@ -199,7 +200,7 @@ With a confirmed readback, pass `follow_through` with its own item values and re
 `follow_through.replaces` names the booking action this readback moves or cancels.
 Include `follow_through.expense` with amount (decimal string), currency and category only when the provider states the total charged or due; never an estimate, per-person price or range. Record refunds as `kind: refund`. Never record card or account details.
 For forwarded receipts, first `pa expense` with `action: list` and `trip_id`; if PA already recorded that booking's expense, do not record it again. Otherwise use `action: record` with `expense: {amount, currency, category, date, evidence_ref}`, where `evidence_ref` is unique to that receipt (the forwarded message id or attachment name, or the merchant plus receipt number; never a generic subject or a bare number), and optional `trip_id`/`source_action_id`. Use `action: void` with `expense_id` and `reason` to void, `action: list` (optional `include_void: true`) to inspect, and `action: export` with `trip_id` for private CSV/Markdown summaries per currency; a receipt matched to a card line counts once.
-Do the returned `next_step`. Report exactly what is on the itinerary, which reminders are set, and whether the booking is on the calendar or only in the ICS file. After a verified vendor request or any sent message awaiting a reply, pass `follow_through.loop` with the counterparty and our next step, without a separate `action_upsert` loop, and report that the reply is now chased. A nudge or any other step on an existing loop never gets its own `follow_through.loop`: record it as a chase on that loop.
+Do the returned `next_step`. Report exactly what is on the itinerary, which reminders `pulse` has armed, and whether the booking is on the calendar or only in the ICS file. After a verified vendor request or any sent message awaiting a reply, pass `follow_through.loop` with the counterparty and our next step, without a separate `action_upsert` loop, and report that the reply is now chased. A nudge or any other step on an existing loop never gets its own `follow_through.loop`: record it as a chase on that loop.
 
 A changed price, recipient, item, itinerary, terms, tool argument, semantic
 target, action revision, or workflow revision requires a newly prepared and

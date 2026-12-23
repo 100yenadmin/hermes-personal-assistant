@@ -968,3 +968,16 @@ def test_itinerary_from_an_earlier_plan_is_not_reused_for_a_new_plan(profile):
     assert row["planned_facts_digest"] == second["inputs"]["facts_digest"] and "planned_itinerary" not in row
     output = run(profile, args=("trip", watch_id))
     assert output["fire"] and "offer_type=trip_change" in output["message"]
+
+
+def test_a_flight_marked_cancelled_on_the_trip_does_not_look_like_a_change_after_a_replan(profile):
+    from personal_assistant.trips import mark_entry
+    original = {**get(profile, "pa:trip-facts:synthetic")["segments"][0]}
+    trip = "marked"
+    profile.put("trip", trip, {"events": [{"uid": "f", "summary": "Flight ZZ 123", "start": original["scheduled_departure"], "timezone": "UTC", "status": "CONFIRMED"}]})
+    replacement = {**original, "number": "718", "scheduled_departure": shift(original["scheduled_departure"], 60), "scheduled_arrival": shift(original["scheduled_arrival"], 60)}
+    record_facts(profile, trip, [original], "user")
+    mark_entry(profile, trip, "ZZ 123", "cancelled", "ZZ 123 is off.")
+    _, watch_id = arm_facts_watch(profile, trip, replacement)
+    output = run(profile, args=("trip", watch_id))
+    assert "Trip facts changed" not in output["message"]

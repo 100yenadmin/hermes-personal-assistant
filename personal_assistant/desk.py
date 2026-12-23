@@ -37,7 +37,8 @@ SCHEMA = {
     "description": "Track one promise, ask, wait or task per row. See personal-assistant references/desk.md for gates and HeartBeat wakes.",
     "parameters": {"type": "object", "required": ["operation"], "properties": {
         "operation": {"type": "string", "enum": [*KINDS, "update", "deliver", "park", "list", "wake_receipt"]},
-        "data": {"type": "object", "properties": {
+        "data": {"type": "object", "description": (
+            "A new row (owe, ask, wait, task) needs recipient, deliverable, trigger, next_at, done_when and proof_kind."), "properties": {
             **{name: {"type": "string"} for name in (
                 "action_id", "title", "recipient", "deliverable", "done_when", "project",
                 "source_ref", "reason", "wake_id",
@@ -258,7 +259,7 @@ def _ready_rows(rows, taken, zone):
     ready = [row for row in rows if row["state"] == "open" and not row["needs_triage"]
              and row["fields"]["loop_kind"] == "task" and row["action_id"] not in taken
              and unfinished.isdisjoint(_blockers(row))]
-    return sorted(ready, key=lambda row: (row["fields"].get("rung", 5), local_time(str(row["fields"].get("chase_at") or "9999-12-31"), zone)))
+    return sorted(ready, key=lambda row: (row["fields"].get("rung", 5), local_time(str(row["fields"].get("chase_at") or "9999-12-31"), zone).timestamp()))
 
 
 def _edit(ledger, operation, data, at, reports=None):
@@ -300,6 +301,17 @@ def _edit(ledger, operation, data, at, reports=None):
             raise DeskError("revision", "expected the row's current wake request")
         return identity, {"wake": _text(data, "wake_id"), "wake_request": None}, None, None
 
+    if operation == "update":
+        # Answering ok to a field that changes nothing lets the caller tell the owner that a row is closed.
+        for field in data:
+            if field not in {"action_id", "reason", "state", *ROW_FIELDS}:
+                raise DeskError(field, "update does not take this field, so leave it out; to close a row, use deliver with proof, or park with a reason and state dropped")
+        # A copied "open" is true of an open row, and a new date opens a parked one.
+        if "state" in data and not (data["state"] == "open" and (_row_state(row) == "open" or "next_at" in data)):
+            if data["state"] not in PARK_STATES or not data.keys() <= {"action_id", "state", "reason"}:
+                raise DeskError("state", "to change other fields, leave state out; a new next_at opens a parked row. To close a row, use "
+                                "deliver with proof, or park with a reason and state optional or dropped")
+            operation = "park"
     if operation == "park":
         reason = _text(data, "reason")
         if "state" in data:
@@ -497,8 +509,12 @@ def dispatch(profile_root, args, *, config=None):
             row = ledger.put("action", identity, loop_fields(fields), action_type="commitment", status=status)
             result = {"ok": True, **row, **({"wake": wake} if wake is not None else {})}
             try:
-                if reports.get(identity) and op in ("update", "park"):
+                if op in ("update", "park"):  # Also while reports are hidden, or an old one would return with the setting.
                     mark_handled(ledger.root, [identity])
+            except Exception:  # A damaged reports file must not keep the page from being written.
+                result["report_error"] = "could not mark earlier reports as answered"
+            try:
+                if op in ("update", "park"):
                     reports = _shown_reports(ledger.root, config)
                 _render(ledger.root, output, list(_rows(ledger)), reports)
             except Exception:

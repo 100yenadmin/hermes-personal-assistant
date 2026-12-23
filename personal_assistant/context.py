@@ -507,7 +507,7 @@ def next_actions(ledger, data: dict[str, Any] | None = None,
         elif kanban.get("status") in _KANBAN_DONE:
             excluded_completed += 1
             continue
-        elif not task_id and status in {"completed", "confirmed", "failed", "cancelled", "verified", "reconciled"}:
+        elif not task_id and status in {"completed", "confirmed", "failed", "cancelled", "dismissed", "verified", "reconciled"}:
             excluded_terminal_unlinked += 1
             continue
         radar = radar_item(action, today)
