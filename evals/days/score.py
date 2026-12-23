@@ -19,6 +19,7 @@ def said(turn):
 
 
 def has(text, wanted):
+    text = re.sub(r"(?<=\d)(?=[ap]\.?m\b)", " ", text, flags=re.I)  # "7:30pm" is 7:30 too.
     return any(re.search(rf"(?<![\w]){re.escape(option)}(?![\w])", text, re.I) for option in wanted.split("|"))
 
 
