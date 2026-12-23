@@ -529,3 +529,13 @@ def test_no_imported_entries_changes_nothing_in_the_instructions(ledger):
     booking(ledger, "dinner", "2026-11-10T13:00:00Z")
     result = read(ledger)
     assert result["unlinked"] == [] and result["next_step"] == NEXT_STEP
+
+
+@pytest.mark.parametrize("hour", ["09", "11"])
+def test_a_moved_flight_then_cancelled_does_not_list_its_own_old_entry(ledger, hour):
+    """The calendar can still show the time from before the airline moved it."""
+    flight(ledger)
+    trip_watch.plan(ledger, TRIP, at=AT)
+    flight(ledger, scheduled_departure=f"2026-11-10T{hour}:00:00Z", status="cancelled")
+    imported(ledger, ("ZZ 101 to Sapporo", "20261110T190000", "20261110T210000"), ("hotel", "20261110T220000", "20261112T110000"))
+    assert [item["title"] for item in read(ledger)["unlinked"]] == ["hotel"]

@@ -478,3 +478,22 @@ def test_a_flight_the_calendar_no_longer_lists_is_not_thereby_cancelled(ledger):
     facts(ledger)
     import_trip(ledger, "lake", ics(number="ZZ 999").replace(b"UID:fly", b"UID:else"), title="Lake", timezone="UTC")
     assert flight(ledger)["source_missing"] and stored(ledger, "lake")["segments"][0]["status"] == "scheduled"
+
+
+def test_an_entry_with_listed_dates_is_not_marked_as_a_whole(ledger):
+    ledger.put("trip", "lake", {"events": [entry("d", "Breakfast tour", f"{DAY}T08:00:00+00:00", rdate=[{"value": "20300101T080000Z", "params": {}}])]}, title="Lake")
+    with pytest.raises(ValueError, match="this entry repeats"):
+        mark(ledger, "Breakfast tour")
+
+
+@pytest.mark.parametrize("which", ["whole-day", "timed"])
+def test_an_all_day_copy_of_a_flight_is_marked_with_it(ledger, which):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger)
+    day = str(DAY + dt.timedelta(days=2))
+    ledger.put("trip", "lake", {"events": [entry("timed", "Flight ZZ 712", f"{day}T18:00:00+00:00"), entry("whole-day", "Flight ZZ0712", day, all_day=True),
+                                           entry("next-day", "Flight ZZ 712", str(DAY + dt.timedelta(days=3)), all_day=True)]})
+    mark(ledger, which)
+    status = {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]}
+    assert status == {"timed": "CANCELLED", "whole-day": "CANCELLED", "next-day": "CONFIRMED"}
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
