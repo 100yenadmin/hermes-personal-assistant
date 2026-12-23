@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--provider", default="claude-subscription-directsdk-experimental")
     args = parser.parse_args()
     case = cases.CASES[args.case]
+    args.out = args.out.resolve()  # The run changes folders later.
     args.out.mkdir(parents=True, exist_ok=False)
     hermes_home = throwaway(args.home)
     home, here = args.home.resolve(), Path(__file__).resolve().parent
