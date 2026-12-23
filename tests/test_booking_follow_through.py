@@ -141,7 +141,8 @@ def test_confirmed_bookkeeping_through_dispatch(ledger, governed):
     assert "ATTENDEE" not in parsed[0] and not parsed[0].walk("VALARM")
     assert not (path.parent / "Trip.ics").exists()
     assert follow["calendar_write_allowed"] is False
-    assert follow["next_step"] == "Calendar write is not granted: give the owner the ICS file and say the booking is not on their calendar yet."
+    assert "say the booking is not on their calendar yet and offer the calendar file" in follow["next_step"]
+    assert "MEDIA:<ics_path>" in follow["next_step"] and "Never write its path in the text" in follow["next_step"]
 
 
 @pytest.mark.parametrize("governed", [True, False])
