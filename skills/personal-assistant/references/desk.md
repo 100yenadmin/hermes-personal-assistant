@@ -130,7 +130,8 @@ To tie a thread to a row, put `desk:<action_id>` in the message you send with
 after `pa:desk:` works if only one row has them. Every later send that names the
 row adds its thread.
 
-Ask the other session to put one of these on the first or last line of its answer:
+The other session does not know this form, so put the line you want back in your
+message. It goes on the first or last line of the answer:
 
 - `desk:<id> progress: <text>`
 - `desk:<id> blocked: <what is needed, and from whom>`
@@ -145,7 +146,8 @@ characters, a proof over 1,000 is dropped, and each row keeps its last 20 report
   `plugin-data/personal-assistant/desk-reports.json` and logs `report_linked`,
   `handoff_unlinked` (a new request that names no row), `report_matched`,
   `report_unmatched` (with a reason) and `report_missing` (a result in a known
-  thread with no report line). It stores no report text.
+  thread with no report line; `names_row` says whether it named the row). It stores
+  no report text.
 - `on` also stores the report. `DESK.md` shows the newest one under its row as a
   dated quote, and `list` returns them all as `reports`. Open rows whose newest
   report is `done` move to the top under "Reported done, check it".

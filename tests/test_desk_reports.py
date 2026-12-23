@@ -146,6 +146,16 @@ def test_a_report_that_does_not_fit_is_not_stored(tmp_path, thread, which, reaso
     assert stored(tmp_path) == {}
 
 
+@pytest.mark.parametrize(("body", "names_row"), [("{id}\nAll good.", True), ("All good.", False)])
+def test_a_result_without_a_report_line_says_if_it_named_the_row(tmp_path, body, names_row):
+    hooks, _ = setup(tmp_path, reports="shadow")
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    receive(hooks, message(body.replace("{id}", short(row))))
+    missing, = events(hooks, "report_missing")
+    assert missing["names_row"] is names_row
+
+
 def test_a_message_quoted_inside_another_does_not_report(tmp_path):
     hooks, _ = setup(tmp_path)
     row = add_row(tmp_path)

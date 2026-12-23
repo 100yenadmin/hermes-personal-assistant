@@ -185,7 +185,9 @@ class DeskReports:
             where = {"thread_id": thread_id, "message_id": message_id}
             reports = report_lines(body)
             if not reports and mine and meta.get("kind") == "result":
-                self.hooks.log("report_missing", **where, rows=mine)
+                # Naming the row without a status means the sender was not told the form.
+                self.hooks.log("report_missing", **where, rows=mine,
+                               names_row=any(row_id in mine for row_id in named_rows(body, rows)))
             found += [(meta, where, mine, report) for report in reports]
         # One delivery can hold several messages, not in the order they were sent. A done report must not
         # hide a problem reported beside it, so it is stored first.
