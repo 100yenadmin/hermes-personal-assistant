@@ -400,7 +400,8 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         from .booking_follow_through import moves_reminder, reminder_wake, with_wake
         if moves_reminder(existing, fields):
             wake = reminder_wake(identity, fields["due_at"])  # Refuses a time without an offset before anything is written.
-            data.setdefault("status", "pending")
+            if existing["status"] != "cancelled":  # A reminder of a cancelled booking comes back only when asked for.
+                data.setdefault("status", "pending")
             return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake)
         return _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
     identity = data.pop("action_id")

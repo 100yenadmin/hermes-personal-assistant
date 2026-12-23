@@ -183,8 +183,10 @@ def moves_reminder(existing, fields):
 
 def with_wake(row, wake):
     """A moved reminder's row, with the wake its new time needs."""
-    if not wake or row["status"] != "pending":
+    if row["status"] != "pending":
         return row
+    if not wake:
+        return {**row, "next_step": "That time has already passed, so nothing will ring: tell the owner now."}
     return {**row, "wakes": [wake], "next_step": "Nothing rings at the new time yet, and the old wake now stays silent: " + ARM}
 
 

@@ -382,8 +382,11 @@ def test_moving_only_the_reminder_returns_the_wake_for_its_new_time(ledger, told
     assert f"its due_at is {stored}," in wake["note"] and f"its due_at is {stored}," not in old["note"]  # The old wake stays silent.
     assert ledger.get("action", f"{ACTION}:reminder:1")["status"] == "pending"
     assert "wakes" not in write(fields={"due_at": new, "title": "Leave now"})  # Nothing moved.
-    assert "wakes" not in write(fields={"due_at": in_days(-1)})
+    late = write(fields={"due_at": in_days(-1)})
+    assert "wakes" not in late and "already passed" in late["next_step"]
     assert "wakes" not in write(fields={"due_at": in_days(20)}, status="cancelled")
+    assert write(fields={"due_at": in_days(19)})["status"] == "cancelled"
+    assert write(fields={"due_at": in_days(18)}, status="pending")["wakes"]
 
 
 def test_a_reminder_time_without_an_offset_is_refused_before_it_is_stored(ledger):
