@@ -33,6 +33,8 @@ from pathlib import Path
 from string import Formatter
 from typing import Any, Callable
 
+from .desk_reports import INBOX_TOOLS, DeskReports, reports_mode
+
 MODES = ("off", "shadow", "enforce")
 
 BIRDIE_RE = re.compile(r"<birdie-message\b([^>]*)>", re.I)
@@ -977,8 +979,12 @@ class DeskHooks:
         if self.mode == "off":
             return None
         args = args if isinstance(args, dict) else {}
-        if self.reports is not None and result is not None and not self._failed(result):
-            self._reports(self.reports.sent, [(0, tool_name, args, _text(result), True)])
+        if self.reports is not None and result is not None:
+            # Answers read with these tools never arrive as a user message. Their text may well say "failed".
+            if tool_name in {*INBOX_TOOLS, *self._turn_tool_names("reply_wait_tools", "birdie_wait_for_reply")}:
+                self._reports(self.reports.received, _text(result))
+            elif not self._failed(result):
+                self._reports(self.reports.sent, [(0, tool_name, args, _text(result), True)])
         if self._is_delivery(tool_name, args) and self._failed(result):
             target = {key: args[key] for key in ("to", "recipient", "chat_id") if args.get(key) is not None}
             self.log("delivery_failed", tool=tool_name, detail=_text(result)[:240],
@@ -1125,8 +1131,6 @@ def register_desk_hooks(ctx: Any, root: Path, get_config: Callable[[str, Any], A
     ctx.register_hook("pre_tool_call", hooks.on_pre_tool_call)
     ctx.register_hook("post_tool_call", hooks.on_post_tool_call)
     ctx.register_hook("post_compaction", hooks.on_post_compaction)
-    from .desk_reports import DeskReports, reports_mode
-
     if reports_mode(get_config("desk", {})) != "off":
         hooks.reports = DeskReports(hooks)
     if hooks._desk_setting("judge_capture", False) is True:

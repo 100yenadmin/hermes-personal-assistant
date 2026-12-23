@@ -80,7 +80,7 @@ def test_shadow_logs_a_match_and_stores_no_report(tmp_path):
     send(hooks, f"Please do this. {short(row)}")
     receive(hooks, message(f"{short(row)} done: finished | proof: exports/plan.md"))
     linked, matched = events(hooks)
-    assert linked["event"] == "report_linked" and linked["rows"] == [row] and linked["by"] == "id"
+    assert linked["event"] == "report_linked" and linked["rows"] == [row]
     assert matched["event"] == "report_matched" and matched["row"] == row and matched["kind"] == "done"
     assert matched["stored"] is False and matched["has_proof"] is True
     assert "finished" not in hooks.log_path.read_text()
@@ -110,7 +110,12 @@ def test_on_shows_a_dated_quote_and_changes_no_row(tmp_path):
     ("{id} progress: half way", ["progress"]),
     ("Answer first.\n\n{id} blocked: need the key from Sam", ["blocked"]),
     ("- not a report\n`{id} done: ok`", ["done"]),
-    ("{id} progress: one\nmiddle\n{id} done: two", ["progress", "done"]),
+    ("`{id}` done: ok", ["done"]),
+    ("- **{id}** done: ok", ["done"]),
+    ("{id}: done \u2014 ok", ["done"]),
+    ("{full} done: ok", ["done"]),
+    ("{id} done: ok\n{id} done: ok | proof: x", ["done"]),
+    ("{id} progress: one\nmiddle\n{id} done: two", ["done", "progress"]),
     ("First\n{id} done: in the middle\nLast", []),
     ("> {id} done: quoted\nLast", []),
     ("{id}\nPlease answer", []),
@@ -122,7 +127,7 @@ def test_only_the_first_and_last_lines_count(tmp_path, body, kinds):
     hooks, _ = setup(tmp_path)
     row = add_row(tmp_path)
     send(hooks, short(row))
-    receive(hooks, message(body.replace("{id}", short(row))))
+    receive(hooks, message(body.replace("{id}", short(row)).replace("{full}", row)))
     assert [report["kind"] for report in stored(tmp_path).get(row, [])] == kinds
     assert bool(events(hooks, "report_missing")) is not bool(kinds)
 
@@ -145,7 +150,8 @@ def test_a_message_quoted_inside_another_does_not_report(tmp_path):
     hooks, _ = setup(tmp_path)
     row = add_row(tmp_path)
     send(hooks, short(row))
-    receive(hooks, message("See this:\n" + message(f"{short(row)} done: quoted"), thread=T2))
+    quoted = message(f"{short(row)} done: quoted").replace("<", "&lt;")  # Birdie escapes tags inside a message.
+    receive(hooks, message(f"See this:\n{quoted}\nAny idea?"))
     assert stored(tmp_path) == {}
 
 
@@ -164,7 +170,7 @@ def test_every_send_adds_its_thread_and_a_digest_reads_each_message(tmp_path):
     receive(hooks, message(f"{short(row)} progress: a", T1, "msg_1"), message(f"{short(other)} done: b", T2, "msg_2"),
             message(f"{short(row)} done: c", T2, "msg_3"))
     reports = stored(tmp_path)
-    assert [report["text"] for report in reports[row]] == ["a", "c"]
+    assert [report["text"] for report in reports[row]] == ["c", "a"]  # Done first within one delivery.
     assert [report["text"] for report in reports[other]] == ["b"]
 
 
@@ -189,14 +195,12 @@ def _turn(*calls):
     return [*history, {"role": "assistant", "content": "Done."}]
 
 
-@pytest.mark.parametrize(("sends", "rows", "linked", "unlinked"), [(1, 1, 1, 0), (1, 0, 0, 1), (2, 1, 0, 2), (1, 2, 0, 1)])
-def test_one_request_and_one_new_row_are_linked_by_turn(tmp_path, sends, rows, linked, unlinked):
+def test_a_new_request_that_names_no_row_is_logged_once(tmp_path):
     hooks, _ = setup(tmp_path)
-    calls = [("birdie_send_message", {"kind": "question", "content": "Please"}, {"thread_id": f"thr_{index}"}) for index in range(sends)]
-    calls += [("pa_desk", {"operation": "wait"}, {"ok": True, "action_id": add_row(tmp_path, "wait")}) for _ in range(rows)]
-    hooks.on_pre_llm_call(session_id="s", user_message="hi", conversation_history=_turn(*calls))
-    assert [event["by"] for event in events(hooks, "report_linked")] == ["turn"] * linked
-    assert len(events(hooks, "handoff_unlinked")) == unlinked
+    history = _turn(("birdie_send_message", {"kind": "question", "content": "Please"}, {"thread_id": T1}))
+    for _ in range(3):
+        hooks.on_pre_llm_call(session_id="s", user_message="hi", conversation_history=history)
+    assert [event["event"] for event in events(hooks)] == ["handoff_unlinked"]
 
 
 def test_a_failed_send_and_an_answer_link_nothing(tmp_path):
@@ -271,3 +275,116 @@ def test_a_damaged_file_is_kept_and_costs_no_other_check(tmp_path):
     assert names.count("reports_failed") == 2 and "promise_unrecorded" in names
     assert path.read_text() == "{broken"
     assert desk.dispatch(tmp_path, {"operation": "list"}, config=config)["ok"] is True
+
+
+def _page(tmp_path):
+    return (tmp_path / "exports/desk/DESK.md").read_text()
+
+
+@pytest.mark.parametrize("move", ["update", "resend"])
+def test_a_done_report_is_answered_when_the_row_moves_on(tmp_path, move):
+    hooks, config = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    receive(hooks, message(f"{short(row)} done: v1 | proof: https://example.com/1"))
+    assert "Reported done" in _page(tmp_path)
+    if move == "update":
+        desk.dispatch(tmp_path, {"operation": "update", "data": {
+            "action_id": row, "deliverable": "Version 2", "reason": "v1 was wrong"}}, config=config)
+    else:
+        send(hooks, f"Not yet, please redo it. {short(row)}")
+    assert "reported done" not in _page(tmp_path).lower() and row in _page(tmp_path)
+    old = {"operation": "deliver", "data": {"action_id": row, "proof": {"report": "msg_1"}}}
+    assert desk.dispatch(tmp_path, old, config=config)["ok"] is False
+    receive(hooks, message(f"{short(row)} done: v2 | proof: https://example.com/2", message_id="msg_2"))
+    assert "Reported done" in _page(tmp_path)
+    assert desk.dispatch(tmp_path, old, config=config)["ok"] is False
+    old["data"]["proof"]["report"] = "msg_2"
+    closed = desk.dispatch(tmp_path, old, config=config)
+    assert closed["fields"]["confirmation"]["reported"]["message_id"] == "msg_2"
+    assert closed["fields"]["confirmation"]["reported"]["from"] == "claude"
+
+
+def test_the_turn_check_does_not_answer_a_report_that_came_after_the_send(tmp_path):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    hooks.on_post_tool_call("birdie_wait_for_reply", {}, message(f"{short(row)} done: ok"))
+    hooks.on_pre_llm_call(session_id="s", user_message="hi", conversation_history=_turn(
+        ("birdie_send_message", {"kind": "question", "content": short(row)}, {"thread_id": T1})))
+    assert "Reported done" in _page(tmp_path)
+
+
+@pytest.mark.parametrize("tool", ["birdie_wait_for_reply", "birdie_check_inbox"])
+def test_answers_read_with_a_tool_count_once(tmp_path, tool):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    answer = message(f"The first run failed.\n{short(row)} done: ok")
+    hooks.on_post_tool_call(tool, {}, answer)
+    receive(hooks, answer)
+    assert len(stored(tmp_path)[row]) == 1 and len(events(hooks, "report_matched")) == 1
+
+
+@pytest.mark.parametrize("order", [("done", "blocked"), ("blocked", "done")])
+def test_a_problem_is_not_hidden_by_a_done_report_in_the_same_delivery(tmp_path, order):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    receive(hooks, *(message(f"{short(row)} {kind}: x", message_id=f"msg_{kind}") for kind in order))
+    assert "reported blocked" in _page(tmp_path) and "Reported done" not in _page(tmp_path)
+
+
+def test_another_rows_report_is_no_proof_and_only_the_newest_shows(tmp_path):
+    hooks, config = setup(tmp_path)
+    row, other = add_row(tmp_path), add_row(tmp_path)
+    send(hooks, f"{short(row)} {short(other)}")
+    receive(hooks, message(f"{short(row)} progress: older", message_id="msg_0"))
+    receive(hooks, message(f"{short(row)} done: newer | proof: https://example.com/1"))
+    assert "newer" in _page(tmp_path) and "older" not in _page(tmp_path)
+    assert desk.dispatch(tmp_path, {"operation": "deliver", "data": {
+        "action_id": other, "proof": {"report": "msg_1"}}}, config=config)["ok"] is False
+
+
+def test_a_parked_row_keeps_its_report(tmp_path):
+    hooks, config = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    desk.dispatch(tmp_path, {"operation": "park", "data": {"action_id": row, "state": "optional", "reason": "later"}}, config=config)
+    receive(hooks, message(f"{short(row)} done: ok"))
+    parked, = desk.dispatch(tmp_path, {"operation": "list", "data": {"state": "parked"}}, config=config)["rows"]
+    assert parked["reports"][0]["kind"] == "done"
+
+
+def test_switching_off_or_to_shadow_while_running(tmp_path):
+    hooks, config = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    receive(hooks, message(f"{short(row)} progress: one"))
+    config["reports"] = "shadow"
+    receive(hooks, message(f"{short(row)} progress: two", message_id="msg_2"))
+    assert "reports" not in desk.dispatch(tmp_path, {"operation": "list"}, config=config)["rows"][0]
+    config["reports"] = "off"
+    receive(hooks, message(f"{short(row)} progress: three", message_id="msg_3"))
+    assert [report["text"] for report in stored(tmp_path)[row]] == ["one"]
+    assert len(events(hooks, "report_matched")) == 2
+
+
+def test_damaged_entries_are_left_out(tmp_path):
+    hooks, config = setup(tmp_path)
+    row, other = add_row(tmp_path), add_row(tmp_path)
+    path = desk_reports._path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"threads": {}, "reports": {row: [None], other: 5}}))
+    assert desk.dispatch(tmp_path, {"operation": "deliver", "data": {
+        "action_id": row, "proof": {"report": "msg_1"}}}, config=config)["ok"] is False
+    desk.render_locked(tmp_path, config)
+    assert row in _page(tmp_path) and other in _page(tmp_path)
+
+
+def test_a_long_proof_is_dropped_not_cut(tmp_path):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    receive(hooks, message(f"{short(row)} done: ok | proof: https://example.com/{'a' * 2000}"))
+    assert stored(tmp_path)[row][0]["proof"] is None

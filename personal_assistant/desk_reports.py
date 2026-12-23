@@ -15,12 +15,14 @@ import tempfile
 
 FULL_ID_RE = re.compile(r"(?<![\w:-])(?:desk:)?(pa:desk:[0-9a-f]{16})(?![\w:-])")
 SHORT_ID_RE = re.compile(r"(?<![\w:-])desk:([0-9a-f]{8})(?![\w:-])")
-REPORT_RE = re.compile(r"(desk:(?:pa:desk:[0-9a-f]{16}|[0-9a-f]{8}))\s+(progress|blocked|done)\s*:\s*(\S.*)", re.I)
+REPORT_RE = re.compile(r"(?:desk:)?(pa:desk:[0-9a-f]{16}|(?<=desk:)[0-9a-f]{8})[ :\u2013\u2014-]+(progress|blocked|done)"
+                       r"\s*[:\u2013\u2014-]\s*(\S.*)", re.I)
 PROOF_RE = re.compile(r"\s*\|\s*proof\s*:\s*", re.I)
 MESSAGE_RE = re.compile(r"<birdie-message\b([^>]*)>(.*?)</birdie-message>", re.I | re.S)
 ATTR_RE = re.compile(r'(\w+)="([^"]*)"')
 THREAD_RE = re.compile(r"\bthread_id\W+(thr_\w+)")
-MAX_TEXT, MAX_REPORTS, MAX_ENTRIES = 300, 20, 500
+INBOX_TOOLS = ("birdie_check_inbox",)
+MAX_TEXT, MAX_PROOF, MAX_REPORTS, MAX_ENTRIES = 300, 1000, 20, 500
 
 
 def reports_mode(desk_config) -> str:
@@ -43,11 +45,30 @@ def _load(path) -> dict:
 
 
 def load_reports(root) -> dict[str, list[dict]]:
-    """Reports by row id, oldest first."""
+    """Reports by row id, oldest first. A damaged entry is left out."""
     try:
-        return _load(_path(root))["reports"]
+        reports = _load(_path(root))["reports"]
     except (OSError, ValueError, TypeError, AttributeError):
         return {}
+    return {row_id: [item for item in items if isinstance(item, dict)]
+            for row_id, items in reports.items() if isinstance(items, list)}
+
+
+def current(reports: list[dict]) -> dict:
+    """The newest report, unless the assistant has moved the row on since it came."""
+    return reports[-1] if reports and not reports[-1].get("handled") else {}
+
+
+def mark_handled(root, row_ids) -> None:
+    """The assistant changed the row or sent the work out again, so earlier reports are answered."""
+    def change(state):
+        waiting = [item for row_id in row_ids for item in state["reports"].get(row_id, ()) if not item.get("handled")]
+        for item in waiting:
+            item["handled"] = True
+        return bool(waiting)
+
+    if _path(root).exists():
+        update(_path(root), change)
 
 
 def named_rows(text: str, known_ids) -> list[str]:
@@ -63,13 +84,40 @@ def named_rows(text: str, known_ids) -> list[str]:
 def report_lines(body: str) -> list[dict]:
     """Reports on the first and last lines of a message. Everything between them is ignored."""
     lines = [line.strip() for line in body.splitlines() if line.strip()]
-    found = []
-    for line in dict.fromkeys(lines[:1] + lines[-1:]):
-        if match := REPORT_RE.fullmatch(line.strip("*`_ ")):
+    found = {}
+    for line in lines[:1] + lines[-1:]:
+        if match := REPORT_RE.fullmatch(re.sub(r"[*`]", "", line).lstrip("-\u2022_ ").rstrip("_ ")):
             text, *proof = PROOF_RE.split(match[3], maxsplit=1)
-            found.append({"row": match[1].lower(), "kind": match[2].lower(), "text": text[:MAX_TEXT],
-                          "proof": proof[0][:MAX_TEXT] if proof else None})
-    return found
+            report = {"row": match[1].lower(), "kind": match[2].lower(), "text": text[:MAX_TEXT],
+                      "proof": proof[0] if proof and len(proof[0]) <= MAX_PROOF else None}
+            key = report["row"], report["kind"]
+            if key not in found or report["proof"]:
+                found[key] = report
+    return list(found.values())
+
+
+def update(path, change) -> bool:
+    """Apply `change` to the stored state under a lock. Nothing is written when it returns false."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path.with_name(".desk-reports.lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "rb+") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        state = _load(path)
+        if not change(state):
+            return False
+        for name in ("threads", "reports"):
+            for key in list(state[name])[:-MAX_ENTRIES]:
+                del state[name][key]
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=".desk-reports.",
+                                         delete=False, encoding="utf-8") as out:
+            temporary = Path(out.name)
+            try:
+                json.dump(state, out, ensure_ascii=False)
+                out.close()
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
+    return True
 
 
 class DeskReports:
@@ -82,37 +130,23 @@ class DeskReports:
     def mode(self) -> str:
         return reports_mode(self.hooks.get_config("desk", {}))
 
-    def _update(self, change):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.path.with_name(".desk-reports.lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "rb+") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
-            state = _load(self.path)
-            if not change(state):
-                return False
-            for name in ("threads", "reports"):
-                for key in list(state[name])[:-MAX_ENTRIES]:
-                    del state[name][key]
-            with tempfile.NamedTemporaryFile("w", dir=self.path.parent, prefix=".desk-reports.",
-                                             delete=False, encoding="utf-8") as out:
-                temporary = Path(out.name)
-                try:
-                    json.dump(state, out, ensure_ascii=False)
-                    out.close()
-                    os.replace(temporary, self.path)
-                finally:
-                    temporary.unlink(missing_ok=True)
-        return True
-
-    def _link(self, thread_id, row_ids, target, by):
+    def _link(self, thread_id, row_ids, target):
         def change(state):
             thread = state["threads"].pop(thread_id, {"rows": []})
             new = [row_id for row_id in row_ids if row_id not in thread["rows"]]
             state["threads"][thread_id] = {"rows": thread["rows"] + new, "to": target or thread.get("to")}
             return bool(new)
 
-        if self._update(change):
-            self.hooks.log("report_linked", thread_id=thread_id, rows=list(row_ids), by=by)
+        if update(self.path, change):
+            self.hooks.log("report_linked", thread_id=thread_id, rows=list(row_ids))
+
+    def _first_time(self, *key) -> bool:
+        if key in self._seen:
+            return False
+        self._seen[key] = None
+        while len(self._seen) > MAX_ENTRIES:
+            self._seen.popitem(last=False)
+        return True
 
     def sent(self, calls, *, turn_ended=False) -> None:
         """Tie threads to the rows that sent messages name. `calls` is what DeskHooks._turn_calls yields."""
@@ -124,26 +158,16 @@ class DeskReports:
         if not sends:
             return
         known = {row["id"] for row in self.hooks._desk_rows()}
-        unnamed, linked = [], set()
         for args, thread_id in sends:
             rows = named_rows(str(args.get("content") or args.get("message") or ""), known)
             if rows:
-                self._link(thread_id, rows, args.get("to"), "id")
-                linked.update(rows)
-            elif self.hooks._expects_answer(args):
-                unnamed.append((args, thread_id))
-        if not turn_ended:
-            return
-        created = [match[1] for _, name, args, result, ok in calls
-                   if ok and name == "pa_desk" and args.get("operation") in ("wait", "task")
-                   and (match := re.search(r'"action_id"\s*:\s*"(pa:desk:[0-9a-f]{16})"', result))]
-        if len(unnamed) == 1 and len(created) == 1 and created[0] not in linked:
-            args, thread_id = unnamed[0]
-            self._link(thread_id, created, args.get("to"), "turn")
-            return
-        for args, thread_id in unnamed:
-            self.hooks.log("handoff_unlinked", thread_id=thread_id, kind=args.get("kind"),
-                           would="name the desk row in the message")
+                self._link(thread_id, rows, args.get("to"))
+                if not turn_ended and self.mode == "on":  # The turn check repeats sends already handled as they went out.
+                    mark_handled(self.hooks.root, rows)
+                    self._render()
+            elif turn_ended and self.hooks._expects_answer(args) and self._first_time("unlinked", thread_id):
+                self.hooks.log("handoff_unlinked", thread_id=thread_id, kind=args.get("kind"),
+                               would="name the desk row in the message")
 
     def received(self, text: str) -> None:
         mode = self.mode
@@ -151,33 +175,34 @@ class DeskReports:
             return
         threads = _load(self.path)["threads"]
         rows = {row["id"]: row["state"] for row in self.hooks._desk_rows()}
-        stored = False
+        stored, found = False, []
         for attrs, body in messages:
             meta = dict(ATTR_RE.findall(attrs))
             thread_id, message_id = meta.get("thread_id"), meta.get("message_id")
-            if (thread_id, message_id) in self._seen:
+            if not self._first_time(thread_id, message_id):
                 continue
-            self._seen[thread_id, message_id] = None
-            while len(self._seen) > MAX_ENTRIES:
-                self._seen.popitem(last=False)
             mine = threads.get(thread_id, {}).get("rows", [])
             where = {"thread_id": thread_id, "message_id": message_id}
             reports = report_lines(body)
             if not reports and mine and meta.get("kind") == "result":
                 self.hooks.log("report_missing", **where, rows=mine)
-            for report in reports:
-                named = named_rows(report.pop("row"), rows)
-                reason = ("unknown_row" if not named else "unknown_thread" if not mine
-                          else "other_row" if named[0] not in mine
-                          else "row_not_open" if rows[named[0]] not in ("open", "parked") else None)
-                if reason:
-                    self.hooks.log("report_unmatched", **where, reason=reason, kind=report["kind"])
-                    continue
-                self.hooks.log("report_matched", **where, row=named[0], kind=report["kind"],
-                               has_proof=bool(report["proof"]), stored=mode == "on")
-                if mode == "on":
-                    stored |= self._store(named[0], {**report, "from": meta.get("from"), **where,
-                                                     "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            found += [(meta, where, mine, report) for report in reports]
+        # One delivery can hold several messages, not in the order they were sent. A done report must not
+        # hide a problem reported beside it, so it is stored first.
+        for meta, where, mine, report in sorted(found, key=lambda item: item[-1]["kind"] != "done"):
+            row_id = report.pop("row")
+            named = named_rows(row_id if row_id.startswith("pa:") else f"desk:{row_id}", rows)
+            reason = ("unknown_row" if not named else "unknown_thread" if not mine
+                      else "other_row" if named[0] not in mine
+                      else "row_not_open" if rows[named[0]] not in ("open", "parked") else None)
+            if reason:
+                self.hooks.log("report_unmatched", **where, reason=reason, kind=report["kind"])
+                continue
+            self.hooks.log("report_matched", **where, row=named[0], kind=report["kind"],
+                           has_proof=bool(report["proof"]), stored=mode == "on")
+            if mode == "on":
+                stored |= self._store(named[0], {**report, "from": meta.get("from"), **where,
+                                                 "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
         if stored:
             self._render()
 
@@ -189,7 +214,7 @@ class DeskReports:
             state["reports"][row_id] = history if known else [*history, report][-MAX_REPORTS:]
             return not known
 
-        return self._update(change)
+        return update(self.path, change)
 
     def _render(self) -> None:
         from . import desk

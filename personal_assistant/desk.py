@@ -8,7 +8,7 @@ import tempfile
 from uuid import uuid4
 
 from .context import _confirmed, _iso_time, local_time, loop_fields, loop_state, owner_zone
-from .desk_reports import load_reports, reports_mode
+from .desk_reports import current, load_reports, mark_handled, reports_mode
 from .privacy import safe_url
 from .state import Ledger, legacy, now
 
@@ -128,9 +128,10 @@ def _row_changes(data, *, create=False):
 
 def _reported_proof(kind, reports, message_id, at):
     """Turn a stored done report into the proof the row asks for. The assistant is the one confirming it."""
-    report = next((item for item in reversed(reports) if item.get("message_id") == message_id), None)
-    if not report or report.get("kind") != "done" or not report.get("proof"):
-        raise DeskError("report", "expected the message_id of a done report with proof on this row")
+    report = current(reports)
+    if report.get("message_id") != message_id or report.get("kind") != "done" or not report.get("proof"):
+        raise DeskError("report", "expected the message_id of this row's newest report, done and with proof, "
+                                  "with no row change or new hand-off since")
     if kind == "artifact":
         return {"path": report["proof"]}
     if kind == "live_state_verified":
@@ -248,7 +249,12 @@ def _edit(ledger, operation, data, at, reports=None):
         proof = data.get("proof")
         if isinstance(proof, dict) and "report" in proof:
             proof = _reported_proof(prior.get("proof_kind"), (reports or {}).get(identity, []), proof["report"], at)
+            source = current((reports or {}).get(identity, []))
+        else:
+            source = None
         proof = _confirmation(ledger.root, prior.get("proof_kind"), proof, at)
+        if source:
+            proof["reported"] = {key: source.get(key) for key in ("from", "message_id", "at")}
         proof["recorded_at"] = at
         return identity, {"confirmation": proof, "parked": None}, "completed", {"cancel": prior.get("wake")}
     if operation == "wake_receipt":
@@ -331,8 +337,7 @@ def _open_markdown(rows, reports=None):
         if row["state"] != "open":
             continue
         rung = row["fields"].get("rung", 5)
-        latest = (reports.get(row["action_id"]) or [{}])[-1]
-        if latest.get("kind") == "done":
+        if current(reports.get(row["action_id"], [])).get("kind") == "done":
             groups["Reported done, check it"].append(row)
         elif row["needs_triage"]:
             groups["needs_triage"].append(row)
@@ -346,7 +351,7 @@ def _open_markdown(rows, reports=None):
     for group in ("Reported done, check it", *range(6), "needs_triage"):
         heading = f"\n## {'Rung ' + str(group) if isinstance(group, int) else group}\n"
         for row in groups[group]:
-            entry = (heading + _line(row) + "".join(map(_quote, (reports.get(row["action_id"]) or [])[-1:]))).encode()
+            entry = (heading + _line(row) + (_quote(report) if (report := current(reports.get(row["action_id"], []))) else "")).encode()
             note = f"\n{remaining} row(s) left out{note_suffix}.\n".encode()
             if len(result) + len(entry) + (len(note) if remaining > 1 else 0) > CAP:
                 return bytes(result + note)
@@ -419,8 +424,13 @@ def dispatch(profile_root, args, *, config=None):
         if not isinstance(data, dict):
             raise DeskError("data", "expected an object")
         ledger = Ledger(profile_root, read_only=op == "list")
-        reports = _shown_reports(ledger.root, config)
         if op == "list":
+            reports = _shown_reports(ledger.root, config)
+
+            def reported(rows):
+                return [{**row, **({"reports": reports[row["action_id"]]} if reports.get(row["action_id"]) else {})}
+                        for row in rows]
+
             state = _choice({"state": data.get("state", "open")}, "state", LIST_STATES)
             if "since" in data:
                 if state != "closed":
@@ -428,10 +438,8 @@ def dispatch(profile_root, args, *, config=None):
                 since = _instant(data["since"])
                 if since is None:
                     raise DeskError("since", "expected an ISO timestamp with a UTC offset")
-                return {"ok": True, "rows": _landed_rows(_rows(ledger), since)}
-            return {"ok": True, "rows": [
-                {**row, **({"reports": reports[row["action_id"]]} if reports.get(row["action_id"]) else {})}
-                for row in _rows(ledger) if state in ("all", row["state"])]}
+                return {"ok": True, "rows": reported(_landed_rows(_rows(ledger), since))}
+            return {"ok": True, "rows": reported(row for row in _rows(ledger) if state in ("all", row["state"]))}
         output = _output_dir(ledger.root, config or {})
         lock = ledger.path.with_name(".pa-desk.lock")
         legacy._validate_existing_path(ledger.root, lock)
@@ -439,6 +447,7 @@ def dispatch(profile_root, args, *, config=None):
         with os.fdopen(fd, "rb+") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             at = now()
+            reports = _shown_reports(ledger.root, config)
             identity, fields, status, wake = _edit(ledger, op, data, at, reports)
             legacy._validate_existing_path(ledger.root, output / "DESK.md", label="desk output directory")
             if status in {"completed", "cancelled"}:
@@ -451,6 +460,9 @@ def dispatch(profile_root, args, *, config=None):
             row = ledger.put("action", identity, loop_fields(fields), action_type="commitment", status=status)
             result = {"ok": True, **row, **({"wake": wake} if wake is not None else {})}
             try:
+                if reports.get(identity) and op in ("update", "park"):
+                    mark_handled(ledger.root, [identity])
+                    reports = _shown_reports(ledger.root, config)
                 _render(ledger.root, output, list(_rows(ledger)), reports)
             except Exception:
                 result["render_error"] = "could not render the profile desk"
