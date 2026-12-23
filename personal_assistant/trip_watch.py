@@ -270,8 +270,8 @@ def offer_hint(ledger, trip_id, at=None):
     if _plan_row(ledger, trip_id):
         return None
     return {"offer_trip_watch": True, "skill": "personal-assistant:trip-concierge",
-            "question": "Shall I remind you when check-in opens, plan your arrival with you just before you fly, and watch the flight and the weather until you land?",
-            "then": "On yes call pa trip_watch_plan with trip_id; on no record trip_offer offer_type=trip_watch outcome=declined."}
+            "question": "Shall I remind you when check-in opens, plan your arrival with you just before you fly, and watch the flight and the weather until shortly after you land?",
+            "then": "On yes call pa trip_watch_plan with trip_id and arm [check_in_window, arrival_logistics, watch]; on no record trip_offer offer_type=trip_watch outcome=declined."}
 
 
 def read_status(ledger, trip_id, at=None):

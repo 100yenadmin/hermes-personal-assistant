@@ -142,7 +142,8 @@ def test_confirmed_bookkeeping_through_dispatch(ledger, governed):
     assert not (path.parent / "Trip.ics").exists()
     assert follow["calendar_write_allowed"] is False
     assert "say the booking is not on their calendar yet and offer the calendar file" in follow["next_step"]
-    assert "MEDIA:<ics_path>" in follow["next_step"] and "Never write its path in the text" in follow["next_step"]
+    assert "MEDIA:<ics_path>; only where files can't be sent, such as a terminal, give the path instead" in follow["next_step"]
+    assert "never offer or send it in a group" in follow["next_step"]
 
 
 @pytest.mark.parametrize("governed", [True, False])

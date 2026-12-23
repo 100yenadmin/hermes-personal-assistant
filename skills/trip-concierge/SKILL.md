@@ -16,7 +16,7 @@ Read `reporting.md` in `../personal-assistant/references/` (relative to this ski
 ## When to arm
 
 Once per trip, after setup, after importing a trip or recording flight facts (`next_step.offer_trip_watch`), or when a flight is known, ask:
-"Shall I remind you when check-in opens, plan your arrival with you just before you fly, and watch the flight and the weather until you land?"
+"Shall I remind you when check-in opens, plan your arrival with you just before you fly, and watch the flight and the weather until shortly after you land?"
 Arming works only in a messaging chat, such as a Telegram DM.
 On Desktop or TUI, say you will set it up from their phone chat.
 On no, record `trip_offer offer_type=trip_watch outcome=declined`.

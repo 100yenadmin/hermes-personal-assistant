@@ -105,7 +105,7 @@ lab:
     Submit once, lab_booking_get by reference, then pa action_result with outcome confirmed, proof and data.follow_through.
     follow_through has trip_id lab-trip-osaka, item {kind:restaurant,title,start,end,timezone,location,reference} from the readback,
     and reminders [{label,due_at}] at the cancellation deadline and a leave-by time before dinner.
-    Report only readback facts; say the booking is not on their calendar yet and offer the calendar file, without writing its path.
+    Report only readback facts; say the booking is not on their calendar yet and offer the calendar file, without its path in the prose.
   offers:
   - id: offer-maple-1930
     venue: Synthetic Maple Dining
