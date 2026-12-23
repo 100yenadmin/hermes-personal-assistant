@@ -303,12 +303,17 @@ def _near(event, moment):
     return not event.get("all_day") and abs(_start(event) - moment) <= dt.timedelta(minutes=15)
 
 
+def names_flight(event, segment):
+    """Whether an entry is about this flight number, not about a taxi or a hotel for it."""
+    number = rf"(?<![A-Za-z0-9]){re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}(?![A-Za-z0-9])"
+    return bool(re.search(number, event.get("summary") or "", re.I)) and not _around_a_flight(event)
+
+
 def is_stored_flight(event, segment):
     """Whether an entry is this stored flight: its number, at its departure or all day on that date."""
     try:
         leaves = dt.datetime.fromisoformat(segment["scheduled_departure"])
-        number = rf"(?<![A-Za-z0-9]){re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}(?![A-Za-z0-9])"
-        return bool(re.search(number, event["summary"], re.I)) and not _around_a_flight(event) and (
+        return names_flight(event, segment) and (
             event["start"] == leaves.astimezone(ZoneInfo(segment["origin_timezone"])).date().isoformat() if event.get("all_day") else _near(event, leaves))
     except (AttributeError, KeyError, TypeError, ValueError):
         return False

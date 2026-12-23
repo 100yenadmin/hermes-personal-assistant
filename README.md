@@ -146,7 +146,7 @@ Owner-memory and evidence records refuse recognised card numbers, credentials an
   - setup, mode and "grill me" routing;
   - a one-time fresh-session check;
   - on a session's first turn, owner memory not yet in your files: active preferences and people (name, relationship, channel and rules; sensitive people by name only), plus forgotten entries still in your files, marked do-not-use. This happens on the first turn of any session in a chat Hermes lets the agent answer, so in a shared chat it can be another person's turn;
-  - on the same first turn, the title, dates and id of up to five saved trips that aren't over (and how many more there are), so the agent reads them instead of saying it has none;
+  - on the same first turn, the title, dates and id of up to five saved trips that aren't over (and how many more there are), and the title and date of up to three cancelled entries of each, so the agent reads them instead of saying it has none;
   - a note asking the agent to save a stated preference or correction in PA's owner memory instead of Hermes memory.
 
   It also records in the ledger which chat setup runs in and when the offer was shown. On cron, subagent and unattended turns it adds nothing, except a note that cancels a Chief of Staff wake while that mode is off.
