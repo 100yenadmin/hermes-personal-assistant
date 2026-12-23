@@ -224,7 +224,7 @@ def test_an_import_says_when_it_ends_a_mark(ledger):
     assert "owner_marks_ended" not in again()
     ended = again(number="ZZ 718")
     assert [(item["entry"], item["owner_said"], item["now"]) for item in ended["owner_marks_ended"]] == [("Flight ZZ 718 to Lakeside", "CANCELLED", "CONFIRMED")]
-    assert "tell them" in ended["next_step"] and "owner_marks_ended" not in again(number="ZZ 718")
+    assert "tell them" in ended["owner_marks_note"] and "owner_marks_ended" not in again(number="ZZ 718")
 
 
 def test_a_booking_of_ours_after_the_cancelled_flight_is_listed_as_ours(ledger):
@@ -342,3 +342,52 @@ def test_a_flight_that_has_landed_stays_landed(ledger):
     facts(ledger, status="landed")
     mark(ledger)
     assert stored(ledger, "lake")["segments"][0]["status"] == "landed"
+
+
+def test_when_the_calendar_agrees_the_flight_stays_off(ledger):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger)
+    mark(ledger)
+    result = import_trip(ledger, "lake", ics(flight_status="CANCELLED"), title="Lake", timezone="UTC")
+    assert "owner_marks_ended" not in result and "said" not in flight(ledger)
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled" and disruption(ledger)["changed_legs"]
+
+
+@pytest.mark.parametrize("title", ["ZZ712便", "KE123편", "Fly to Lakeside", "ICN-CJU", "Korean Air to Jeju", "Flug nach Lakeside"])
+@pytest.mark.parametrize("beside", ["Hotel check-in", "Call with Ann", "Taxi for ZZ 712"])
+def test_without_flight_facts_the_flight_is_recognised_by_its_title(tmp_path, title, beside):
+    from personal_assistant.trip_watch import departures
+    ledger = Ledger(tmp_path)
+    at = lambda hour: f"{DAY + dt.timedelta(days=2)}T{hour:02d}:00:00+00:00"
+    ledger.put("trip", "lake", {"events": [entry("f", title, at(18)), entry("b", beside, at(18))]}, title="Lake")
+    dispatch(ledger.root, {"operation": "trip_watch_plan", "data": {"trip_id": "lake", "departure_at": at(18), "arrival_at": at(21), "arrival_timezone": "UTC", "origin_timezone": "UTC"}})
+    mark(ledger, "b", quote="That one is off.")
+    assert departures(ledger)
+    mark(ledger, "b", mark="confirmed", quote="No, it stays.")
+    mark(ledger, "f", quote="It was cancelled.")
+    assert departures(ledger) == [] and [item["summary"] for item in disruption(ledger)["cancelled_entries"]] == [title]
+
+
+@pytest.mark.parametrize(("status", "wins"), [("departed", True), ("delayed", True), ("diverted", True), ("scheduled", False), ("unknown", False)])
+def test_later_news_about_the_flight_itself_beats_the_mark(ledger, status, wins):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger)
+    mark(ledger)
+    facts(ledger, status=status)
+    assert stored(ledger, "lake")["segments"][0]["status"] == (status if wins else "cancelled")
+
+
+def test_what_surrounds_a_flight_is_not_the_flight(tmp_path):
+    from personal_assistant.trip_facts import facts as stored
+    ledger = Ledger(tmp_path)
+    ledger.put("trip", "lake", {"events": [entry("c", "Online check-in ZZ 712", str(DAY + dt.timedelta(days=2)), all_day=True), entry("s", "Dinner at 7", str(DAY + dt.timedelta(days=2)), all_day=True)]}, title="Lake")
+    facts(ledger)
+    mark(ledger, "c", quote="Skip it.")
+    mark(ledger, "s", quote="Skip it.")
+    assert stored(ledger, "lake")["segments"][0]["status"] == "scheduled" and "cancelled_entries" not in disruption(ledger)
+
+
+def test_the_import_result_keeps_its_note_beside_the_watch_offer(ledger):
+    mark(ledger)
+    result = dispatch(ledger.root, {"operation": "trip_import", "data": {"trip_id": "lake", "timezone": "UTC", "ics_text": ics(flight_status="TENTATIVE").decode()}})
+    assert result["owner_marks_ended"] and "tell them what it says now" in result["owner_marks_note"] and result["next_step"]["offer_trip_watch"]

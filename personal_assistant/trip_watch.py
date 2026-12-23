@@ -291,12 +291,12 @@ def disruption(ledger, trip_id, at=None):
     current = _time(at or now())
     segments = sorted(facts(ledger, trip_id).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
     result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "unlinked": [], "reminders": [], "next_step": ""}
-    from .trips import _FLIGHT, owner_word, still_planned
+    from .trips import is_flight, names_flight, still_planned
     events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []
-    # Entries the owner called off that no stored flight covers; with flights stored, only another flight counts.
-    off = [event for event in events if isinstance(event, dict) and event.get("said") and str(event.get("status")).upper() == "CANCELLED"
+    # Cancelled entries that no stored flight covers: what the owner called off, or a flight. With flights stored, only another flight counts.
+    off = [event for event in events if isinstance(event, dict) and str(event.get("status")).upper() == "CANCELLED" and (event.get("said") or is_flight(event))
            and str(event.get("end") or event.get("start"))[:10] >= str(current.date() - dt.timedelta(days=1))
-           and not any(owner_word([event], segment) for segment in segments) and (not segments or _FLIGHT.search(str(event.get("summary"))))]
+           and not any(names_flight(event, segment) for segment in segments) and (not segments or is_flight(event))]
     if not segments and not off:
         result["next_step"] = "Flight facts are needed first: use trip_watch_plan action=record_facts. For a cancellation the owner reported, action=mark_entry works without them."
         return result
@@ -415,7 +415,7 @@ def disruption(ledger, trip_id, at=None):
             "provider pages show. Change nothing until the owner picks one option; then prepare each change as its own "
             "exact action and record each confirmed readback with action_result follow_through.")
     if off:
-        result["next_step"] += (" The owner said the entries in cancelled_entries are off. Name every entry listed here that depends on one of them, "
+        result["next_step"] += (" The entries in cancelled_entries are off. Name every entry listed here that depends on one of them, "
                                 "and say what can be kept, moved or cancelled. Change nothing until the owner picks.")
         result["next_step"] = result["next_step"].strip()
     if result["unlinked"]:
@@ -565,7 +565,8 @@ def record_wake(ledger, trip_id, moment, wake_id, armed=True, expires_at=None, s
         if moment == "watch":
             i = event["payload"]["inputs"]
             current_facts = status(ledger, trip_id)["facts"]
-            flight = current_facts.get("segments", [])
+            # The observer reads the stored flights as they are, so its baseline must not carry a mark from the trip.
+            flight = (ledger.get("action", "pa:trip-facts:" + trip_id) or {}).get("fields", {}).get("segments", [])
             planned_ids = {pair[0] for pair in (i.get("facts_signature") or [])}
             watch_key = "pa:observe-watch:" + _watch_id(trip_id)
             if current_facts.get("digest") == i.get("facts_digest"):
