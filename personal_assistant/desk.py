@@ -8,7 +8,7 @@ import tempfile
 from uuid import uuid4
 
 from .context import _confirmed, _iso_time, local_time, loop_fields, loop_state, owner_zone
-from .desk_reports import current, load_reports, mark_handled, reports_mode
+from .desk_reports import current, handed_out, load_reports, mark_handled, reports_mode
 from .privacy import safe_url
 from .state import Ledger, legacy, now
 
@@ -21,14 +21,14 @@ KINDS = {
 }
 TRIGGERS = ("next_contact", "at", "on_event")
 PROOF_KINDS = ("message_delivered", "live_state_verified", "owner_confirmed", "artifact")
-LIST_STATES = ("open", "parked", "closed", "all")
+LIST_STATES = ("open", "parked", "closed", "all", "ready")
 PARK_STATES = ("optional", "dropped")
 NARROWING = ("trigger", "deliverable", "recipient")
 ROW_FIELDS = {
     "title": "title", "recipient": "counterparty", "deliverable": "deliverable",
     "trigger": "trigger", "next_at": "chase_at", "done_when": "done_when",
     "proof_kind": "proof_kind", "rung": "rung", "project": "project",
-    "tags": "tags", "source_ref": "source_ref", "priority": "priority",
+    "tags": "tags", "source_ref": "source_ref", "priority": "priority", "blocked_by": "blocked_by",
 }
 CAP = 40_000
 
@@ -53,6 +53,8 @@ SCHEMA = {
             "state": {"type": "string", "enum": [*LIST_STATES, *PARK_STATES]},
             "rung": {"type": "integer", "minimum": 0, "maximum": 5},
             "tags": {"type": "array", "items": {"type": "string"}},
+            "blocked_by": {"type": "array", "items": {"type": "string"},
+                           "description": "IDs of rows that must close first. An empty list clears it."},
             "priority": {"type": ["string", "integer"]},
         }},
     }},
@@ -115,7 +117,7 @@ def _row_changes(data, *, create=False):
         elif field == "rung":
             if not _valid_rung(value):
                 raise DeskError(field, "expected an integer from 0 to 5")
-        elif field == "tags":
+        elif field in ("tags", "blocked_by"):
             if not isinstance(value, list) or any(not isinstance(tag, str) or not tag.strip() for tag in value):
                 raise DeskError(field, "expected a list of non-empty strings")
         elif field == "priority" and type(value) is int:
@@ -229,6 +231,30 @@ def _wake(ledger, identity, date, previous):
     }, "cancel": previous}
 
 
+def _check_blockers(ledger, identity, blockers):
+    """Every blocker must be a tracked row, and none may wait on this row in turn."""
+    rows = {row["action_id"]: row["fields"].get("blocked_by") or [] for row in _rows(ledger)}
+    waiting, seen = list(blockers), set()
+    while waiting:
+        blocker = waiting.pop()
+        if blocker == identity:
+            raise DeskError("blocked_by", "a row cannot wait on itself, directly or through other rows")
+        if blocker in blockers and blocker not in rows:
+            raise DeskError("blocked_by", f"no tracked row {blocker}")
+        if blocker not in seen:
+            seen.add(blocker)
+            waiting.extend(rows.get(blocker, []))
+
+
+def _ready_rows(rows, taken):
+    """Open desk tasks that nobody was handed and that wait on no unfinished row, first rung first."""
+    unfinished = {row["action_id"] for row in rows if row["state"] != "closed"}
+    ready = [row for row in rows if row["state"] == "open" and not row["needs_triage"]
+             and row["fields"]["loop_kind"] == "task" and row["action_id"] not in taken
+             and unfinished.isdisjoint(row["fields"].get("blocked_by") or [])]
+    return sorted(ready, key=lambda row: (row["fields"].get("rung", 5), str(row["fields"].get("chase_at"))))
+
+
 def _edit(ledger, operation, data, at, reports=None):
     if operation in KINDS:
         fields = _row_changes(data, create=True)
@@ -236,6 +262,7 @@ def _edit(ledger, operation, data, at, reports=None):
         fields = {"desk": True, "loop_kind": kind, "next_actor": actor, "opened_at": at,
                   "rung": 5, "tags": [], "history": [], **fields}
         identity = f"pa:desk:{uuid4().hex[:16]}"
+        _check_blockers(ledger, identity, fields.get("blocked_by", []))
         return identity, fields, "pending", _wake(ledger, identity, fields["chase_at"], None)
 
     identity = _text(data, "action_id")
@@ -282,6 +309,7 @@ def _edit(ledger, operation, data, at, reports=None):
         fields = {"chase_at": _time(data, "next_at"), "reason": reason}
     else:
         fields = _row_changes(data)
+        _check_blockers(ledger, identity, fields.get("blocked_by", []))
         narrowed = [field for field in NARROWING
                     if ROW_FIELDS[field] in fields and fields[ROW_FIELDS[field]] != prior.get(ROW_FIELDS[field])]
         if narrowed:
@@ -439,6 +467,9 @@ def dispatch(profile_root, args, *, config=None):
                 if since is None:
                     raise DeskError("since", "expected an ISO timestamp with a UTC offset")
                 return {"ok": True, "rows": reported(_landed_rows(_rows(ledger), since))}
+            if state == "ready":
+                taken = handed_out(ledger.root) if reports_mode(config) != "off" else set()
+                return {"ok": True, "rows": _ready_rows(list(_rows(ledger)), taken)}
             return {"ok": True, "rows": reported(row for row in _rows(ledger) if state in ("all", row["state"]))}
         output = _output_dir(ledger.root, config or {})
         lock = ledger.path.with_name(".pa-desk.lock")

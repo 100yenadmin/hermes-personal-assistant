@@ -55,6 +55,15 @@ def load_reports(root) -> dict[str, list[dict]]:
             for row_id, items in reports.items() if isinstance(items, list)}
 
 
+def handed_out(root) -> set[str]:
+    """Row ids that a sent message named, so some session already has the work."""
+    try:
+        threads = _load(_path(root))["threads"].values()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return set()
+    return {row_id for thread in threads if isinstance(thread, dict) for row_id in thread.get("rows") or ()}
+
+
 def current(reports: list[dict]) -> dict:
     """The newest report, unless the assistant has moved the row on since it came."""
     return reports[-1] if reports and not reports[-1].get("handled") else {}

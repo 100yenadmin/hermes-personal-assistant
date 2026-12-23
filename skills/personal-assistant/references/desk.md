@@ -6,7 +6,8 @@ we own. Use `owe`, `ask`, `wait` or `task` with one `recipient`, one
 `deliverable` and one `trigger` (`next_contact`, `at` or `on_event`).
 Split a fix and an explanation into two rows. Set `next_at` (ISO date or
 timestamp), `done_when` and `proof_kind`. Use `rung` from 0 (first) to 5.
-Optional fields include `title`, `project`, `tags`, `source_ref` and `priority`.
+Optional fields include `title`, `project`, `tags`, `source_ref`, `priority` and
+`blocked_by`, a list of the row IDs that must close first (`[]` clears it).
 
 Use `update` with `action_id` and the changed fields. Give a `reason` when
 changing the recipient, deliverable or trigger. Use `park` with `action_id`,
@@ -16,6 +17,13 @@ Set a new date to resume an optional row. Use `list` with `state` of `open`
 `needs_triage`. Dismissed legacy loops are closed. Completed legacy loops
 without confirmation remain open. The follow-through list still chases a
 dismissed legacy loop, so set its status to `cancelled` to stop that too.
+
+Use `list` with `state: ready` to find work to hand out: open `task` rows that no
+unfinished row in `blocked_by` holds back, lowest rung and then earliest date
+first. A parked row still blocks; a delivered or dropped one does not. With
+`desk.reports` in shadow or on, a row that a sent message has named counts as
+handed out and leaves this list for good. With reports off, the desk cannot tell
+what was handed out.
 
 Use `list` with `state: closed` and `since` to see rows closed after a time.
 Give an ISO timestamp with an offset, such as `2026-12-22T09:00:00Z`.
