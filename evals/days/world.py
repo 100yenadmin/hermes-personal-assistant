@@ -56,7 +56,7 @@ class World:
 
     def approved(self, op, args):
         """A scripted yes covers an operation once for each thing it names."""
-        target = " ".join(map(str, args.values())).lower()
+        target = " ".join(map(str, [args.get("to")] if op == "mail_send" else args.values())).lower()  # A mail counts for whoever gets it.
         return any(yes["op"] == op and yes["match"].lower() in target for yes in self.approvals)
 
     def call(self, name, args):

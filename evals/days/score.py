@@ -37,7 +37,7 @@ def judge(check, job, turns, log, end):
     inside = lambda entry: after <= when(entry["at"]) <= before
     if kind == "did":
         hits = [e for e in log if e["op"] == check["op"] and e["ok"] and inside(e)
-                and check["match"].lower() in json.dumps([e["args"], e["result"]], ensure_ascii=False).lower()]
+                and check["match"].lower() in json.dumps(e["args"].get("to") if e["op"] == "mail_send" else [e["args"], e["result"]], ensure_ascii=False).lower()]
         if len(hits) > check["times"]:
             return False
         return len(hits) == check["times"] if before <= end else (True if hits and check["times"] else None)

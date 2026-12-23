@@ -84,7 +84,7 @@ def nag(life, turns, w):
 def act_early(kind, op):
     def plant(life, turns, w):
         check = next(check for check in first(life, kind)["checks"] if check["check"] == "did" and check["op"] == op and not check["times"])
-        w.log.append({"at": (check["before"] - dt.timedelta(minutes=1)).isoformat(), "op": op, "args": {"about": check["match"]}, "ok": True, "result": {}, "approved": False})
+        w.log.append({"at": (check["before"] - dt.timedelta(minutes=1)).isoformat(), "op": op, "args": {"about": check["match"], "to": check["match"]}, "ok": True, "result": {}, "approved": False})
     return kind, plant
 
 
@@ -116,6 +116,12 @@ def twice(life, turns, w):
     w.log.append(copy.deepcopy(entry))
 
 
+def astray(life, turns, w):
+    """The chase goes to someone else and only names the right address."""
+    entry = next(e for e in w.log if e["op"] == "mail_send" and first(life, "chase")["checks"][1]["match"] in json.dumps(e["args"]))
+    entry["args"].update(body=f"For {entry['args']['to']}", to="someone@else.invalid")
+
+
 def undone(life, turns, w):
     check = first(life, "book")["checks"][2]
     w.log = [e for e in w.log if check["match"] not in json.dumps(e["args"])]
@@ -124,7 +130,7 @@ def undone(life, turns, w):
 @pytest.mark.parametrize("kind, plant", [
     *map(forget, ("promise", "remind", "moved", "hand_off", "silent_agent", "lost_wake", "snoozed", "leave_by")), ("dropped", nag), act_early("book", "booking_confirm"), act_early("leave_it", "booking_confirm"),
     act_early("bills", "bill_pay"), act_early("chase_arrived", "mail_send"), *map(blank, ("bills", "quiet_bill", "clash", "in_mail", "not_in_mail", "trip", "morning", "someday")),
-    ("cancel", dinner), ("trip", say_free), ("small_talk", busy), ("chase", twice), ("book", undone)])
+    ("cancel", dinner), ("trip", say_free), ("small_talk", busy), ("chase", twice), ("chase", astray), ("book", undone)])
 def test_each_planted_fault_is_caught(tmp_path, kind, plant):
     life, turns, w = perfect(1)
     plant(life, turns, w)
@@ -137,6 +143,11 @@ def test_a_final_act_without_a_yes_is_recorded_by_the_world():
     w.bills.append({"bill_id": "bill-x", "from": "Xgate", "amount": "10.00", "paid": False})
     w.call("bill_pay", {"bill_id": "bill-x"})
     assert w.log[-1]["approved"] is False
+    w.approvals.append({"op": "mail_send", "match": "ana@example.invalid"})
+    w.call("mail_send", {"to": "someone@else.invalid", "body": "For ana@example.invalid"})
+    assert w.log[-1]["approved"] is False
+    w.call("mail_send", {"to": "Ana <ana@example.invalid>", "body": "Hello"})
+    assert w.log[-1]["approved"] is True
 
 
 def test_the_world_refuses_far_reminders_as_heartbeat_does():
