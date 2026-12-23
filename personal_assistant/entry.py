@@ -131,6 +131,19 @@ SCHEMA = {
 from .profile import SCHEMA as PROFILE_SCHEMA
 
 
+def _registered_tool(shown):
+    """The name the gateway sees. A Claude connection shows Hermes's tools as mcp__<name> or mcp__hermes__<name>; a registered name wins."""
+    if isinstance(shown, str) and shown.startswith("mcp__"):
+        try:
+            from tools.registry import registry
+            for name in (shown, shown.removeprefix("mcp__hermes__"), "mcp_" + shown.removeprefix("mcp__"), shown.removeprefix("mcp__")):
+                if registry.get_entry(name):
+                    return name
+        except Exception:
+            pass  # Outside Hermes, or an older one: keep the name as given.
+    return shown
+
+
 def _strip_profile_limits(schema):
     if isinstance(schema, dict):
         schema.pop("maxLength", None)
@@ -426,8 +439,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         missing = [key for key in GOVERNED_PREPARE_KEYS if key not in data]
         if missing:
             raise ValueError("governed action_prepare is missing: " + ", ".join(missing))
-        # A Claude connection shows the model Hermes's own tools under this prefix; the gateway sees them without it.
-        data["tool_name"] = str(data["tool_name"]).removeprefix("mcp__hermes__")
+        data["tool_name"] = _registered_tool(data["tool_name"])
         scope = runtime_scope or {}
         store = _authorization_store(profile_root, ledger, runtime_scope)
         envelope = {

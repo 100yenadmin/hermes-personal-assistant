@@ -1,8 +1,11 @@
 import os
+import sys
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from personal_assistant.action_gateway import ActionAuthorizationStore, Gateway, GatewayPolicy
 from personal_assistant.entry import dispatch
@@ -114,14 +117,34 @@ class AutomaticExactActionTests(unittest.TestCase):
         self.assertEqual(blocked["reason_code"], "DENY_APPROVAL_REQUIRED")
         self.assertEqual(self.provider_calls, 0)
 
-    def test_a_tool_name_as_a_claude_connection_shows_it_is_the_same_tool(self):
-        data = {**governed_data(), "tool_name": "mcp__hermes__" + TOOL}
-        dispatch(self.profile, {"operation": "action_prepare", "data": dict(data)}, runtime_scope=self.scope)
+    def registered(self, *names):
+        module = SimpleNamespace(registry=SimpleNamespace(get_entry=lambda name: name in names or None))
+        return mock.patch.dict(sys.modules, {"tools": SimpleNamespace(registry=module), "tools.registry": module})
+
+    def finish_under(self, shown):
+        data = {**governed_data(), "tool_name": shown}
+        with self.registered(TOOL):
+            dispatch(self.profile, {"operation": "action_prepare", "data": dict(data)}, runtime_scope=self.scope)
         self.assertEqual(self.provider_dispatch()["reason_code"], "DENY_APPROVAL_REQUIRED")
         self.confirm(data)
         self.assertIsNone(self.provider_dispatch())
         done = {"action_id": data["action_id"], "outcome": "confirmed", "proof": {"id": "event-1"}}
         self.assertEqual(dispatch(self.profile, {"operation": "action_result", "data": done}, runtime_scope=self.scope)["status"], "verified")
+
+    def test_the_name_a_subscription_connection_shows_is_the_same_tool(self):
+        self.finish_under("mcp__hermes__" + TOOL)
+
+    def test_the_name_hermes_own_claude_login_shows_is_the_same_tool(self):
+        self.finish_under("mcp__" + TOOL)
+
+    def test_a_registered_tool_keeps_its_name(self):
+        from personal_assistant.entry import _registered_tool
+        with self.registered("mcp__hermes__create", "create", "mcp_linear_get_issue"):
+            self.assertEqual(_registered_tool("mcp__hermes__create"), "mcp__hermes__create")
+            self.assertEqual(_registered_tool("mcp__linear_get_issue"), "mcp_linear_get_issue")
+            self.assertEqual(_registered_tool("mcp__other__thing"), "mcp__other__thing")
+        self.assertEqual(_registered_tool("mcp__create"), "mcp__create")  # No Hermes here, so no guess.
+        self.assertIsNone(_registered_tool(None))
 
     def test_a_result_for_a_call_pa_never_saw_says_what_to_do(self):
         data = governed_data()

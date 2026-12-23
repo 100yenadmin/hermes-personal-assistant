@@ -134,7 +134,9 @@ def test_replacement_rerecord_is_idempotent(ledger, monkeypatch, move):
 def test_no_trip_booking_can_be_cancelled(ledger):
     booked(ledger, trip_id=None)
     prepare(ledger, action_id=NEW, trip_id=None)
-    assert replace(ledger, {"replaces": ACTION})["replaced"] == ACTION
+    result = replace(ledger, {"replaces": ACTION})
+    assert result["replaced"] == ACTION
+    assert result["next_step"] == "If the old booking is on their calendar, change or remove that event."
     assert ledger.get("trip", TRIP)["fields"]["events"] == [OTHER]
 
 
