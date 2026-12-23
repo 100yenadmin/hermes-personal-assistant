@@ -18,7 +18,7 @@ plugins:
     personal-assistant:
       config:
         desk_hooks: shadow
-        desk: {enabled: true, judge_capture: true, judge_keep_days: keep}
+        desk: {enabled: true, judge_capture: true, judge_keep_days: keep, reports: on}
 """
 KEY = "sk-" + "a1B2c3D4" * 5  # Made up.
 
@@ -63,14 +63,26 @@ def main():
     _emit_post_tool_call_hook(function_name="birdie_send_message", function_args={"to": "fixture"},
                               result=json.dumps({"success": False, "error": "fixture failure"}),
                               session_id="check-session", turn_id="check-turn-2", tool_call_id="check-call")
+    short_id = "desk:" + row["action_id"].split(":")[-1][:8]
+    _emit_post_tool_call_hook(function_name="birdie_send_message",
+                              function_args={"to": "fixture", "kind": "question", "content": f"Please do this. {short_id}"},
+                              result=json.dumps({"status": "queued", "thread_id": "thr_f1f1f1f1"}),
+                              session_id="check-session", turn_id="check-turn-2", tool_call_id="check-call-2")
+    report = ('<birdie-message from="fixture" message_id="msg_f1" thread_id="thr_f1f1f1f1" kind="result">\n'
+              f"All good.\n{short_id} done: report sent | proof: https://example.invalid/1\n</birdie-message>")
+    fire("pre_llm_call", turn_id="check-turn-3", task_id="check", user_message=report, model="fixture",
+         conversation_history=[*turn, {"role": "user", "content": report}], is_first_turn=False)
     fire_post_compaction(session_id="check-session", kind="fixture", reason="fixture",
                          before_tokens=2, after_tokens=1, messages_removed=1)
 
     log = [json.loads(line) for line in (DATA / "desk-shadow.jsonl").read_text(encoding="utf-8").splitlines()]
     events = [entry["event"] for entry in log]
     assert any(entry["event"] == "compaction" and entry["rendered"] is True for entry in log), log
-    for event in ("judge_prune", "promise_unrecorded", "dispatch_unregistered", "delivery_failed"):
+    for event in ("judge_prune", "promise_unrecorded", "dispatch_unregistered", "delivery_failed",
+                  "report_linked", "report_matched"):
         assert event in events, (event, events)
+    page = (HOME / "exports" / "desk" / "DESK.md").read_text(encoding="utf-8")
+    assert "## Reported done, check it" in page and 'fixture reported done: "report sent"' in page, page
     files = list((DATA / "desk-judge").iterdir())
     assert len(files) == 1 and files[0].stat().st_mode & 0o777 == 0o600, files
     text = files[0].read_text(encoding="utf-8")

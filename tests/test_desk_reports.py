@@ -177,6 +177,7 @@ def test_the_same_message_is_stored_once_even_after_a_restart(tmp_path):
         for _ in range(2):
             receive(hooks, message(f"{short(row)} done: once"))
     assert len(stored(tmp_path)[row]) == 1
+    assert len(events(hooks, "report_matched")) == 2  # Once for each start, not once for each delivery.
 
 
 def _turn(*calls):
@@ -203,7 +204,8 @@ def test_a_failed_send_and_an_answer_link_nothing(tmp_path):
     row = add_row(tmp_path)
     hooks.on_post_tool_call("birdie_send_message", {"content": short(row)}, json.dumps({"error": "rejected", "thread_id": T1}))
     hooks.on_pre_llm_call(session_id="s", user_message="hi", conversation_history=_turn(
-        ("birdie_send_message", {"kind": "decision", "in_reply_to": "msg_0", "content": "Yes"}, {"thread_id": T1})))
+        ("birdie_send_message", {"kind": "decision", "in_reply_to": "msg_0", "content": "Yes"}, {"thread_id": T1}),
+        ("birdie_send_message", {"kind": "question", "content": short(row)}, {"error": "rejected", "thread_id": T2})))
     assert events(hooks) == []
 
 
