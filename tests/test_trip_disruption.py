@@ -506,10 +506,12 @@ def test_a_missed_connection_breaks_the_stay_behind_it(ledger):
     assert [(item["title"], item["reason"]) for item in read(ledger)["unlinked"]] == [("stay", "after_missed_connection")]
 
 
-def test_the_flights_own_calendar_entry_is_not_something_it_breaks(ledger):
-    flight(ledger, status="delayed", estimated_arrival="2026-11-10T15:00:00Z")
-    imported(ledger, ("ZZ 101 to Sapporo", "20261110T220000", "20261111T000000"), ("Shuttle from ZZ 101", "20261110T220000", "20261110T230000"))
-    assert [item["title"] for item in read(ledger)["unlinked"]] == ["Shuttle from ZZ 101"]
+@pytest.mark.parametrize("title", ["ZZ 101 to Sapporo", "Flight to Sapporo (ZZ101)"])
+@pytest.mark.parametrize("start", ["20261110T190000", "20261110T220000"])  # As first planned, and moved by the airline.
+def test_the_flights_own_calendar_entry_is_not_something_it_breaks(ledger, title, start):
+    flight(ledger, status="delayed", estimated_departure="2026-11-10T13:00:00Z", estimated_arrival="2026-11-10T15:00:00Z")
+    imported(ledger, (title, start, "20261111T000500"), ("ZZ 101 airport pickup", "20261110T211500", "20261110T220000"))
+    assert [item["title"] for item in read(ledger)["unlinked"]] == ["ZZ 101 airport pickup"]
 
 
 def test_a_booked_hotel_with_an_early_check_in_is_affected(ledger):

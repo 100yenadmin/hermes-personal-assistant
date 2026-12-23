@@ -317,7 +317,8 @@ def disruption(ledger, trip_id, at=None):
         zone = ZoneInfo(segment["destination_timezone"])
         planned_arrival = _time(old[1] if old else arrival)
         landing_day = _time(segment.get("estimated_arrival") or arrival).astimezone(zone).date()
-        own_entry = re.compile(rf"\W*(flight\s+)?{re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}\b", re.I)
+        number = re.compile(rf"\b{re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}\b", re.I)
+        departures = [departure, window_start, _time(segment.get("estimated_departure") or segment["scheduled_departure"])]
         if segment["status"] in {"cancelled", "diverted"}:
             reason, detail = segment["status"], {}
         elif delay is not None and delay >= 45 or segment["status"] == "delayed" and delay is None:
@@ -349,9 +350,11 @@ def disruption(ledger, trip_id, at=None):
             if not item.get("start"):
                 continue
             linked = item.get("booking_action_id")
-            if not linked and (own_entry.match(item.get("summary") or "") or str(item.get("status")).upper() == "CANCELLED"):
-                continue
             start = _entry_time(item["start"], zone)
+            own_flight = number.search(item.get("summary") or "") and any(
+                abs(start - known) <= dt.timedelta(minutes=15) for known in departures)
+            if own_flight or not linked and str(item.get("status")).upper() == "CANCELLED":
+                continue
             first_day = start.astimezone(zone).date()
             end = _entry_time(item["end"], zone) if item.get("end") else start + dt.timedelta(days=bool(item.get("all_day")))
             # A hotel's check-in time, or midnight for an all-day stay, can come before an evening flight leaves.
