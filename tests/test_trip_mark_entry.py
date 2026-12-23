@@ -497,3 +497,45 @@ def test_an_all_day_copy_of_a_flight_is_marked_with_it(ledger, which):
     status = {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]}
     assert status == {"timed": "CANCELLED", "whole-day": "CANCELLED", "next-day": "CONFIRMED"}
     assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
+
+
+def test_a_mark_leaves_a_repeating_entry_for_the_same_flight_alone(ledger):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger)
+    start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
+    ledger.put("trip", "lake", {"events": [entry("series", "Flight ZZ 712", start, rrule=[{"value": "FREQ=WEEKLY", "params": {}}]),
+                                           entry("pa-booking:a1", "ZZ 712 AAA-BBB", start, booking_action_id="a1")]})
+    mark(ledger, "pa-booking:a1")
+    status = {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]}
+    assert status == {"series": "CONFIRMED", "pa-booking:a1": "CANCELLED"}
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Asia/Tokyo"])
+def test_the_same_calendar_read_again_does_not_undo_later_news(ledger, zone):
+    from personal_assistant.trip_facts import facts as stored
+    status = lambda: stored(ledger, "lake")["segments"][0]["status"]
+    facts(ledger)
+    cancelled = ics(flight_status="CANCELLED")
+    import_trip(ledger, "lake", cancelled, title="Lake", timezone="UTC")
+    assert status() == "cancelled"
+    facts(ledger, status="departed")
+    assert status() == "departed"
+    for _ in range(2):
+        import_trip(ledger, "lake", cancelled, title="Lake", timezone=zone)
+        assert status() == "departed"
+
+
+def test_a_new_cancellation_after_other_news_counts(ledger):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger, status="delayed", estimated_arrival=f"{DAY + dt.timedelta(days=2)}T23:00:00+00:00")
+    import_trip(ledger, "lake", ics(flight_status="CANCELLED"), title="Lake", timezone="UTC")
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
+
+
+@pytest.mark.parametrize(("other", "off"), [({}, False), ({"source_missing": True}, True), ({"rrule": [{"value": "FREQ=WEEKLY", "params": {}}]}, True)])
+def test_without_flight_facts_only_an_entry_that_is_really_on_keeps_the_flight_on(ledger, other, off):
+    from personal_assistant.trips import called_off
+    start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
+    ledger.put("trip", "lake", {"events": [entry("a", "Flight ZZ 712", start, status="CANCELLED"), entry("b", "Flight ZZ 712", start, **other)]})
+    assert called_off(ledger, "lake", start) is off

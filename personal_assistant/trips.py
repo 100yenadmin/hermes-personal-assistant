@@ -144,6 +144,10 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
             item["end"] = None
             item["warnings"].append("Previous end is invalid after source change; end time unknown.")
         item["warnings"].extend(safe_text(n) for n in (source_notes or {}).get(uid, []))
+        if _cancelled(item) and previous:  # The same file read again is no news, so the cancellation keeps its first date.
+            before = _source_facts(previous)
+            if _cancelled(before) and _same_start(previous, before["start"], item):
+                item["cancelled_at"] = previous.get("cancelled_at") or previous.get("verified_at")
         if _keep_said(previous, item):
             ended.append({"entry": item["summary"], "start": item["start"], "owner_said": previous["status"], "now": item["status"]})
         changed = [key for key in ("start", "end", "location", "status", "timezone") if key in previous and previous[key] != item[key]]
@@ -244,16 +248,21 @@ def _source_facts(event):
     return (event.get("said") or {}).get("source") or {key: event.get(key) for key in ("status", "start", "summary")}
 
 
+def _same_start(previous, start, item):
+    """The same file read in another time zone is no news: same date, or same moment."""
+    try:
+        return start == item["start"] or _start({**previous, "start": start}) == _start(item)
+    except (KeyError, TypeError, ValueError):
+        return start == item["start"]
+
+
 def _keep_said(previous, item):
     """The owner's word stands while the source repeats what it said before; any news from the source replaces it."""
     said = previous.get("said")
     if not said:
         return False
     before = said["source"]
-    try:  # The same file read in another time zone is no news: same date, or same moment.
-        same = before["start"] == item["start"] or _start({**previous, "start": before["start"]}) == _start(item)
-    except (KeyError, TypeError, ValueError):
-        same = before.get("start") == item["start"]
+    same = _same_start(previous, before["start"], item)
     if same and (item["status"], item["summary"]) == (before["status"], before["summary"]):
         item.update(status=previous["status"], said=said)
         return False
@@ -302,12 +311,13 @@ def saved_word(events, segment):
     """What the saved trip says about a stored flight: cancelled, or confirmed again by the owner. None if it says nothing."""
     entries = [event for event in events if is_stored_flight(event, segment)]
     # One that is on, such as a reissued booking, outranks a cancelled one; a leftover the source no longer lists doesn't.
-    live = [event for event in entries if not _cancelled(event) and not event.get("source_missing")]
+    # A repeating entry that is on says nothing about one of its dates.
+    live = [event for event in entries if not _cancelled(event) and not event.get("source_missing") and not _repeats(event)]
     entries = [event for event in entries if _cancelled(event) or event in live]
     entries = [event for event in live if event.get("said")] if live else entries
     if not entries:
         return None
-    return {"cancelled": not live, "at": (entries[0].get("said") or {}).get("at") or entries[0].get("verified_at")}
+    return {"cancelled": not live, "at": (entries[0].get("said") or {}).get("at") or entries[0].get("cancelled_at") or entries[0].get("verified_at")}
 
 
 def _copies(events, event):
@@ -315,7 +325,7 @@ def _copies(events, event):
     codes = lambda entry: {(airline, int(number)) for airline, number in _CODE.findall(str(entry.get("summary")))}
     def same(other):
         try:
-            return is_flight(other) and bool(codes(other) & codes(event)) and (
+            return is_flight(other) and not _repeats(other) and bool(codes(other) & codes(event)) and (
                 # An all-day entry has only its date.
                 event["start"][:10] == other["start"][:10] if event.get("all_day") or other.get("all_day") else _near(other, _start(event)))
         except (KeyError, TypeError, ValueError):
@@ -329,9 +339,10 @@ def called_off(ledger, trip_id, departure):
     for event in ((ledger.get("trip", trip_id) or {}).get("fields") or {}).get("events") or []:
         try:
             if _near(event, leaves) and is_flight(event):
-                if not _cancelled(event):
+                if _cancelled(event):
+                    off = True
+                elif not event.get("source_missing") and not _repeats(event):
                     return False
-                off = True
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
     return off
