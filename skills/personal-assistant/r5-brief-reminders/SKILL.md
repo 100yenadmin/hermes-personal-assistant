@@ -26,8 +26,9 @@ and list each open loop in one line: who owes what, how old it is, and the chase
 step due, for example "Cedar hasn't confirmed the tasting menu (2 days); day-2
 nudge due." Say a nudge is drafted only when `next_action` shows one in progress.
 Then list the remaining (non-loop) candidates from `pa next_action` as due items.
-When the due check tells the owner about a booking reminder (`reminder_kind: booking`),
-set it to `dismissed` with `action_upsert`, so that its own wake stays silent.
+When the due check tells the owner about a booking reminder (`reminder_kind: booking`)
+whose `due_at` has passed, set it to `dismissed` with `action_upsert`, so that its own
+wake stays silent. Leave one that is due later as it is: its wake still has to fire.
 If the daily-ops collector or a source cannot be read, say so in one line
 ("Calendar and inbox were not read: not connected yet") and still send the open
 loops and due items. Never send a brief that only reports a source gap while open
