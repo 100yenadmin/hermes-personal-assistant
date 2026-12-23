@@ -404,3 +404,56 @@ def test_return_or_later_flight_from_the_same_airport_is_not_a_connection(ledger
     result = read(ledger)
     assert "connection_at_risk" not in result["changed_legs"][0]
     assert "home-dinner" not in {item["booking_action_id"] for item in result["affected"]}
+
+
+def imported(ledger, *entries):
+    """Import a made-up calendar, the way an itinerary arrives. Entries are (uid, start, end, extra lines)."""
+    def moment(name, value):
+        return f"{name};VALUE=DATE:{value}" if len(value) == 8 else f"{name};TZID=Asia/Tokyo:{value}"
+    text = "\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", *(line for uid, start, end, *extra in entries for line in (
+        "BEGIN:VEVENT", f"UID:{uid}", moment("DTSTART", start), moment("DTEND", end), f"SUMMARY:{uid}", *extra,
+        "END:VEVENT")), "END:VCALENDAR", ""])
+    dispatch(ledger.root, {"operation": "trip_import", "data": {
+        "trip_id": TRIP, "ics_text": text, "timezone": "Asia/Tokyo", "complete": True}})
+
+
+@pytest.mark.parametrize("status", ["cancelled", "diverted"])
+def test_an_imported_hotel_is_never_left_out(ledger, status):
+    """A hotel from an itinerary has no PA booking. It used to be skipped without a word."""
+    first = flight(ledger, status=status)  # 19:00 to 21:00 in Tokyo.
+    booking(ledger, "dinner", "2026-11-10T13:00:00Z")
+    imported(ledger, ("flight", "20261110T190000", "20261110T210000"), ("hotel", "20261110T220000", "20261112T110000"),
+             ("all-day-stay", "20261110", "20261112"), ("tour", "20261111T100000", "20261111T120000"),
+             ("lunch-before", "20261110T120000", "20261110T130000"), ("earlier-stay", "20261108", "20261110"),
+             ("called-off", "20261111T140000", "20261111T150000", "STATUS:CANCELLED"))
+    result = read(ledger)
+    assert [item["booking_action_id"] for item in result["affected"]] == ["dinner"]
+    assert {item["title"] for item in result["unlinked"]} == {"hotel", "all-day-stay", "tour"}
+    for item in result["unlinked"]:
+        assert "booking_action_id" not in item
+        assert item["leg"] == first["segment_id"] and item["reason"] == f"after_{status}_leg"
+    assert result["next_step"].startswith(NEXT_STEP) and "unlinked lists trip entries PA did not book" in result["next_step"]
+
+
+def test_an_imported_entry_after_the_next_flight_is_not_listed(ledger):
+    flight(ledger, status="cancelled")
+    record_facts(ledger, TRIP, [{**SEGMENT, "number": "102", "origin": "CTS", "destination": "HND",
+        "scheduled_departure": "2026-11-11T10:00:00Z", "scheduled_arrival": "2026-11-11T12:00:00Z"}], source="user")
+    imported(ledger, ("hotel", "20261110T220000", "20261111T110000"), ("home-dinner", "20261112T190000", "20261112T210000"),
+             ("home-day", "20261112", "20261113"))
+    assert [item["title"] for item in read(ledger)["unlinked"]] == ["hotel"]
+
+
+def test_a_delay_lists_only_the_imported_entries_it_breaks(ledger):
+    flight(ledger, status="delayed", estimated_arrival="2026-11-10T14:00:00Z")  # Lands at 23:00 in Tokyo.
+    imported(ledger, ("late-dinner", "20261110T220000", "20261110T233000"), ("stay", "20261110", "20261112"),
+             ("tour", "20261111T100000", "20261111T120000"))
+    result = read(ledger)
+    assert [(item["title"], item["reason"]) for item in result["unlinked"]] == [("late-dinner", "unreachable")]
+
+
+def test_no_imported_entries_changes_nothing_in_the_instructions(ledger):
+    flight(ledger, status="cancelled")
+    booking(ledger, "dinner", "2026-11-10T13:00:00Z")
+    result = read(ledger)
+    assert result["unlinked"] == [] and result["next_step"] == NEXT_STEP

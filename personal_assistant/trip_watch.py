@@ -279,12 +279,23 @@ def read_status(ledger, trip_id, at=None):
     return status(ledger, trip_id, at, unplanned_ok=True)
 
 
+def _event_start(item, zone, departure):
+    """When a trip entry starts. An all-day entry, such as a hotel stay, starts at midnight, so on the day of
+    the flight it counts from just after departure."""
+    if item.get("all_day"):
+        start = dt.datetime.combine(dt.date.fromisoformat(item["start"]), dt.time(), zone)
+        local = departure.astimezone(zone)
+        return local + dt.timedelta(seconds=1) if start.date() == local.date() else start
+    start = dt.datetime.fromisoformat(item["start"].replace("Z", "+00:00"))
+    return start if start.utcoffset() is not None else start.replace(tzinfo=zone)
+
+
 def disruption(ledger, trip_id, at=None):
     """Read changed flight legs and their booking consequences without updating the plan."""
     from .trip_facts import facts
     current = _time(at or now())
     segments = sorted(facts(ledger, trip_id).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
-    result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "reminders": [], "next_step": ""}
+    result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "unlinked": [], "reminders": [], "next_step": ""}
     if not segments:
         result["next_step"] = "Flight facts are needed first: use trip_watch_plan action=record_facts."
         return result
@@ -336,9 +347,11 @@ def disruption(ledger, trip_id, at=None):
             window_end = live_departures[1] if len(live_departures) > 1 else None
         result["changed_legs"].append({**leg, "reason": reason, **detail})
         for item in events:
-            if not item.get("booking_action_id") or not item.get("start"):
+            if not item.get("start") or item.get("source_missing") or item.get("status") == "CANCELLED":
                 continue
-            start = _time(item["start"])
+            linked = item.get("booking_action_id")
+            start = _time(item["start"]) if linked else _event_start(
+                item, ZoneInfo(segment["destination_timezone"]), window_start)
             if start <= window_start or window_end is not None and start >= window_end:
                 continue
             feasibility = None
@@ -346,7 +359,9 @@ def disruption(ledger, trip_id, at=None):
             if connection_at_risk and start >= next_departure:
                 affected_reason = "after_missed_connection"
             elif reason in {"delayed", "rescheduled"}:
-                feasibility = trip_math.feasibility(arrival, item["start"], segment["destination_timezone"],
+                if item.get("all_day"):
+                    continue  # A later arrival the same day does not break a stay.
+                feasibility = trip_math.feasibility(arrival, start.isoformat(), segment["destination_timezone"],
                                                     estimated=segment.get("estimated_arrival"))
                 if not feasibility["reachable"]:
                     affected_reason = "unreachable"
@@ -354,7 +369,8 @@ def disruption(ledger, trip_id, at=None):
                     affected_reason = "tight"
                 else:
                     continue
-            result["affected"].append({"booking_action_id": item["booking_action_id"], "title": item.get("summary", ""),
+            result["affected" if linked else "unlinked"].append({
+                **({"booking_action_id": linked} if linked else {}), "title": item.get("summary", ""),
                 **{k: item.get(k) for k in ("start", "end", "timezone", "location")},
                 "leg": segment["segment_id"], "reason": affected_reason, "feasibility": feasibility})
     affected_ids = {item["booking_action_id"] for item in result["affected"]}
@@ -370,6 +386,10 @@ def disruption(ledger, trip_id, at=None):
             "affected booking (keep, move or cancel, with its cancellation deadline) and the cost and time difference the "
             "provider pages show. Change nothing until the owner picks one option; then prepare each change as its own "
             "exact action and record each confirmed readback with action_result follow_through.")
+    if result["unlinked"]:
+        result["next_step"] += (
+            " unlinked lists trip entries PA did not book, such as an imported hotel stay. Name each one to the owner and "
+            "say what every option does to it. PA has no cancellation deadline for them, so say that it is unknown.")
     return result
 
 
