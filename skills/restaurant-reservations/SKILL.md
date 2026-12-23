@@ -41,7 +41,7 @@ Use `phone-calls` when a phone call is needed.
 9. Verify reservation id, confirmation email, or provider-visible status. Record proof/status in `travel-ledger` before reporting.
    With a confirmed readback, call `action_result` with `follow_through` using its own item values and reminders such as leave-by, check-in or the cancellation deadline. Never add a fact the readback does not show. Reminders are your own timing: set leave-by from the readback's start minus the travel time, and for a flight or train also the check-in and boarding time; when a time is unknown, use a stated assumption (for a local dinner or appointment, about an hour) and say so.
    Include `follow_through.expense` when the readback states the total charged or due.
-   Do the returned `next_step`. Report exactly what is on the itinerary, which reminders are set, and whether the booking is on the calendar or only in the ICS file.
+   Do the returned `next_step`. Report exactly what is on the itinerary, which reminders `pulse` has armed or the due check covers, and whether the booking is on the calendar or only in the ICS file.
 
 Whenever you stop before step 8 (at the reservation form because the user said not to book yet, a login, the user's app, no availability or a blocked site), save a checkpoint (`personal-assistant`, Checkpoints) before replying, with every field: `provider`, `url` (the stopping page), `state` (what is prepared: venue, date/time, party size, seating), `total` (deposit or fee, or unknown), `missing` and `next`. A later yes, even in a new chat, resumes from it.
 

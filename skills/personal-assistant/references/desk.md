@@ -45,11 +45,10 @@ under the profile or an HTTP(S) URL.
 
 In the same turn, cancel only when `wake.cancel` holds an ID. Call
 `pulse({"action":"cancel","id":"<wake.cancel>"})` before making any replacement.
-If `pulse` answers `terminal_wake` or `unknown_wake`, the old wake has already
-fired, ended or gone. It can't fire again, so go on and create the new one.
-After any other failure, retry the same `pulse` cancel once. If it still fails,
-skip the replacement wake and tell the owner the wake ID so they can cancel it by
-hand, and that the new date has no reminder yet.
+`terminal_wake` means the old wake has already fired or ended. After any other
+refusal, retry the same `pulse` cancel once; if it fails again, tell the owner the
+wake ID, because that wake may still fire. Then create the new wake in every case:
+a second reminder is better than none, and each wake checks the row before it speaks.
 Create only when `wake.create` is present. Save its `revision` for the receipt
 and pass the remaining `wake.create` fields to `pulse`. After a successful
 create, record the returned wake ID and the saved revision with

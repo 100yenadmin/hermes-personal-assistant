@@ -299,16 +299,47 @@ def test_a_future_reminder_asks_for_its_wake(ledger):
     identity = f"{ACTION}:reminder:2"
     assert follow["reminders"] == [f"{ACTION}:reminder:1", identity]
     [wake] = follow["wakes"]
-    assert (wake["action"], wake["trigger"], wake["owner_asked"]) == ("create", {"kind": "at", "at": due}, False)
+    assert (wake["action"], wake["trigger"], wake["owner_asked"]) == ("create", {"kind": "at", "at": due}, True)
     assert f'"action_id":"{identity}"' in wake["note"] and f"its due_at is {due}" in wake["note"]
-    assert "pass each entry of wakes to pulse" in follow["next_step"] and "say that the reminder is not set" in follow["next_step"]
+    assert "pass each entry of wakes to pulse" in follow["next_step"] and "armed: true" in follow["next_step"] and "say that the reminder is not set" in follow["next_step"]
 
-    # What the wake's note asks for works, and a second wake or the due check then finds nothing to say.
+    assert "say so if that time has passed" in wake["note"] and "status to dismissed" in wake["note"]
+
+    # What the note asks for works, and a second wake then finds nothing to say.
     read = lambda: dispatch(ledger.root, {"operation": "context", "data": {"kind": "action", "action_id": identity}})["action"]
     assert (read()["status"], read()["fields"]["due_at"]) == ("pending", due)
-    dispatch(ledger.root, {"operation": "action_upsert", "data": {"action_id": identity, "status": "completed"}})
-    assert read()["status"] == "completed"
+    dispatch(ledger.root, {"operation": "action_upsert", "data": {"action_id": identity, "status": "dismissed"}})
+    assert read()["status"] == "dismissed"
     assert record(ledger, coming({"label": "Too late already", "due_at": in_days(-1)}, {"label": "Leave for hotel", "due_at": due}))["follow_through"]["wakes"] == []
+
+
+def accept_due_check(ledger):
+    preferences(ledger, {"timezone": "UTC"})
+    upsert_automation_rule(ledger, "due_source_check", {
+        "kind": "due_source_check", "accepted": True, "timezone": "UTC",
+        "destination": "fixture-owner", "destination_verified": True})
+
+
+def test_an_accepted_due_check_replaces_the_wake(ledger):
+    accept_due_check(ledger)
+    prepare(ledger)
+    follow = record(ledger, coming({"label": "Leave", "due_at": in_days(19)}))["follow_through"]
+    assert follow["wakes"] == [] and follow["reminders"] and "pulse" not in follow["next_step"]
+
+
+@pytest.mark.parametrize("status", ["dismissed", "completed"])
+def test_a_told_reminder_is_not_told_again_by_a_later_due_check(ledger, status):
+    prepare(ledger)
+    record(ledger)
+    ledger.put("action", f"{ACTION}:reminder:1", {}, status=status)
+    accept_due_check(ledger)
+    due = cron_precheck(ledger, "due_source_check", enabled=True, moment=dt.datetime.fromisoformat("2026-11-10T08:00:00+00:00"))
+    assert f"{ACTION}:reminder:1" not in due.get("due_action_ids", [])
+
+
+def test_an_ungoverned_booking_asks_for_the_same_wake(ledger):
+    prepare(ledger, governed=False)
+    assert len(record(ledger, coming({"label": "Leave", "due_at": in_days(19)}))["follow_through"]["wakes"]) == 1
 
 
 def test_a_moved_reminder_asks_for_a_new_wake_and_a_dropped_one_for_none(ledger):
@@ -317,7 +348,7 @@ def test_a_moved_reminder_asks_for_a_new_wake_and_a_dropped_one_for_none(ledger)
     old = record(ledger, coming({"label": "Leave", "due_at": first}))["follow_through"]["wakes"][0]
     new = record(ledger, coming({"label": "Leave", "due_at": moved}))["follow_through"]["wakes"][0]
     stored = ledger.get("action", f"{ACTION}:reminder:1")["fields"]["due_at"]
-    assert f"its due_at is {stored};" in new["note"] and f"its due_at is {stored};" not in old["note"]  # The old wake stays silent.
+    assert f"its due_at is {stored}," in new["note"] and f"its due_at is {stored}," not in old["note"]  # The old wake stays silent.
     dropped = record(ledger, coming())["follow_through"]
     assert dropped["wakes"] == [] and "pulse" not in dropped["next_step"]
 

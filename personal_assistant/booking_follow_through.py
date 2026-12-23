@@ -158,6 +158,7 @@ _HANDLED = {"completed", "confirmed", "dismissed"}
 
 def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None, replaces=None):
     from .trips import add_booked_item, export_booked_item
+    from .automation_workflow import _accepted_rules
     from .daily_ops import config
 
     expense_id = f"{identity}:expense" if expense is not None else None
@@ -191,6 +192,8 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
                 ledger.put("action", reminder_id, {}, status="cancelled")
                 cancelled_reminders.append(reminder_id)
     trip_item = add_booked_item(ledger, trip_id, item, identity) if item is not None and trip_id else None
+    # An accepted due check already tells the owner about these rows; a wake as well would tell them twice.
+    due_check = any(rule.get("kind") == "due_source_check" for rule in _accepted_rules(ledger.list("action")))
     reminder_ids, wakes = [], []
     for n in (range(1, 4) if item is not None else ()):
         reminder_id = f"{identity}:reminder:{n}"
@@ -206,14 +209,15 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
             ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
                        remove=[] if trip_id else ["trip_ref"])
             reminder_ids.append(reminder_id)
-            if not keep and dt.datetime.fromisoformat(reminder["due_at"].replace("Z", "+00:00")) > dt.datetime.now(dt.timezone.utc):
+            if not (keep or due_check) and dt.datetime.fromisoformat(reminder["due_at"].replace("Z", "+00:00")) > dt.datetime.now(dt.timezone.utc):
                 wakes.append({
                     "action": "create", "title": f"Booking reminder {reminder_id}", "reason": "Booking reminder",
                     # A moved or cancelled reminder keeps its old wake, so the wake checks the stored row first.
                     "note": (f'Read pa(operation="context", data={{"kind":"action","action_id":"{reminder_id}"}}). Tell the owner only if '
-                             f'its status is pending and its due_at is {reminder["due_at"]}; then set the status to completed with '
-                             "action_upsert. Otherwise stay silent."),
-                    "trigger": {"kind": "at", "at": reminder["due_at"]}, "owner_asked": False})
+                             f'its status is pending and its due_at is {reminder["due_at"]}, and say so if that time has passed. Then set the '
+                             "status to dismissed with action_upsert. Otherwise stay silent."),
+                    # The owner asked for this booking. Without this, pulse refuses dates over 14 days ahead and may drop the wake.
+                    "trigger": {"kind": "at", "at": reminder["due_at"]}, "owner_asked": True})
         else:
             old = ledger.get("action", reminder_id)
             if old and old["status"] not in _HANDLED | {"cancelled"}:
@@ -265,8 +269,8 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
     if item is None:
         result["next_step"] = ""
     if wakes:
-        result["next_step"] += (" Nothing reminds the owner yet: pass each entry of wakes to pulse. A reminder is set only once its create succeeds; "
-                                "if pulse is missing or refuses, say that the reminder is not set.")
+        result["next_step"] += (" Nothing reminds the owner yet: pass each entry of wakes to pulse. A reminder is set only when the answer says "
+                                "armed: true; pass on any delay it mentions. If pulse is missing or refuses, say that the reminder is not set.")
     if tracked:
         result["next_step"] = (result["next_step"] + " The reply is now tracked and chased on the usual ladder.").strip()
     return result
