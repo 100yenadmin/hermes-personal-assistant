@@ -177,18 +177,6 @@ def test_awaited_unwatched(tmp_path, kind, priority, send_result, watch, logged)
     ("question", "p3", {"in_reply_to": "msg_fixture"}, True),
     ("decision", "p1", {"in_reply_to": "msg_fixture"}, False),
     ("Decision", "p3", {"reply_to": "msg_fixture"}, False),
-    ("decision", "p1", {"content": "DECISION: use A\nWAIT: none from me"}, False),
-    ("decision", "p1", {"content": "DECISION: use A\n**WAIT:** none"}, False),
-    ("question", "p3", {"content": "FYI only. No reply needed."}, False),
-    ("decision", "p3", {"content": "DECISION: A or B?\nWAIT: no rush, tomorrow is fine"}, True),
-    ("decision", "p3", {"content": "DECISION: A or B?\nWAIT: holding until you reply"}, True),
-    ("question", "p3", {"content": "Is no reply needed when the build passes?"}, True),
-    ("question", "p3", {"message": "- No reply needed.\r\nThanks"}, False),
-    ("question", "p3", {"content": "Can you approve?\n> WAIT: none"}, True),
-    ("question", "p3", {"content": "Can you approve?\n> FYI. No reply needed."}, True),
-    ("question", "p3", {"content": "WAIT: none of these work. Can you send another?"}, True),
-    ("question", "p3", {"content": "WAIT:\n\nNone of these fit. A or B?"}, True),
-    ("question", "p3", {"content": "No reply needed. Item 2: A or B?"}, True),
 ])
 def test_awaited_unwatched_reply(tmp_path, kind, priority, reply_args, logged):
     hooks, _ = make(tmp_path)
@@ -196,6 +184,35 @@ def test_awaited_unwatched_reply(tmp_path, kind, priority, reply_args, logged):
     history[1:1] = _tool_messages("send", "birdie_send_message", {
         "kind": kind, "priority": priority, **reply_args,
     })
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
+
+
+@pytest.mark.parametrize("field", ["content", "message"])
+@pytest.mark.parametrize(("text", "logged"), [
+    ("DECISION: use A\nWAIT: none from me", False),
+    ("DECISION: use A\r\n- **WAIT:** none.\r\nThanks", False),
+    ("FYI only. No reply needed.", False),
+    ("**No reply is needed**.\nDetails follow.", False),
+    ("Done, no answer needed!", False),
+    ("FYI \u2014 No reply needed", False),
+    ("(No reply needed)", False),
+    ("DECISION: A or B\nWAIT: no rush, tomorrow is fine", True),
+    ("DECISION: A or B\nWAIT: holding until you reply", True),
+    ("WAIT: none of these work. Send another.", True),
+    ("WAIT: none. Item 2: A or B?", True),
+    ("WAIT: none (once you answer A or B)", True),
+    ("WAIT:\n\nNone of these fit.", True),
+    ("Can you approve?\n> WAIT: none", True),
+    ("Can you approve?\n- > Status: No reply needed.", True),
+    ("No reply needed. Item 2: A or B", True),
+    ("Tell me if no reply needed.", True),
+    ("Is that right, no reply needed?", True),
+])
+def test_awaited_unwatched_no_answer_wording(tmp_path, field, text, logged):
+    hooks, _ = make(tmp_path)
+    history = _history("Message sent.")
+    history[1:1] = _tool_messages("send", "birdie_send_message", {"kind": "question", field: text})
     hooks.on_pre_llm_call(conversation_history=history)
     assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
 

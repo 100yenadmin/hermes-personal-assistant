@@ -42,11 +42,7 @@ PROC_RE = re.compile(
     r"Background process (proc_[0-9a-f]+) (completed|exited)\b"
     r"(?:[^\n]*?\bexit code (-?\d+)\b|(?![^\n]*\bexit code -?\d+\b))", re.I)
 DESK_ID_RE = re.compile(r"(?<![\w:-])(?:desk:)?pa:desk:[0-9a-f]{16}(?![\w:-])")
-# "WAIT: none" must be the whole statement, so "WAIT: none of these fit" is still a request.
-# "No reply needed" must end its line. Quoted lines never count.
-NO_ANSWER_RE = re.compile(
-    r"^[ \t]*(?:[-*\u2022][ \t]+)?[*_]*wait:[ \t*_]*none[*_]*(?:[ \t]+from[ \t]+me)?[ \t*_]*(?:[.;,(\u2013\u2014-].*)?\r?$"
-    r"|^(?![ \t]*>)(?:[ \t*_-]*|.*?[.!?(:][ \t*_]*)no (?:reply|answer) (?:is )?needed[.!)]?[ \t*_]*\r?$", re.I | re.M)
+NO_ANSWER = {f"no {noun} {verb}needed" for noun in ("reply", "answer") for verb in ("", "is ")}
 PROMISE_RE = re.compile(
     r"\b(I'll|I will|I'm going to|tomorrow|later tonight|after (?:the|that|this)|"
     r"next (?:time|step)|I owe you|I'll (?:tell|check|send|ask|bring))\b", re.I)
@@ -221,6 +217,19 @@ def _underlying_calls(call: dict) -> list[dict]:
     if isinstance(calls, dict):
         return [calls]
     return [_json_object(item) for item in calls] if isinstance(calls, list) else [args]
+
+
+def _says_no_answer(text: str) -> bool:
+    for line in text.splitlines():
+        line = " ".join(re.sub(r"[*_`]", "", line).lower().split()).lstrip("-\u2022 ")
+        if line.startswith(">") or "?" in line:
+            continue  # A quoted line is someone else's, and a question asks for an answer.
+        line = line.rstrip(" .!)")
+        if line in ("wait: none", "wait: none from me"):
+            return True
+        if re.split(r"[.!:;,(\u2013\u2014]", line)[-1].strip() in NO_ANSWER:
+            return True
+    return False
 
 
 def _last_turn(history: Any) -> tuple[dict | None, list[dict]]:
@@ -643,7 +652,7 @@ class DeskHooks:
         if kind != "question" and (args.get("in_reply_to") or args.get("reply_to")):
             return False  # A decision sent as a reply is the answer, not a request for one.
         return ((kind in ("decision", "question") or str(args.get("priority")).lower() == "p1")
-                and not NO_ANSWER_RE.search(_text(args.get("content") or args.get("message"))))
+                and not _says_no_answer(_text(args.get("content") or args.get("message"))))
 
     def _reply_watched(self, calls) -> bool:
         wait_tools = self._turn_tool_names("reply_wait_tools", "birdie_wait_for_reply")

@@ -85,8 +85,8 @@ anywhere else. The exception applies only to terminal calls.
 
 Both active modes log `awaited_unwatched` for successful question sends, and for
 decision or P1 sends that are not replies (`in_reply_to` and `reply_to` empty or
-absent). An unquoted `WAIT: none` line, or a line ending "No reply needed.",
-skips the check. A successful desk wait, configured reply-wait tool, or pulse create in
+absent). A line that says only `WAIT: none`, or one ending "No reply needed.",
+skips the check. Quoted lines and lines with a question mark do not count. A successful desk wait, configured reply-wait tool, or pulse create in
 the same turn suppresses the event, unless every desk row the pulse names is a
 task, promise or ask. The hooks also log `stale_voice` for Ogg attachments
 without a matching speech result that turn, and `truncated_helper`
