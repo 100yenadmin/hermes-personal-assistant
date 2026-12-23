@@ -42,9 +42,11 @@ PROC_RE = re.compile(
     r"Background process (proc_[0-9a-f]+) (completed|exited)\b"
     r"(?:[^\n]*?\bexit code (-?\d+)\b|(?![^\n]*\bexit code -?\d+\b))", re.I)
 DESK_ID_RE = re.compile(r"(?<![\w:-])(?:desk:)?pa:desk:[0-9a-f]{16}(?![\w:-])")
-# Only an exact marker counts: "WAIT: no rush" is still a request.
+# "WAIT: none" must be the whole statement, so "WAIT: none of these fit" is still a request.
+# "No reply needed" must end its line. Quoted lines never count.
 NO_ANSWER_RE = re.compile(
-    r"^\W*wait:\W*none\b|(?:^|[.!(])[ \t*_]*no (?:reply|answer) (?:is )?needed[ \t*_]*(?:[.!)]|$)", re.I | re.M)
+    r"^[ \t]*(?:[-*\u2022][ \t]+)?[*_]*wait:[ \t*_]*none[*_]*(?:[ \t]+from[ \t]+me)?[ \t*_]*(?:[.;,(\u2013\u2014-].*)?\r?$"
+    r"|^(?![ \t]*>)(?:[ \t*_-]*|.*?[.!?(:][ \t*_]*)no (?:reply|answer) (?:is )?needed[.!)]?[ \t*_]*\r?$", re.I | re.M)
 PROMISE_RE = re.compile(
     r"\b(I'll|I will|I'm going to|tomorrow|later tonight|after (?:the|that|this)|"
     r"next (?:time|step)|I owe you|I'll (?:tell|check|send|ask|bring))\b", re.I)
@@ -653,7 +655,7 @@ class DeskHooks:
                 return True
             if name == "pulse" and str(args.get("action", "")).lower() == "create":
                 ids = {match[0].removeprefix("desk:")
-                       for match in DESK_ID_RE.finditer(json.dumps(args, ensure_ascii=False))}
+                       for match in DESK_ID_RE.finditer("\n".join(map(str, args.values())))}
                 if ids and rows is None:
                     rows = {row["id"]: row["loop_kind"] for row in self._desk_rows()}
                 # A wake for a task, promise or ask row watches that row, not this reply.

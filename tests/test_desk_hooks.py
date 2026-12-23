@@ -183,6 +183,11 @@ def test_awaited_unwatched(tmp_path, kind, priority, send_result, watch, logged)
     ("decision", "p3", {"content": "DECISION: A or B?\nWAIT: no rush, tomorrow is fine"}, True),
     ("decision", "p3", {"content": "DECISION: A or B?\nWAIT: holding until you reply"}, True),
     ("question", "p3", {"content": "Is no reply needed when the build passes?"}, True),
+    ("question", "p3", {"message": "- No reply needed.\r\nThanks"}, False),
+    ("question", "p3", {"content": "Can you approve?\n> WAIT: none"}, True),
+    ("question", "p3", {"content": "WAIT: none of these work. Can you send another?"}, True),
+    ("question", "p3", {"content": "WAIT:\n\nNone of these fit. A or B?"}, True),
+    ("question", "p3", {"content": "No reply needed. Item 2: A or B?"}, True),
 ])
 def test_awaited_unwatched_reply(tmp_path, kind, priority, reply_args, logged):
     hooks, _ = make(tmp_path)
@@ -221,9 +226,18 @@ def test_awaited_unwatched_pulse_must_watch_a_wait_row(tmp_path, operation, logg
     history = _history("Message sent.")
     history[1:1] = _tool_messages("send", "birdie_send_message", {"kind": "decision"})
     history[-1:-1] = _tool_messages("wake", "pulse", {
-        "action": "create", "note": f"Check desk:{row_id}"}, '{"success": true}')
+        "action": "create", "note": f"Check:\n{row_id}"}, '{"success": true}')
     hooks.on_pre_llm_call(conversation_history=history)
     assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
+
+
+def test_awaited_unwatched_pulse_naming_a_task_and_a_wait(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path)
+    task, wait = "pa:desk:0123456789abcdef", "pa:desk:fedcba9876543210"
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [
+        {"id": task, "loop_kind": "task"}, {"id": wait, "loop_kind": "waiting_on_them"}])
+    calls = [(0, "pulse", {"action": "create", "note": f"Check:\n{task}\n{wait}"}, "", True)]
+    assert hooks._reply_watched(calls)
 
 
 def test_awaited_unwatched_enforce_override_with_promise(tmp_path):
