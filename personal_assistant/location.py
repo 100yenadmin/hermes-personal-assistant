@@ -2,7 +2,7 @@
 import datetime as dt
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .trip_facts import SCHEDULE, _time
+from .trip_facts import SCHEDULE, _time, facts
 
 
 def _zone(value):
@@ -33,6 +33,8 @@ def timezone_check(ledger, moment) -> dict | None:
             continue
         fields = action.get("fields", {})
         raw = fields.get("segments") if isinstance(fields, dict) else None
+        if isinstance(raw, list) and all(isinstance(seg, dict) for seg in raw):
+            raw = facts(ledger, action["action_id"].removeprefix("pa:trip-facts:"))["segments"] if raw else raw
         for seg in raw if isinstance(raw, list) else []:
             if not isinstance(seg, dict) or seg.get("status") == "cancelled" or seg.get("source") == "simulated":
                 continue
