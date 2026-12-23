@@ -42,6 +42,7 @@ PROC_RE = re.compile(
     r"Background process (proc_[0-9a-f]+) (completed|exited)\b"
     r"(?:[^\n]*?\bexit code (-?\d+)\b|(?![^\n]*\bexit code -?\d+\b))", re.I)
 DESK_ID_RE = re.compile(r"(?<![\w:-])(?:desk:)?pa:desk:[0-9a-f]{16}(?![\w:-])")
+NO_ANSWER = {f"no {noun} {verb}needed" for noun in ("reply", "answer") for verb in ("", "is ")}
 PROMISE_RE = re.compile(
     r"\b(I'll|I will|I'm going to|tomorrow|later tonight|after (?:the|that|this)|"
     r"next (?:time|step)|I owe you|I'll (?:tell|check|send|ask|bring))\b", re.I)
@@ -216,6 +217,19 @@ def _underlying_calls(call: dict) -> list[dict]:
     if isinstance(calls, dict):
         return [calls]
     return [_json_object(item) for item in calls] if isinstance(calls, list) else [args]
+
+
+def _says_no_answer(text: str) -> bool:
+    for line in _without_fences(text).splitlines():
+        line = " ".join(re.sub(r"[*_`]", "", line).lower().split()).lstrip("-\u2022 ")
+        if line.startswith(">"):
+            continue  # Someone else's words.
+        line = line.rstrip(" .!)")
+        if line in ("wait: none", "wait: none from me"):
+            return True
+        if re.split(r"[.!?:;,(\u2013\u2014]", line)[-1].strip() in NO_ANSWER:
+            return True
+    return False
 
 
 def _last_turn(history: Any) -> tuple[dict | None, list[dict]]:
@@ -632,26 +646,41 @@ class DeskHooks:
         names = desk.get(setting) if isinstance(desk, dict) else None
         return {name for name in names if isinstance(name, str)} if isinstance(names, list) else {default}
 
-    def _awaited_warning(self, calls) -> str | None:
+    @staticmethod
+    def _expects_answer(args) -> bool:
+        kind = str(args.get("kind")).lower()
+        if kind != "question" and (args.get("in_reply_to") or args.get("reply_to")):
+            return False  # A decision sent as a reply is the answer, not a request for one.
+        return ((kind in ("decision", "question") or str(args.get("priority")).lower() == "p1")
+                and not _says_no_answer(_text(args.get("content") or args.get("message"))))
+
+    def _reply_watched(self, calls) -> bool:
         wait_tools = self._turn_tool_names("reply_wait_tools", "birdie_wait_for_reply")
-        if any(ok and ((name == "pulse" and str(args.get("action", "")).lower() == "create")
-                       or (name == "pa_desk" and args.get("operation") == "wait")
-                       or name in wait_tools)
-               for _, name, args, _, ok in calls):
-            return None
-        send_tools = self._turn_tool_names("awaited_send_tools", "birdie_send_message")
-        count = 0
-        warning = None
+        rows = None
         for _, name, args, _, ok in calls:
-            if not ok or name not in send_tools:
+            if not ok:
                 continue
+            if name in wait_tools or (name == "pa_desk" and args.get("operation") == "wait"):
+                return True
+            if name == "pulse" and str(args.get("action", "")).lower() == "create":
+                ids = {match[0].removeprefix("desk:")
+                       for match in DESK_ID_RE.finditer("\n".join(map(str, args.values())))}
+                if ids and rows is None:
+                    rows = {row["id"]: row["loop_kind"] for row in self._desk_rows()}
+                # A wake for a task, promise or ask row watches that row, not this reply.
+                if not ids or any(rows.get(row_id, "waiting_on_them") == "waiting_on_them" for row_id in ids):
+                    return True
+        return False
+
+    def _awaited_warning(self, calls) -> str | None:
+        send_tools = self._turn_tool_names("awaited_send_tools", "birdie_send_message")
+        sends = [(name, args) for _, name, args, _, ok in calls
+                 if ok and name in send_tools and self._expects_answer(args)]
+        if not sends or self._reply_watched(calls):
+            return None
+        warning = None
+        for name, args in sends[:4]:
             kind, priority = args.get("kind"), args.get("priority")
-            is_reply = bool(args.get("in_reply_to") or args.get("reply_to"))
-            is_awaited = str(kind).lower() in ("decision", "question") or (
-                str(priority).lower() == "p1" and not is_reply
-            )
-            if not is_awaited:
-                continue
             target = {"to": args["to"]} if "to" in args else {}
             self.log("awaited_unwatched", tool=name, kind=kind, priority=priority, **target,
                      would="register a pa_desk wait or a pulse create for the reply")
@@ -660,9 +689,6 @@ class DeskHooks:
                            f"(to {args.get('to') or 'someone'}, {kind or priority}) but set no wait "
                            "(pa_desk wait or pulse create). Register one, or say why none is needed.")
                 warning = " ".join(warning.splitlines())
-            count += 1
-            if count == 4:
-                break
         return warning
 
     def _file_warning(self, reply: str, attachments: dict[str, None],

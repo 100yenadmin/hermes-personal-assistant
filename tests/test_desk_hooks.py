@@ -6,7 +6,7 @@ from time import perf_counter
 
 import pytest
 
-from personal_assistant import desk_hooks
+from personal_assistant import desk, desk_hooks
 from personal_assistant.desk_hooks import DeskHooks, register_desk_hooks
 
 
@@ -175,6 +175,8 @@ def test_awaited_unwatched(tmp_path, kind, priority, send_result, watch, logged)
     ("fyi", "p1", {"reply_to": "msg_fixture"}, False),
     ("fyi", "p1", {"in_reply_to": "", "reply_to": ""}, True),
     ("question", "p3", {"in_reply_to": "msg_fixture"}, True),
+    ("decision", "p1", {"in_reply_to": "msg_fixture"}, False),
+    ("Decision", "p3", {"reply_to": "msg_fixture"}, False),
 ])
 def test_awaited_unwatched_reply(tmp_path, kind, priority, reply_args, logged):
     hooks, _ = make(tmp_path)
@@ -182,6 +184,39 @@ def test_awaited_unwatched_reply(tmp_path, kind, priority, reply_args, logged):
     history[1:1] = _tool_messages("send", "birdie_send_message", {
         "kind": kind, "priority": priority, **reply_args,
     })
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
+
+
+@pytest.mark.parametrize("field", ["content", "message"])
+@pytest.mark.parametrize(("text", "logged"), [
+    ("DECISION: use A\nWAIT: none from me", False),
+    ("DECISION: use A\r\n- **WAIT:** none.\r\nThanks", False),
+    ("FYI only. No reply needed.", False),
+    ("**No reply is needed**.\nDetails follow.", False),
+    ("Done, no answer needed!", False),
+    ("FYI \u2014 No reply needed", False),
+    ("(No reply needed)", False),
+    ("\u2022 No reply needed.", False),
+    ("Done? No reply needed.", False),
+    ("DECISION: A or B\nWAIT: no rush, tomorrow is fine", True),
+    ("DECISION: A or B\nWAIT: holding until you reply", True),
+    ("WAIT: none of these work. Send another.", True),
+    ("WAIT: none. Item 2: A or B?", True),
+    ("WAIT: none (once you answer A or B)", True),
+    ("WAIT:\n\nNone of these fit.", True),
+    ("Can you approve?\n> WAIT: none", True),
+    ("Can you approve?\n- > Status: No reply needed.", True),
+    ("Can you approve?\n```text\nWAIT: none\n```", True),
+    ("```text\nexample\n```\nWAIT: none", False),
+    ("No reply needed. Item 2: A or B", True),
+    ("Tell me if no reply needed.", True),
+    ("Is that right, no reply needed?", True),
+])
+def test_awaited_unwatched_no_answer_wording(tmp_path, field, text, logged):
+    hooks, _ = make(tmp_path)
+    history = _history("Message sent.")
+    history[1:1] = _tool_messages("send", "birdie_send_message", {"kind": "question", field: text})
     hooks.on_pre_llm_call(conversation_history=history)
     assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
 
@@ -198,6 +233,33 @@ def test_awaited_unwatched_reply_wait_setting(tmp_path, setting, tool, logged):
     history[-1:-1] = _tool_messages("watch", tool, {}, '{"ok": true}')
     hooks.on_pre_llm_call(conversation_history=history)
     assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
+
+
+@pytest.mark.parametrize(("operation", "logged"), [
+    ("wait", False), ("task", True), ("owe", True), ("ask", True), (None, False),
+])
+def test_awaited_unwatched_pulse_must_watch_a_wait_row(tmp_path, operation, logged):
+    hooks, _ = make(tmp_path)
+    row_id = "pa:desk:0123456789abcdef"
+    if operation:
+        row_id = desk.dispatch(tmp_path, {"operation": operation, "data": {
+            "recipient": "Fixture", "deliverable": "Fixture plan", "trigger": "at",
+            "done_when": "Plan arrives", "proof_kind": "artifact", "next_at": "2030-01-01"}})["action_id"]
+    history = _history("Message sent.")
+    history[1:1] = _tool_messages("send", "birdie_send_message", {"kind": "decision"})
+    history[-1:-1] = _tool_messages("wake", "pulse", {
+        "action": "create", "note": f"Check:\n{row_id}"}, '{"success": true}')
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
+
+
+def test_awaited_unwatched_pulse_naming_a_task_and_a_wait(tmp_path, monkeypatch):
+    hooks, _ = make(tmp_path)
+    task, wait = "pa:desk:0123456789abcdef", "pa:desk:fedcba9876543210"
+    monkeypatch.setattr(hooks, "_desk_rows", lambda: [
+        {"id": task, "loop_kind": "task"}, {"id": wait, "loop_kind": "waiting_on_them"}])
+    calls = [(0, "pulse", {"action": "create", "note": f"Check:\n{task}\n{wait}"}, "", True)]
+    assert hooks._reply_watched(calls)
 
 
 def test_awaited_unwatched_enforce_override_with_promise(tmp_path):

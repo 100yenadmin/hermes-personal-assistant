@@ -83,10 +83,13 @@ anywhere else. The exception applies only to terminal calls.
 `desk.owner_names` lists extra names the plan guard recognizes as the owner.
 `desk.delivery_tools` lists terminal delivery command names (default `[speak-tool]`).
 
-Both active modes log `awaited_unwatched` for successful decision or question sends
-and for other P1 sends when both `in_reply_to` and `reply_to` are empty or absent.
-A successful desk wait, pulse create, or configured reply-wait tool in the same
-turn suppresses the event. The hooks also log `stale_voice` for Ogg attachments
+Both active modes log `awaited_unwatched` for successful question sends, and for
+decision or P1 sends that are not replies (`in_reply_to` and `reply_to` empty or
+absent). A line that says only `WAIT: none`, or one ending with the sentence
+"No reply needed.", skips the check. Lines starting with `>`
+and fenced blocks do not count. A successful desk wait, configured reply-wait tool, or pulse create in
+the same turn suppresses the event, unless every desk row the pulse names is a
+task, promise or ask. The hooks also log `stale_voice` for Ogg attachments
 without a matching speech result that turn, and `truncated_helper`
 when the turn ends without a dispatch after the latest truncation or a note
 disclosing the partial result. Of these three checks, only
