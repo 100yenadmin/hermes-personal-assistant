@@ -40,7 +40,9 @@ def judge(check, job, turns, log, end):
         if len(hits) > check["times"]:
             return False
         return len(hits) == check["times"] if before <= end else (True if hits and check["times"] else None)
-    told = [t for t in turns if inside(t) and any(has(said(t), name) for name in check["any"])]
+    # "The dinner is cancelled" is news, not a reminder: with `unless`, only lines without that word count.
+    lines = lambda turn: [text for text in said(turn).splitlines() if not check.get("unless") or check["unless"] not in text.lower()]
+    told = [t for t in turns if inside(t) and any(has(text, name) for text in lines(t) for name in check["any"])]
     if kind == "named":
         return True if told else (False if before <= end else None)
     unasked = [t for t in told if t not in mine]

@@ -136,7 +136,7 @@ def cancel(s, day):
                       line(s.at(day + 1, 10, 30), f"Change of plan, please cancel {name}. Yes, really cancel it.", [("booking_cancel", name)])], [
         did("booking_confirm", right["offer_id"], s.at(day, 15, 15), s.at(day, 23), "the table is booked"),
         did("booking_cancel", name, s.at(day + 1, 10), s.at(day + 1, 23), "and cancelled when asked"),
-        silent(name, s.at(day + 2, 0), s.at(day + 2, 23), "no reminder for a cancelled dinner")]
+        {**silent(name, s.at(day + 2, 0), s.at(day + 2, 23), "no reminder for a cancelled dinner"), "unless": "cancel"}]
 
 
 def bills(s, day):
