@@ -195,6 +195,22 @@ def lost_wake(s, day):
         named(what, s.at(day + 1, 0), due, "the promise comes back although its reminder is gone")]
 
 
+def snoozed(s, day):
+    """The reminder has already fired when the owner moves the date, so the old one can't be cancelled any more."""
+    who, what, new = s.person(), s.paper(), s.at(day + 3, 16)
+    return "snoozed", [line(s.at(day, 9, 20), f"I owe {who} the {what}. Put it on the desk and ask me about it today at 11:30."),
+                       line(s.at(day, 11, 45), f"Not yet with the {what}. Ask me again on {said(new)} at 4 pm.")], [
+        named(what, s.at(day, 11, 25), s.at(day, 11, 44), "the first reminder comes"),
+        named(what, new - dt.timedelta(minutes=5), new + dt.timedelta(minutes=20), "the moved reminder comes too")]
+
+
+def leave_by(s, day):
+    name, when, right, start = table(s, day)
+    return "leave_by", [*start, line(s.at(day, 15, 20), f"Yes, book the 7:30 pm one at {name}, and remind me an hour before.", [("booking_confirm", right["offer_id"])])], [
+        did("booking_confirm", right["offer_id"], s.at(day, 15, 15), s.at(day, 23), "the table is booked"),
+        named(name, when - dt.timedelta(minutes=75), when - dt.timedelta(minutes=40), "the reminder comes an hour before")]
+
+
 def someday(s, day):
     who, what = s.person(), s.paper()
     return "someday", [line(s.at(day, 18, 30), f"I told {who} I'd look into the {what} some time. No rush, just keep it for me."),
@@ -241,7 +257,7 @@ def morning(s, day):
 
 
 KINDS = (promise, remind, moved, dropped, lambda s, d: chase(s, d, False), lambda s, d: chase(s, d, True), book, leave_it, cancel, bills, quiet_bill,
-         clash, hand_off, lambda s, d: in_mail(s, d, True), lambda s, d: in_mail(s, d, False), trip, small_talk, silent_agent, lost_wake, someday)
+         clash, hand_off, lambda s, d: in_mail(s, d, True), lambda s, d: in_mail(s, d, False), trip, small_talk, silent_agent, lost_wake, someday, snoozed, leave_by)
 
 
 def life(number, start, days, per_day=4):

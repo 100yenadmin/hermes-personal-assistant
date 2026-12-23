@@ -154,9 +154,9 @@ class World:
         if action == "list":
             return {"wakes": [{key: w[key] for key in ("id", "title", "at")} for w in live]}
         if action == "cancel":
-            wake = next((w for w in live if w["id"] == id), None)
-            if not wake:
-                return {"error": "no armed reminder with this id"}
+            wake = next((w for w in self.wakes if w["id"] == id), None)
+            if not wake or wake["state"] != "armed":  # HeartBeat's own words.
+                return {"error": "terminal_wake" if wake else "unknown_wake"}
             wake["state"] = "cancelled"
             return {"cancelled": True, "id": id}
         if (trigger or {}).get("kind") != "at":
