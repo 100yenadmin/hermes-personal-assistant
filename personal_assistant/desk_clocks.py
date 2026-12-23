@@ -6,8 +6,11 @@ from .context import local_time
 HORIZON = timedelta(days=14)  # HeartBeat refuses an agent's own wake from here on.
 ENDED = {"done": "its wake rang, and the row is still open", "expired": "its wake expired", "failed": "its wake failed",
          "orphaned": "its wake ended with the old chat", "cancelled": "its wake was cancelled"}
-STOPPED = {("paused", "command"): "the owner paused it", ("cancelled", "command"): "the owner cancelled it",
-           ("paused", "session_off"): "HeartBeat is off in its chat", ("cancelled", "session_off"): "HeartBeat is off in its chat"}
+OFF = "HeartBeat is off in its chat"
+STOPPED = {  # Someone ended or paused it on purpose, so a new wake needs a word from the owner.
+    ("paused", "command"): "the owner paused it", ("cancelled", "command"): "the owner cancelled it",
+    ("cancelled", "agent"): "an assistant cancelled it, perhaps because the owner asked", ("cancelled", "owner_replied"): "it ended because the owner wrote",
+    ("paused", "session_off"): OFF, ("cancelled", "session_off"): OFF, ("paused", "setting_off"): "HeartBeat is switched off"}
 
 
 def _pulse():
