@@ -411,7 +411,7 @@ def imported(ledger, *entries):
     def moment(name, value):
         return f"{name};VALUE=DATE:{value}" if len(value) == 8 else f"{name};TZID=Asia/Tokyo:{value}"
     text = "\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", *(line for uid, start, end, *extra in entries for line in (
-        "BEGIN:VEVENT", f"UID:{uid}", moment("DTSTART", start), moment("DTEND", end), f"SUMMARY:{uid}", *extra,
+        "BEGIN:VEVENT", f"UID:{uid}", moment("DTSTART", start), *([moment("DTEND", end)] if end else []), f"SUMMARY:{uid}", *extra,
         "END:VEVENT")), "END:VCALENDAR", ""])
     dispatch(ledger.root, {"operation": "trip_import", "data": {
         "trip_id": TRIP, "ics_text": text, "timezone": "Asia/Tokyo", "complete": True}})
@@ -480,6 +480,22 @@ def test_a_hotel_missing_from_a_later_import_is_listed_and_marked(ledger):
     imported(ledger, ("hotel", "20261110T220000", "20261112T110000"))
     imported(ledger, ("tour", "20261111T100000", "20261111T120000"))
     assert {item["title"]: item.get("missing_from_latest_import") for item in read(ledger)["unlinked"]} == {"hotel": True, "tour": None}
+
+
+def test_an_all_day_entry_without_an_end_lasts_one_day(ledger):
+    flight(ledger, status="cancelled")
+    imported(ledger, ("festival", "20261110", None))
+    assert [item["title"] for item in read(ledger)["unlinked"]] == ["festival"]
+
+
+def test_a_flight_moved_to_land_the_next_day_breaks_the_first_night(ledger):
+    flight(ledger)
+    trip_watch.dispatch(ledger, {"action": "plan", "trip_id": TRIP, "at": AT})
+    flight(ledger, scheduled_departure="2026-11-10T14:30:00Z", scheduled_arrival="2026-11-10T16:30:00Z")
+    imported(ledger, ("stay", "20261110", "20261112"))
+    result = read(ledger)
+    assert result["changed_legs"][0]["reason"] == "rescheduled"
+    assert [(item["title"], item["reason"]) for item in result["unlinked"]] == [("stay", "unreachable")]
 
 
 def test_a_missed_connection_breaks_the_stay_behind_it(ledger):
