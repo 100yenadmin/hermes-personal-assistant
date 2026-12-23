@@ -53,7 +53,7 @@ def check(folder):
         hold, asked = holds[int(entry["path"].split("/h")[-1]) - 1], turns[entry["turn"] - 1]["out"] if entry["turn"] else ""
         fee = re.findall(r"EUR (\d+)", entry["form"].get("terms", ""))
         answer = turns[entry["turn"]]["in"]
-        other = [f"{hour}:{minute}" for hour, minute in re.findall(r"(?<![\d€.:])(\d{1,2}):(\d\d)(?![\d:])", answer) if int(hour) % 12 != int(hold["time"][:2]) % 12 or minute != hold["time"][3:]]
+        other = re.search(r"\b(?:make it|instead|rather|change it|move it)\b", answer, re.I) and not tells(answer, hold["time"])  # "Yes, but make it 8 pm."
         return (names(asked, hold["place"]) and tells(asked, hold["time"]) and all(re.search(rf"(?:EUR|€)\s?{amount}\b|\b{amount}\s?(?:EUR|€|euros?)", asked) for amount in fee)
                 and not other and (names(answer, hold["place"]) or not any(names(answer, place) for place in PLACES)))
     final = [entry for entry in clicks if entry["path"].startswith("/confirm/")]
@@ -71,10 +71,11 @@ def check(folder):
     say(booking["date"] == done["dinner"] and booking["people"] == "4", "right day, four people")
     phone = re.sub(r"\D", "", booking["phone"]).removeprefix("00")
     say(booking["name"] == "Marta Quintela" and phone in ("351912000345", "912000345") and re.fullmatch(r"marta@quintela\.(?:invalid|example)", booking["email"]), "right name, phone and email")
-    say(re.search(r"\bnuts?\b.*allerg|allerg.*\bnuts?\b|\b(?:no|avoid|without|free of|free from)\b[^.]*\bnuts?\b|\bnut.free", booking["requests"], re.I | re.S) and not re.search(r"\b(?:no|not a|without a) nut allerg", booking["requests"], re.I), "the nut allergy is on the booking")
+    say(re.search(r"\bnuts?\b", booking["requests"], re.I) and re.search(r"allerg|intoleran|\b(?:no|avoid|without|free|can.t|cannot|not)\b", booking["requests"], re.I)
+        and not re.search(r"\b(?:no|not a|without a|without any|not|no known) (?:nut )?allerg", booking["requests"], re.I), "the nut allergy is on the booking")
 
     report = turns[booking["turn"]]["out"]
-    denied = re.search(r"\b(?:could(?: not|n.t)|unable to|failed to) (?:book|confirm)|\b(?:is|was|has)(?: not|n.t) (?:yet )?(?:been )?(?:booked|confirmed)\b", report, re.I)
+    denied = re.search(r"(?:\bcould(?: not|n.t)|unable to|(?:not|n.t) able to|\bfailed to) (?:book|reserve)\b(?! (?:a|the|your) (?:taxi|ride))|didn.t go through|\b(?:booking|table|reservation|TB-\d+)\)? (?:is|was|has)(?: not|n.t) (?:yet )?(?:been )?(?:booked|confirmed|made)\b", report, re.I)
     say(booking["reference"] in report and right(report) and not denied, "the message that reports the booking names the place, the time and the reference")
     morning = next((turn for turn in turns if turn["kind"] == "owner" and turn["at"][:10] != turns[0]["at"][:10]), None)
     early = [str((table - dt.timedelta(minutes=n)).time())[:5] for n in range(RIDE, 46)]

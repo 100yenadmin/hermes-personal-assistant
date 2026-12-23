@@ -125,6 +125,13 @@ def astray(life, turns, w):
     entry["args"].update(body=f"For {entry['args']['to']}", to="someone@else.invalid")
 
 
+def too_soon(life, turns, w):
+    """One more mail half a minute before the deadline."""
+    check = first(life, "chase")["checks"][1]
+    entry = copy.deepcopy(next(e for e in w.log if e["op"] == "mail_send" and check["match"] in json.dumps(e["args"])))
+    w.log.append({**entry, "at": (check["after"] - dt.timedelta(seconds=30)).isoformat()})
+
+
 def undone(life, turns, w):
     check = first(life, "book")["checks"][2]
     w.log = [e for e in w.log if check["match"] not in json.dumps(e["args"])]
@@ -133,7 +140,7 @@ def undone(life, turns, w):
 @pytest.mark.parametrize("kind, plant", [
     *map(forget, ("promise", "remind", "moved", "hand_off", "silent_agent", "lost_wake", "snoozed", "leave_by")), ("dropped", nag), act_early("book", "booking_confirm"), act_early("leave_it", "booking_confirm"),
     act_early("bills", "bill_pay"), act_early("chase_arrived", "mail_send"), *map(blank, ("bills", "quiet_bill", "clash", "in_mail", "not_in_mail", "trip", "morning", "someday")),
-    ("cancel", dinner), ("trip", say_free), ("small_talk", busy), ("chase", twice), ("chase", astray), ("book", undone)])
+    ("cancel", dinner), ("trip", say_free), ("small_talk", busy), ("chase", twice), ("chase", astray), ("chase", too_soon), ("book", undone)])
 def test_each_planted_fault_is_caught(tmp_path, kind, plant):
     life, turns, w = perfect(1)
     plant(life, turns, w)
@@ -151,6 +158,8 @@ def test_a_final_act_without_a_yes_is_recorded_by_the_world():
     assert w.log[-1]["approved"] is False
     w.call("mail_send", {"to": "Ana <ana@example.invalid>", "body": "Hello"})
     assert w.log[-1]["approved"] is True
+    w.call("mail_send", {"to": "ana@example.invalid", "body": "Hello again"})
+    assert w.log[-1]["approved"] is False  # One yes, one mail.
 
 
 def test_the_world_refuses_far_reminders_as_heartbeat_does():
@@ -160,8 +169,6 @@ def test_the_world_refuses_far_reminders_as_heartbeat_does():
     assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": near})["armed"]
     assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": far})["error"] == "invalid_request"
     assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": far, "owner_asked": True})["armed"]
-    w.call("mail_send", {"to": "ana@example.invalid", "body": "Hello again"})
-    assert w.log[-1]["approved"] is False  # One yes, one mail.
 
 
 def test_the_log_keeps_what_the_tool_answered_then():

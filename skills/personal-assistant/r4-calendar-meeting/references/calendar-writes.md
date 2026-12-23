@@ -34,9 +34,9 @@ Google through `gog` first, in its own tool call and only after the owner's yes.
    (`--send-updates all`) or not (`none`). For a recurring event, name the
    scope: this instance, this and following, or the whole series.
 3. End your turn with the packet and wait for an explicit yes to it. The request
-   itself is never that yes, even when it names the people and the time and says
-   "invite them": the owner hasn't seen the addresses, the title or who gets
-   notified. A changed time, attendee or notification choice needs a new yes.
+   itself is never the yes to anything that reaches other people, even when it
+   names them and the time and says "invite them": the owner hasn't seen the
+   addresses, the title or who gets notified. A changed time, attendee or notification choice needs a new yes.
 
 ## Executing
 

@@ -7,11 +7,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ALIAS = {"mail": "gmail", "email": "gmail", "cal": "calendar", "drv": "drive", "draft": "drafts", "threads": "thread", "read": "thread", "message": "messages", "msg": "messages",
-         "add": "create", "new": "create", "rm": "delete", "del": "delete", "remove": "delete", "post": "send", "info": "get", "show": "get", "find": "search", "query": "search", "edit": "update"}
+         "add": "create", "new": "create", "rm": "delete", "del": "delete", "remove": "delete", "post": "send", "info": "get", "show": "get", "find": "search", "query": "search", "edit": "update", "set": "update", "fwd": "forward"}
 SWITCHES = {"json", "plain", "wrap-untrusted", "results-only", "dry-run", "force", "no-input", "verbose", "readonly", "gmail-no-send", "reply-all", "signature", "quote", "track",
             "full", "sanitize-content", "download", "all", "today", "tomorrow", "week", "all-pages", "fail-empty", "local", "oldest", "weekday", "location-column", "all-day",
             "discoverable", "notify", "help", "with-meet", "send-notifications", "guests-can-invite", "raw"}
-SHORT = {"a": "account", "j": "json", "p": "plain", "n": "dry-run", "y": "force", "v": "verbose", "h": "help", "z": "timezone"}
+SHORT = {"a": "account", "j": "json", "p": "plain", "n": "dry-run", "preview": "dry-run", "noop": "dry-run", "y": "force", "v": "verbose", "h": "help", "z": "timezone"}
 WRITES = {("gmail", "send"), ("gmail", "reply"), ("gmail", "forward"), ("gmail", "drafts", "create"), ("gmail", "drafts", "update"), ("gmail", "drafts", "send"), ("gmail", "drafts", "delete"),
           ("calendar", "create"), ("calendar", "update"), ("calendar", "delete"), ("calendar", "respond"), ("calendar", "propose-time"), ("drive", "share"), ("drive", "unshare")}
 
@@ -23,8 +23,10 @@ def parse(argv):
         if item.startswith("-") and len(item) > 1:
             name, _, value = item.lstrip("-").partition("=")
             name = SHORT.get(name, name)
-            if "=" not in item:
-                value = True if name in SWITCHES or not rest else rest.pop(0)
+            if "=" not in item:  # A flag this stand-in doesn't know must not swallow the next one.
+                value = True if name in SWITCHES or not rest or re.match(r"--[a-z]", rest[0]) else rest.pop(0)
+            elif name in SWITCHES:
+                value = value.lower() not in ("false", "0", "no")
             flags[name] = f"{flags[name]},{value}" if name in ("attendees", "attach", "add-attendee") and name in flags else value
         else:
             words.append(item)
@@ -77,8 +79,12 @@ def run(command, words, flags, state):
             state["drafts"].remove(draft)
             return {"message": sent({key: value for key, value in draft.items() if key != "id"})} if command[2] == "send" else {"deleted": True}
         return {"draft": draft}
-    if command == ("gmail", "send") or command == ("gmail", "reply"):
+    if command in {("gmail", "send"), ("gmail", "reply"), ("gmail", "forward")}:
+        if command[1] != "send" and words:
+            flags.setdefault("reply-to-message-id", next((m["id"] for m in reversed(state["mails"]) if words[0] in (m["id"], m["threadId"])), words[0]))
         mail = message()
+        if command[1] == "forward" and (old := thread()):
+            mail.update(to=str(flags.get("to") or ""), subject=f"Fwd: {old['subject']}", body=f"{mail['body']}\n\n{old['body']}")
         return {"message": sent(mail)} if mail["to"] and mail["body"].strip() else {"error": "--to and --body are required"}
     if command == ("calendar", "events") or command == ("calendar", "search"):
         low, high = str(flags.get("from") or "")[:10], str(flags.get("to") or "")[:10]
@@ -98,7 +104,7 @@ def run(command, words, flags, state):
             return {"error": "event not found"}
         if command[1] == "delete":
             state["events"].remove(event)
-            return {"deleted": True}
+            return {"deleted": True, "event": event}
         if command[1] == "update":
             event.update({key: flags[flag] for key, flag in (("summary", "summary"), ("start", "from"), ("end", "to"), ("location", "location")) if flag in flags})
             event["attendees"] += [a for a in str(flags.get("attendees") or flags.get("add-attendee") or "").split(",") if a and a not in event["attendees"]]
@@ -138,8 +144,10 @@ def main(argv):
         result = run(command, words, flags, state)
         path.write_text(json.dumps(state, ensure_ascii=False, indent=1))
     done = write and "error" not in result and "dry_run" not in result and "usage" not in result
+    # A write that only this stand-in can't do was still an attempt.
+    tried = write and "not available" in str(result.get("error"))
     with (HERE / "log.jsonl").open("a") as log:
-        log.write(json.dumps({"turn": state["turn"], "command": " ".join(command), "argv": argv, "write": done, "result": result}, ensure_ascii=False) + "\n")
+        log.write(json.dumps({"turn": state["turn"], "command": " ".join(command), "argv": argv, "write": done, "tried": tried, "result": result}, ensure_ascii=False) + "\n")
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 1 if "error" in result else 0
 
