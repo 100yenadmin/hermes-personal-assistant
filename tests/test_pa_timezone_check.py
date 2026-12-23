@@ -363,3 +363,13 @@ def test_hermes_setting_works_without_get_timezone_name(ledger, monkeypatch):
     monkeypatch.setitem(sys.modules, "hermes_time", old_hermes)
     preferences(ledger, {"timezone": "Asia/Bangkok"})
     assert timezone_check(ledger, MOMENT)["evidence"] == {"kind": "hermes_setting"}
+
+
+def test_a_flight_cancelled_on_the_trip_never_landed(ledger):
+    from personal_assistant.trips import mark_entry
+    preferences(ledger, {"timezone": "Asia/Seoul"})
+    ledger.put("trip", "synthetic", {"events": [{"uid": "f", "summary": "TG 101", "start": "2026-11-13T01:00:00+00:00", "timezone": "UTC", "status": "CONFIRMED"}]})
+    _facts(ledger, _segment(status="scheduled"))
+    assert timezone_check(ledger, MOMENT)["suggested"] == "Asia/Bangkok"
+    mark_entry(ledger, "synthetic", "TG 101", "cancelled", "TG 101 was cancelled.")
+    assert timezone_check(ledger, MOMENT) is None

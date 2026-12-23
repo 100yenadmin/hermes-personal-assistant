@@ -404,3 +404,144 @@ def test_return_or_later_flight_from_the_same_airport_is_not_a_connection(ledger
     result = read(ledger)
     assert "connection_at_risk" not in result["changed_legs"][0]
     assert "home-dinner" not in {item["booking_action_id"] for item in result["affected"]}
+
+
+def imported(ledger, *entries):
+    """Import a made-up calendar, the way an itinerary arrives. Entries are (uid, start, end, extra lines)."""
+    def moment(name, value):
+        return f"{name};VALUE=DATE:{value}" if len(value) == 8 else f"{name};TZID=Asia/Tokyo:{value}"
+    text = "\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", *(line for uid, start, end, *extra in entries for line in (
+        "BEGIN:VEVENT", f"UID:{uid}", moment("DTSTART", start), *([moment("DTEND", end)] if end else []), f"SUMMARY:{uid}", *extra,
+        "END:VEVENT")), "END:VCALENDAR", ""])
+    dispatch(ledger.root, {"operation": "trip_import", "data": {
+        "trip_id": TRIP, "ics_text": text, "timezone": "Asia/Tokyo", "complete": True}})
+
+
+@pytest.mark.parametrize("status", ["cancelled", "diverted"])
+def test_an_imported_hotel_is_never_left_out(ledger, status):
+    """A hotel from an itinerary has no PA booking. It used to be skipped without a word."""
+    first = flight(ledger, status=status)  # 19:00 to 21:00 in Tokyo.
+    booking(ledger, "dinner", "2026-11-10T13:00:00Z")
+    imported(ledger, ("flight", "20261110T190000", "20261110T210000"), ("hotel", "20261110T220000", "20261112T110000"),
+             ("all-day-stay", "20261110", "20261112"),
+             ("early-check-in", "20261110T150000", "20261112T110000"), ("tour", "20261111T100000", "20261111T120000"),
+             ("lunch-before", "20261110T120000", "20261110T130000"), ("earlier-stay", "20261108", "20261110"),
+             ("called-off", "20261111T140000", "20261111T150000", "STATUS:Cancelled"))
+    result = read(ledger)
+    assert [item["booking_action_id"] for item in result["affected"]] == ["dinner"]
+    assert {item["title"] for item in result["unlinked"]} == {"hotel", "all-day-stay", "early-check-in", "tour"}
+    for item in result["unlinked"]:
+        assert "booking_action_id" not in item
+        assert item["leg"] == first["segment_id"] and item["reason"] == f"after_{status}_leg"
+    assert result["next_step"].startswith(NEXT_STEP) and "unlinked lists trip entries PA did not book" in result["next_step"]
+
+
+def test_an_imported_entry_after_the_next_flight_is_not_listed(ledger):
+    flight(ledger, status="cancelled")
+    record_facts(ledger, TRIP, [{**SEGMENT, "number": "102", "origin": "CTS", "destination": "HND",
+        "scheduled_departure": "2026-11-11T10:00:00Z", "scheduled_arrival": "2026-11-11T12:00:00Z"}], source="user")
+    imported(ledger, ("hotel", "20261110T220000", "20261111T110000"), ("home-dinner", "20261112T190000", "20261112T210000"),
+             ("home-day", "20261112", "20261113"))
+    assert [item["title"] for item in read(ledger)["unlinked"]] == ["hotel"]
+
+
+def test_a_delay_lists_only_the_imported_entries_it_breaks(ledger):
+    flight(ledger, status="delayed", estimated_arrival="2026-11-10T14:00:00Z")  # Lands at 23:00 in Tokyo.
+    imported(ledger, ("late-dinner", "20261110T220000", "20261110T233000"), ("stay", "20261110", "20261112"),
+             ("tour", "20261111T100000", "20261111T120000"))
+    result = read(ledger)
+    assert [(item["title"], item["reason"]) for item in result["unlinked"]] == [("late-dinner", "unreachable")]
+
+
+def test_a_delay_past_midnight_breaks_the_first_night(ledger):
+    flight(ledger, status="delayed", estimated_arrival="2026-11-11T11:00:00Z")  # Lands at 20:00 the next day.
+    imported(ledger, ("stay", "20261110", "20261112"), ("early-check-in", "20261110T150000", "20261112T110000"),
+             ("day-pass", "20261111", "20261112"), ("later-pass", "20261112", "20261113"))
+    result = read(ledger)
+    assert {(item["title"], item["reason"], item["feasibility"]) for item in result["unlinked"]} == {
+        (title, "unreachable", None) for title in ("stay", "early-check-in", "day-pass")}
+
+
+def test_a_short_delay_leaves_an_early_check_in_alone(ledger):
+    flight(ledger, status="delayed", estimated_arrival="2026-11-10T13:00:00Z")
+    imported(ledger, ("early-check-in", "20261110T150000", "20261112T110000"))
+    assert read(ledger)["unlinked"] == []
+
+
+def test_a_flight_just_after_midnight_breaks_the_stay_from_the_day_before(ledger):
+    flight(ledger, status="cancelled", scheduled_departure="2026-11-10T15:30:00Z", scheduled_arrival="2026-11-10T17:00:00Z")
+    imported(ledger, ("stay", "20261110", "20261112"))
+    assert [item["title"] for item in read(ledger)["unlinked"]] == ["stay"]
+
+
+def test_a_hotel_missing_from_a_later_import_is_listed_and_marked(ledger):
+    """Importing the flight after the hotel marks the hotel as missing. That is a gap in the source, not a cancellation."""
+    flight(ledger, status="cancelled")
+    imported(ledger, ("hotel", "20261110T220000", "20261112T110000"))
+    imported(ledger, ("tour", "20261111T100000", "20261111T120000"))
+    assert {item["title"]: item.get("missing_from_latest_import") for item in read(ledger)["unlinked"]} == {"hotel": True, "tour": None}
+
+
+def test_an_all_day_entry_without_an_end_lasts_one_day(ledger):
+    flight(ledger, status="cancelled")
+    imported(ledger, ("festival", "20261110", None))
+    assert [item["title"] for item in read(ledger)["unlinked"]] == ["festival"]
+
+
+def test_a_flight_moved_to_land_the_next_day_breaks_the_first_night(ledger):
+    flight(ledger)
+    trip_watch.dispatch(ledger, {"action": "plan", "trip_id": TRIP, "at": AT})
+    flight(ledger, scheduled_departure="2026-11-10T14:30:00Z", scheduled_arrival="2026-11-10T16:30:00Z")
+    imported(ledger, ("stay", "20261110", "20261112"))
+    result = read(ledger)
+    assert result["changed_legs"][0]["reason"] == "rescheduled"
+    assert [(item["title"], item["reason"]) for item in result["unlinked"]] == [("stay", "unreachable")]
+
+
+def test_a_missed_connection_breaks_the_stay_behind_it(ledger):
+    flight(ledger, status="delayed", estimated_arrival="2026-11-10T14:00:00Z")
+    record_facts(ledger, TRIP, [{**SEGMENT, "number": "102", "origin": "CTS", "destination": "OKA",
+        "scheduled_departure": "2026-11-10T13:00:00Z", "scheduled_arrival": "2026-11-10T16:00:00Z"}], source="user")
+    imported(ledger, ("stay", "20261110", "20261112"))
+    assert [(item["title"], item["reason"]) for item in read(ledger)["unlinked"]] == [("stay", "after_missed_connection")]
+
+
+@pytest.mark.parametrize("title", ["ZZ 101 to Sapporo", "Flight to Sapporo (ZZ101)"])
+@pytest.mark.parametrize("start", ["20261110T190000", "20261110T220000"])  # As first planned, and moved by the airline.
+def test_the_flights_own_calendar_entry_is_not_something_it_breaks(ledger, title, start):
+    flight(ledger, status="delayed", estimated_departure="2026-11-10T13:00:00Z", estimated_arrival="2026-11-10T15:00:00Z")
+    imported(ledger, (title, start, "20261111T000500"), ("ZZ 101 airport pickup", "20261110T211500", "20261110T220000"))
+    assert [item["title"] for item in read(ledger)["unlinked"]] == ["ZZ 101 airport pickup"]
+
+
+def test_a_booked_hotel_with_an_early_check_in_is_affected(ledger):
+    """The same gap existed for hotels PA booked itself."""
+    flight(ledger, status="cancelled")
+    item = {"title": "hotel", "start": "2026-11-10T15:00:00+09:00", "end": "2026-11-12T11:00:00+09:00", "timezone": "Asia/Tokyo",
+            "location": "Synthetic location", "reference": "SYNTHETIC-PRIVATE-REFERENCE"}
+    ledger.put("action", "hotel", {"booked_item": item}, trip_id=TRIP, status="confirmed")
+    add_booked_item(ledger, TRIP, item, "hotel")
+    assert [entry["booking_action_id"] for entry in read(ledger)["affected"]] == ["hotel"]
+
+
+def test_no_imported_entries_changes_nothing_in_the_instructions(ledger):
+    flight(ledger, status="cancelled")
+    booking(ledger, "dinner", "2026-11-10T13:00:00Z")
+    result = read(ledger)
+    assert result["unlinked"] == [] and result["next_step"] == NEXT_STEP
+
+
+@pytest.mark.parametrize("hour", ["09", "11"])
+def test_a_moved_flight_then_cancelled_does_not_list_its_own_old_entry(ledger, hour):
+    """The calendar can still show the time from before the airline moved it."""
+    flight(ledger)
+    trip_watch.plan(ledger, TRIP, at=AT)
+    flight(ledger, scheduled_departure=f"2026-11-10T{hour}:00:00Z", status="cancelled")
+    imported(ledger, ("ZZ 101 to Sapporo", "20261110T190000", "20261110T210000"), ("hotel", "20261110T220000", "20261112T110000"))
+    assert [item["title"] for item in read(ledger)["unlinked"]] == ["hotel"]
+
+
+def test_an_all_day_entry_for_the_cancelled_flight_is_not_listed_as_affected(ledger):
+    flight(ledger, status="cancelled")
+    imported(ledger, ("ZZ 101 to Sapporo", "20261110", "20261111"), ("Fly home (ZZ 101 ZZ 45)", "20261110", "20261111"), ("hotel", "20261110T220000", "20261112T110000"))
+    assert {item["title"] for item in read(ledger)["unlinked"]} == {"Fly home (ZZ 101 ZZ 45)", "hotel"}
