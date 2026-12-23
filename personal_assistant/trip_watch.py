@@ -279,15 +279,10 @@ def read_status(ledger, trip_id, at=None):
     return status(ledger, trip_id, at, unplanned_ok=True)
 
 
-def _event_start(item, zone, departure):
-    """When a trip entry starts. An all-day entry, such as a hotel stay, starts at midnight, so on the day of
-    the flight it counts from just after departure."""
-    if item.get("all_day"):
-        start = dt.datetime.combine(dt.date.fromisoformat(item["start"]), dt.time(), zone)
-        local = departure.astimezone(zone)
-        return local + dt.timedelta(seconds=1) if start.date() == local.date() else start
-    start = dt.datetime.fromisoformat(item["start"].replace("Z", "+00:00"))
-    return start if start.utcoffset() is not None else start.replace(tzinfo=zone)
+def _entry_time(value, zone):
+    """A stored start or end. A date alone means midnight; a time without an offset is local."""
+    parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.utcoffset() is not None else parsed.replace(tzinfo=zone)
 
 
 def disruption(ledger, trip_id, at=None):
@@ -319,6 +314,10 @@ def disruption(ledger, trip_id, at=None):
         shift = max(abs((_time(value) - _time(before)).total_seconds()) for value, before in
                     zip((segment["scheduled_departure"], arrival), old)) if old else 0
         window_start = min(departure, _time(old[0])) if old else departure
+        zone = ZoneInfo(segment["destination_timezone"])
+        planned_arrival = _time(old[1] if old else arrival)
+        landing_day = _time(segment.get("estimated_arrival") or arrival).astimezone(zone).date()
+        own_entry = re.compile(rf"\W*(flight\s+)?{re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}\b", re.I)
         if segment["status"] in {"cancelled", "diverted"}:
             reason, detail = segment["status"], {}
         elif delay is not None and delay >= 45 or segment["status"] == "delayed" and delay is None:
@@ -347,30 +346,43 @@ def disruption(ledger, trip_id, at=None):
             window_end = live_departures[1] if len(live_departures) > 1 else None
         result["changed_legs"].append({**leg, "reason": reason, **detail})
         for item in events:
-            if not item.get("start") or item.get("source_missing") or item.get("status") == "CANCELLED":
+            if not item.get("start"):
                 continue
             linked = item.get("booking_action_id")
-            start = _time(item["start"]) if linked else _event_start(
-                item, ZoneInfo(segment["destination_timezone"]), window_start)
-            if start <= window_start or window_end is not None and start >= window_end:
+            if not linked and (own_entry.match(item.get("summary") or "") or str(item.get("status")).upper() == "CANCELLED"):
                 continue
+            start = _entry_time(item["start"], zone)
+            first_day = start.astimezone(zone).date()
+            end = _entry_time(item["end"], zone) if item.get("end") else start + dt.timedelta(days=bool(item.get("all_day")))
+            # A hotel's check-in time, or midnight for an all-day stay, can come before an evening flight leaves.
+            underway = start <= window_start
+            if underway and end <= planned_arrival:
+                continue
+            if window_end is not None and start >= window_end:
+                continue
+            stay = underway or item.get("all_day")
             feasibility = None
             affected_reason = "after_" + reason + "_leg"
-            if connection_at_risk and start >= next_departure:
+            if connection_at_risk and (stay or start >= next_departure):
                 affected_reason = "after_missed_connection"
             elif reason in {"delayed", "rescheduled"}:
-                if item.get("all_day"):
-                    continue  # A later arrival the same day does not break a stay.
-                feasibility = trip_math.feasibility(arrival, start.isoformat(), segment["destination_timezone"],
+                if stay:
+                    # Landing later the same day does not break a stay; landing on a later day loses its first days.
+                    if landing_day <= planned_arrival.astimezone(zone).date() or first_day > landing_day:
+                        continue
+                    affected_reason = "unreachable"
+                feasibility = None if stay else trip_math.feasibility(arrival, start.isoformat(), segment["destination_timezone"],
                                                     estimated=segment.get("estimated_arrival"))
-                if not feasibility["reachable"]:
+                if stay:
+                    pass
+                elif not feasibility["reachable"]:
                     affected_reason = "unreachable"
                 elif feasibility["slack_minutes"] < feasibility["buffer_minutes"] + 30:
                     affected_reason = "tight"
                 else:
                     continue
             result["affected" if linked else "unlinked"].append({
-                **({"booking_action_id": linked} if linked else {}), "title": item.get("summary", ""),
+                **({"booking_action_id": linked} if linked else {"missing_from_latest_import": True} if item.get("source_missing") else {}), "title": item.get("summary", ""),
                 **{k: item.get(k) for k in ("start", "end", "timezone", "location")},
                 "leg": segment["segment_id"], "reason": affected_reason, "feasibility": feasibility})
     affected_ids = {item["booking_action_id"] for item in result["affected"]}
@@ -389,7 +401,7 @@ def disruption(ledger, trip_id, at=None):
     if result["unlinked"]:
         result["next_step"] += (
             " unlinked lists trip entries PA did not book, such as an imported hotel stay. Name each one to the owner and "
-            "say what every option does to it. PA has no cancellation deadline for them, so say that it is unknown.")
+            "say what every option does to it. Unless the same entry is also in affected, PA has no cancellation deadline for it, so say that it is unknown.")
     return result
 
 
