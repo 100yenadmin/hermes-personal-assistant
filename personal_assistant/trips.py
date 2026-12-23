@@ -37,6 +37,7 @@ def add_booked_item(ledger, trip_id, item, action_id):
     for old in trip["fields"].get("events", []):
         if old.get("source_record_id") == identity:
             if not replaced:
+                _keep_said(old, event)
                 changed = [k for k in ("start", "end", "location", "status", "timezone") if old.get(k) != event.get(k)]
                 events.append(event)
                 replaced = True
@@ -133,7 +134,7 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
         previous = old.get(identity, {})
         for prop, field in (("DTEND", "end"), ("LOCATION", "location"), ("DESCRIPTION", "description"), ("URL", "url"), ("SUMMARY", "summary"), ("STATUS", "status"), ("RRULE", "rrule"), ("RDATE", "rdate"), ("EXDATE", "exdate"), ("SEQUENCE", "sequence")):
             if prop not in component and not (prop == "DTEND" and "DURATION" in component) and field in previous:
-                item[field] = previous[field]
+                item[field] = _source_facts(previous)["status"] if field == "status" else previous[field]
         allowed_removals = {"end": None, "location": "", "description": "", "url": "", "rrule": [], "rdate": [], "exdate": []}
         for field in (removals or {}).get(identity, []):
             if field not in allowed_removals:
@@ -143,9 +144,7 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
             item["end"] = None
             item["warnings"].append("Previous end is invalid after source change; end time unknown.")
         item["warnings"].extend(safe_text(n) for n in (source_notes or {}).get(uid, []))
-        said = previous.get("said")
-        if said and item["start"] == previous["start"] and item["status"] in {said.get("source_status"), previous["status"]}:
-            item.update(status=previous["status"], said=said)  # The source hasn't caught up with the owner yet.
+        _keep_said(previous, item)
         changed = [key for key in ("start", "end", "location", "status", "timezone") if key in previous and previous[key] != item[key]]
         if changed:
             invalidated[identity] = changed
@@ -200,8 +199,9 @@ def session_note(ledger):
             continue
         try:
             first, last = _trip_days(row)
-            off = [" ".join(str(event.get("summary") or "entry").split())[:40] for event in row["fields"].get("events") or []
-                   if isinstance(event, dict) and str(event.get("status")).upper() == "CANCELLED"]
+            off = sorted((str(event.get("start"))[:10], " ".join(str(event.get("summary") or "entry").split())[:40])
+                         for event in row["fields"].get("events") or [] if isinstance(event, dict) and _cancelled(event))
+            off = [f"{name} ({day})" for day, name in off if day >= str(today - dt.timedelta(days=1))]
         except Exception:
             continue  # One odd record never hides the other trips.
         if last:
@@ -223,7 +223,73 @@ def session_note(ledger):
         *lines[:5], *([f"- and {len(lines) - 5} more: the same call without trip_id"] if len(lines) > 5 else [])])
 
 
-def mark_entry(ledger, trip_id, entry, mark, quote):
+def _start(event):
+    """When an entry starts; a time without an offset is local to the entry."""
+    value = dt.datetime.fromisoformat(str(event["start"]).replace("Z", "+00:00"))
+    return value if value.utcoffset() is not None else value.replace(tzinfo=ZoneInfo(event.get("timezone") or "UTC"))
+
+
+def _cancelled(event):
+    return str(event.get("status")).upper() == "CANCELLED"
+
+
+def _source_facts(event):
+    """What the source said about an entry the owner has corrected."""
+    return (event.get("said") or {}).get("source") or {key: event.get(key) for key in ("status", "start", "summary")}
+
+
+def _keep_said(previous, item):
+    """The owner's word stands while the source repeats what it said before; any news from the source replaces it."""
+    said = previous.get("said")
+    if not said:
+        return
+    before = said["source"]
+    try:  # The same file read in another time zone is no news: same moment, or same clock time.
+        same = before["start"][:16] == item["start"][:16] or _start({**previous, "start": before["start"]}) == _start(item)
+    except (KeyError, TypeError, ValueError):
+        same = before.get("start") == item["start"]
+    if same and (item["status"], item["summary"]) == (before["status"], before["summary"]):
+        item.update(status=previous["status"], said=said)
+
+
+def still_planned(events, event):
+    """Entries that aren't over when this one starts. Which of them depends on it is a judgement."""
+    day = str(event.get("start"))[:10]
+    return [{key: other.get(key) for key in ("summary", "start", "end", "location")} for other in events
+            if other is not event and not _cancelled(other)
+            and (other.get("rrule") or str(other.get("end") or other.get("start"))[:10] >= day)]
+
+
+def called_off(ledger, trip_id, departure):
+    """Whether the saved entry that starts at this departure is cancelled; for a watch planned without flight facts."""
+    leaves = dt.datetime.fromisoformat(str(departure).replace("Z", "+00:00"))
+    for event in ((ledger.get("trip", trip_id) or {}).get("fields") or {}).get("events") or []:
+        try:
+            if _cancelled(event) and not event.get("all_day") and abs(_start(event) - leaves) <= dt.timedelta(minutes=15):
+                return True
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    return False
+
+
+def _mark_flight(ledger, trip_id, event, mark):
+    """Give a stored flight the same status, so that leave-by times and disruption agree with the trip."""
+    from .trip_facts import SEG_SCHEMA, facts, record_facts
+    changed = []
+    for segment in facts(ledger, trip_id).get("segments", []):
+        number = re.compile(rf"\b{re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}\b", re.I)
+        if not number.search(str(event.get("summary"))) or abs(
+                _start(event) - dt.datetime.fromisoformat(segment["scheduled_departure"])) > dt.timedelta(hours=12):
+            continue
+        if (segment["status"] == "cancelled") != (mark == "cancelled") and segment["status"] != "landed":
+            changed.append({**{k: v for k, v in segment.items() if k in SEG_SCHEMA["properties"] and k not in {"segment_id", "source", "observed_at"}},
+                            "status": "cancelled" if mark == "cancelled" else "scheduled"})
+    if changed:
+        record_facts(ledger, trip_id, changed, "user")
+    return bool(changed)
+
+
+def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     """Save what the owner said about one entry of a saved trip: it is cancelled, or on again."""
     trip = ledger.get("trip", trip_id)
     if not trip:
@@ -235,27 +301,41 @@ def mark_entry(ledger, trip_id, entry, mark, quote):
     wanted = " ".join(str(entry or "").split()).casefold()
     events = [dict(event) for event in trip["fields"].get("events") or []]
     names = [" ".join(str(event.get("summary") or "").split()) for event in events]
+    # Whole words only: ZZ 71 is not ZZ 712.
+    words = re.compile(rf"(?<!\w){re.escape(wanted)}(?!\w)")
     found = [i for i, event in enumerate(events) if wanted and wanted in {str(event.get("uid")).casefold(), names[i].casefold()}] \
-        or [i for i, name in enumerate(names) if wanted and wanted in name.casefold()]
+        or [i for i, name in enumerate(names) if wanted and words.search(name.casefold())]
+    if any(events[i].get("rrule") for i in found):
+        raise ValueError("this entry repeats, and a mark would take every date off; change that date in the calendar it came from")
     if len(found) != 1:
         raise ValueError(("no entry fits" if not found else "more than one entry fits") + "; use one uid: "
                          + "; ".join(f"{names[i][:60]} ({event.get('start')}, uid {event.get('uid')})" for i, event in list(enumerate(events))[:8]))
     event = events[found[0]]
-    said = {"quote": safe_text(quote.strip()), "at": now(), "source_status": (event.get("said") or {}).get("source_status", event.get("status"))}
-    event.update(status=mark.upper(), said=said)
-    ledger.put("trip", trip_id, {"events": events}, invalidate={event["source_record_id"]: ["status"]} if event.get("source_record_id") else {})
-    result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"], "next_step": ""}
+    changed = str(event.get("status")).upper() != mark.upper()
+    event.update(said={"quote": safe_text(quote.strip()), "at": now(), "source": _source_facts(event)}, status=mark.upper())
+    ledger.put("trip", trip_id, {"events": events},
+               invalidate={event["source_record_id"]: ["status"]} if changed and event.get("source_record_id") else {})
+    flight = _mark_flight(ledger, trip_id, event, mark)
+    result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"], "flight_facts_updated": flight,
+              "next_step": "Only the saved trip changed; nothing was changed with a provider."}
     if mark == "cancelled":
-        # Which of these depends on the cancelled one is a judgement, so all that aren't over by then are named.
-        day = str(event.get("start"))[:10]
-        result["still_planned"] = [{key: other.get(key) for key in ("summary", "start", "end", "location")} for other in events
-                                   if other is not event and str(other.get("status")).upper() != "CANCELLED"
-                                   and str(other.get("end") or other.get("start"))[:10] >= day]
-        result["next_step"] = ("Only the saved trip changed; nothing was cancelled with a provider. Tell the owner what this does to each entry in "
-                               "still_planned that depends on it, and the first deadline.")
+        result["still_planned"] = still_planned(events, event)
+        result["next_step"] += (" Tell the owner what this does to each entry in still_planned that depends on it, and the first deadline.")
+        booking = event.get("booking_action_id")
+        result["reminders"] = [{"action_id": row["action_id"], "title": row["fields"].get("title", ""), "due_at": row["fields"].get("due_at")}
+                               for row in (ledger.list("action") if booking else [])
+                               if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking"
+                               and row["fields"].get("booking_action_id") == booking]
+        if result["reminders"]:
+            result["next_step"] += (" reminders still belong to this booking: set each one's status to cancelled with action_upsert, and cancel its "
+                                    "pulse wake if it has one.")
         from .trip_facts import facts
-        if facts(ledger, trip_id).get("segments"):
-            result["next_step"] += " If this is one of the stored flights, also save its status with trip_watch_plan action=record_facts, then use action=disruption."
+        if not flight and facts(ledger, trip_id).get("segments"):
+            result["next_step"] += " If this is one of the stored flights, also save its status with trip_watch_plan action=record_facts."
+        from .trip_watch import _plan_row, _wakes
+        if _plan_row(ledger, trip_id) and any(not any(w.get(k) for k in ("cancelled", "lost", "fired")) for w in _wakes(ledger, trip_id)):
+            result["next_step"] += (" This trip has wakes: if they were for this entry, read trip_watch_plan action=status, cancel each with pulse and "
+                                    "save it with action=record_cancel.")
     return result
 
 
@@ -317,7 +397,7 @@ def export_trip(ledger, trip_id, output_dir, *, overwrite=False):
                     fragment[name].params.update(stored["params"])
                 e.add(name, fragment[name], encode=False)
         cal.add_component(e)
-        lines += [f"### {safe_text(item['summary'])}", f"- When: {item['start']} → {item.get('end') or 'end not supplied'} ({item['timezone']})", f"- Location: {safe_text(item['location']) or 'not supplied'}", f"- Source identity: {item['uid']}", "", description, ""]
+        lines += [f"### {'CANCELLED: ' if _cancelled(item) else ''}{safe_text(item['summary'])}", f"- When: {item['start']} → {item.get('end') or 'end not supplied'} ({item['timezone']})", f"- Location: {safe_text(item['location']) or 'not supplied'}", f"- Source identity: {item['uid']}", "", description, ""]
         event_link = safe_url(item.get("url", ""))
         if event_link:
             lines += [f"- Event link: {event_link}", ""]

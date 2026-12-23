@@ -292,7 +292,15 @@ def disruption(ledger, trip_id, at=None):
     segments = sorted(facts(ledger, trip_id).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
     result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "unlinked": [], "reminders": [], "next_step": ""}
     if not segments:
+        from .trips import still_planned
+        events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []
+        off = [event for event in events if event.get("said") and str(event.get("status")).upper() == "CANCELLED"]
         result["next_step"] = "Flight facts are needed first: use trip_watch_plan action=record_facts. For a cancellation the owner reported, action=mark_entry works without them."
+        if off:
+            result["cancelled_entries"] = [{key: event.get(key) for key in ("summary", "start", "end")} for event in off]
+            result["unlinked"] = still_planned(events, min(off, key=lambda event: str(event.get("start"))))
+            result["next_step"] = ("The owner said the entries in cancelled_entries are off. Name every entry in unlinked that depends on one of them, "
+                                   "and say what can be kept, moved or cancelled. Change nothing until the owner picks.")
         return result
     prior = _plan_row(ledger, trip_id)
     saved = json.loads(prior["payload_json"]).get("inputs", {}) if prior else {}
@@ -353,7 +361,7 @@ def disruption(ledger, trip_id, at=None):
             start = _entry_time(item["start"], zone)
             own_flight = number.search(item.get("summary") or "") and any(
                 abs(start - known) <= dt.timedelta(minutes=15) for known in departures)
-            if own_flight or not linked and str(item.get("status")).upper() == "CANCELLED":
+            if own_flight or (not linked or item.get("said")) and str(item.get("status")).upper() == "CANCELLED":
                 continue
             first_day = start.astimezone(zone).date()
             end = _entry_time(item["end"], zone) if item.get("end") else start + dt.timedelta(days=bool(item.get("all_day")))
@@ -431,6 +439,9 @@ def _timing(ledger, trip_id, payload, facts, current):
     first, last = _journey(facts, current)
     departure, origin = first.get("scheduled_departure", inputs.get("departure_at")), first.get("origin_timezone", inputs.get("origin_timezone"))
     arrival, destination = last.get("scheduled_arrival", inputs.get("arrival_at")), last.get("destination_timezone", inputs.get("arrival_timezone"))
+    from .trips import called_off
+    if first.get("status") == "cancelled" or not first and departure and called_off(ledger, trip_id, departure):
+        departure = None  # A flight that is off has no time to leave for it.
     transfer = _transfer(inputs, first)
     airport = trip_math.at_airport_by(departure, inputs["airport_lead_minutes"], origin, estimated=first.get("estimated_departure"),
                                severity=trip_math.recent_severity(observer.get("weather", {}), current),
@@ -461,6 +472,7 @@ def _journey(facts, current):
 def departures(ledger, at=None):
     """Read-only airport departures for Daily Ops, with the same leave-by that status() computes."""
     from .trip_facts import facts as flight_facts
+    from .trips import called_off
     current = _time(at or now())
     with ledger.connect() as conn:
         if not conn.execute("select 1 from sqlite_master where type='table' and name='pa_events'").fetchone():
@@ -471,7 +483,7 @@ def departures(ledger, at=None):
         trip_id, payload = row["source_id"], json.loads(row["payload_json"])
         inputs, flight = payload["inputs"], flight_facts(ledger, row["source_id"])
         first, _ = _journey(flight, current)
-        if first.get("status") == "cancelled":
+        if first.get("status") == "cancelled" or not first and called_off(ledger, trip_id, inputs["departure_at"]):
             continue  # No live leg: nothing to leave for.
         legacy = payload.get("derivation", 0) <= 3
         airport = next((m["at"] for m in payload["moments"] if m["key"] == ("leave_by" if legacy else "at_airport_by")), None)

@@ -50,7 +50,7 @@ database; do not substitute a host-specific skill path.
 
 ## Changed or cancelled leg
 
-1. Read `pa trip_watch_plan action=disruption trip_id=…` for changed legs, affected bookings and reminders. `unlinked` holds trip entries PA did not book, such as an imported hotel stay: treat them as affected too, and never say nothing else is affected while the list has entries.
+1. If the owner reported the cancellation, save it first with `pa trip_watch_plan action=mark_entry` (trip_id, `entry`, `mark: cancelled`, `quote`). Then read `pa trip_watch_plan action=disruption trip_id=…` for changed legs, affected bookings and reminders. `unlinked` holds trip entries PA did not book, such as an imported hotel stay: treat them as affected too, and never say nothing else is affected while the list has entries.
 2. Look up 2 or 3 real replacement options on the airline or Trip.com with the existing booking skills; reach the final page without booking.
 3. For each option, name the replacement leg and what happens to every affected booking (keep, move or cancel), with its cancellation deadline. Give the total cost and arrival-time difference shown on the provider pages; mark missing facts as unknown.
 4. Send ONE approval packet. Change nothing until the owner names one option.

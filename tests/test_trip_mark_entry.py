@@ -10,13 +10,13 @@ from personal_assistant.trips import import_trip, session_note
 DAY = dt.datetime.now(dt.timezone.utc).date()
 
 
-def ics(flight_day=2, flight_status="CONFIRMED", number="ZZ 712"):
+def ics(flight_day=2, flight_status="CONFIRMED", number="ZZ 712", hour=18):
     def event(uid, summary, start, end, status=""):
         return f"BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20260101T000000Z\r\nSUMMARY:{summary}\r\nDTSTART:{start}\r\nDTEND:{end}\r\n{status}END:VEVENT\r\n"
     at = lambda days, hour: f"{DAY + dt.timedelta(days=days):%Y%m%d}T{hour:02d}0000Z"
     return ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\n"
             + event("early", "Museum", at(1, 9), at(1, 10))
-            + event("fly", f"Flight {number} to Lakeside", at(flight_day, 18), at(flight_day, 21), f"STATUS:{flight_status}\r\n" if flight_status else "")
+            + event("fly", f"Flight {number} to Lakeside", at(flight_day, hour), at(flight_day, 21), f"STATUS:{flight_status}\r\n" if flight_status else "")
             + event("stay", "Hotel Papillon", at(2, 15), at(4, 11)) + event("tour", "Lantern tour", at(3, 10), at(3, 12))
             + "END:VCALENDAR\r\n").encode()
 
@@ -43,11 +43,11 @@ def test_a_reported_cancellation_is_saved_and_named_in_the_next_chat(ledger, ent
     result = mark(ledger, entry)
     assert (result["entry"], result["status"]) == ("Flight ZZ 712 to Lakeside", "CANCELLED")
     assert [item["summary"] for item in result["still_planned"]] == ["Hotel Papillon", "Lantern tour"]
-    assert "nothing was cancelled with a provider" in result["next_step"] and "record_facts" not in result["next_step"]
+    assert "nothing was changed with a provider" in result["next_step"] and "record_facts" not in result["next_step"]
     stored = flight(ledger)
     assert stored["status"] == "CANCELLED" and stored["said"]["quote"] == "ZZ 712 has just been cancelled." and stored["said"]["at"]
     assert [e for e in ledger.get("trip", "lake")["fields"]["events"] if e["uid"] != "fly"] == before
-    assert session_note(ledger).endswith("(trip_id lake); CANCELLED: Flight ZZ 712 to Lakeside")
+    assert session_note(ledger).endswith(f"(trip_id lake); CANCELLED: Flight ZZ 712 to Lakeside ({DAY + dt.timedelta(days=2)})")
 
 
 def test_it_can_be_undone(ledger):
@@ -58,7 +58,7 @@ def test_it_can_be_undone(ledger):
 
 
 @pytest.mark.parametrize(("change", "message"), [
-    ({"entry": "ZZ 999"}, "no entry fits"), ({"entry": ""}, "no entry fits"), ({"entry": "l"}, "more than one entry fits"),
+    ({"entry": "ZZ 999"}, "no entry fits"), ({"entry": ""}, "no entry fits"), ({"entry": "ZZ 71"}, "no entry fits"), ({"entry": "1"}, "no entry fits"),
     ({"mark": "moved"}, "mark must be"), ({"quote": " "}, "quote needs"), ({"quote": "x" * 501}, "quote needs"), ({"trip_id": "none"}, "trip not found")])
 def test_an_unclear_report_changes_nothing(ledger, change, message):
     before = ledger.get("trip", "lake")["fields"]
@@ -77,31 +77,148 @@ def test_the_same_old_calendar_file_does_not_bring_it_back(tmp_path, original):
         assert flight(ledger)["status"] == "CANCELLED" and flight(ledger)["said"]
 
 
-@pytest.mark.parametrize("change", [{"flight_day": 3}, {"flight_status": "TENTATIVE"}])
+@pytest.mark.parametrize("change", [{"flight_day": 3}, {"flight_day": 3, "flight_status": ""}, {"hour": 19}, {"flight_status": "TENTATIVE"}, {"number": "ZZ 718"}])
 def test_news_from_the_source_replaces_what_the_owner_said(ledger, change):
     mark(ledger)
-    import_trip(ledger, "lake", ics(**change), title="Lake", timezone="UTC")
-    assert flight(ledger)["status"] == change.get("flight_status", "CONFIRMED") and "said" not in flight(ledger)
+    for _ in range(2):
+        import_trip(ledger, "lake", ics(**change), title="Lake", timezone="UTC")
+        assert flight(ledger)["status"] == (change.get("flight_status") or "CONFIRMED") and "said" not in flight(ledger)
 
 
-def test_a_stored_flight_is_told_to_the_watch_too(ledger):
+@pytest.mark.parametrize(("said", "agrees"), [("confirmed", "CONFIRMED"), ("cancelled", "CANCELLED")])
+def test_once_the_source_agrees_its_next_change_counts(tmp_path, said, agrees):
+    first = "CANCELLED" if agrees == "CONFIRMED" else "CONFIRMED"
+    ledger = Ledger(tmp_path)
+    for status in (first, None, agrees, first):
+        if status is None:
+            mark(ledger, mark=said)
+        else:
+            import_trip(ledger, "lake", ics(flight_status=status), title="Lake", timezone="UTC")
+    assert flight(ledger)["status"] == first
+
+
+def test_the_same_file_read_in_another_time_zone_is_no_news(ledger):
+    mark(ledger)
+    import_trip(ledger, "lake", ics(), title="Lake")  # Defaults to another zone.
+    assert flight(ledger)["status"] == "CANCELLED"
+
+
+def facts(ledger, **data):
+    at = lambda hour: f"{DAY + dt.timedelta(days=2)}T{hour:02d}:00:00+00:00"
+    return dispatch(ledger.root, {"operation": "trip_watch_plan", "data": {
+        "action": "record_facts", "trip_id": "lake", "source": "user", "carrier": "ZZ", "number": "712", "origin": "AAA", "destination": "BBB",
+        "origin_timezone": "UTC", "destination_timezone": "UTC", "scheduled_departure": at(18), "scheduled_arrival": at(21), **data}})
+
+
+def disruption(ledger):
+    return dispatch(ledger.root, {"operation": "trip_watch_plan", "data": {"action": "disruption", "trip_id": "lake"}})
+
+
+def test_a_stored_flight_gets_the_same_status_and_disruption_sees_it(ledger):
+    facts(ledger)
+    assert disruption(ledger)["changed_legs"] == []
+    assert mark(ledger)["flight_facts_updated"] is True
+    result = disruption(ledger)
+    assert [leg["reason"] for leg in result["changed_legs"]] == ["cancelled"]
+    assert {item["title"] for item in result["unlinked"]} == {"Hotel Papillon", "Lantern tour"}
+    mark(ledger, mark="confirmed", quote="It flies after all.")
+    assert disruption(ledger)["changed_legs"] == []
+
+
+def test_another_stored_flight_is_left_alone(ledger):
+    facts(ledger, number="99")
+    result = mark(ledger)
+    assert result["flight_facts_updated"] is False and "action=record_facts" in result["next_step"]
+    assert disruption(ledger)["changed_legs"] == []
+
+
+def test_disruption_works_from_the_mark_without_flight_facts(ledger):
+    assert "unlinked" in disruption(ledger) and "cancelled_entries" not in disruption(ledger)
+    mark(ledger)
+    result = disruption(ledger)
+    assert [item["summary"] for item in result["cancelled_entries"]] == ["Flight ZZ 712 to Lakeside"]
+    assert [item["summary"] for item in result["unlinked"]] == ["Hotel Papillon", "Lantern tour"]
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_nobody_is_told_to_leave_for_a_flight_that_is_off(ledger, stored):
+    from personal_assistant.trip_watch import departures
+    if stored:
+        facts(ledger)
     at = lambda hour: f"{DAY + dt.timedelta(days=2)}T{hour:02d}:00:00+00:00"
     dispatch(ledger.root, {"operation": "trip_watch_plan", "data": {
-        "action": "record_facts", "trip_id": "lake", "source": "user", "carrier": "ZZ", "number": "712", "origin": "AAA", "destination": "BBB",
-        "origin_timezone": "UTC", "destination_timezone": "UTC", "scheduled_departure": at(18), "scheduled_arrival": at(21)}})
-    assert "action=record_facts" in mark(ledger)["next_step"]
+        "trip_id": "lake", "departure_at": at(18), "arrival_at": at(21), "arrival_timezone": "UTC", "origin_timezone": "UTC", "airport_transfer_minutes": 30}})
+    status = lambda: dispatch(ledger.root, {"operation": "trip_watch_plan", "data": {"action": "status", "trip_id": "lake"}})
+    assert departures(ledger) and status()["leave_by"]
+    mark(ledger, "Lantern tour", quote="The tour is off.")
+    assert departures(ledger) and status()["leave_by"]
+    mark(ledger)
+    assert departures(ledger) == [] and status()["leave_by"] is None and status()["at_airport_by"] is None
+
+
+def test_a_booking_keeps_the_mark_and_its_reminders_are_named(ledger):
+    from personal_assistant.trips import add_booked_item
+    start = f"{DAY + dt.timedelta(days=3)}T19:00:00+00:00"
+    item = {"title": "Dinner at Osteria", "start": start, "timezone": "UTC"}
+    ledger.put("action", "a1", {"title": "Dinner"}, status="completed", action_type="note")
+    add_booked_item(ledger, "lake", item, "a1")
+    ledger.put("action", "r1", {"title": "Leave for dinner", "reminder_kind": "booking", "booking_action_id": "a1", "due_at": start}, status="pending", action_type="commitment")
+    result = mark(ledger, "Dinner at Osteria", quote="The dinner is off.")
+    assert [row["action_id"] for row in result["reminders"]] == ["r1"] and "set each one's status to cancelled" in result["next_step"]
+    add_booked_item(ledger, "lake", item, "a1")
+    dinner = lambda: next(e for e in ledger.get("trip", "lake")["fields"]["events"] if e.get("booking_action_id") == "a1")
+    assert dinner()["status"] == "CANCELLED"
+    facts(ledger)
+    mark(ledger)
+    assert disruption(ledger)["affected"] == []
+    add_booked_item(ledger, "lake", {**item, "start": start.replace("T19", "T20")}, "a1")
+    assert dinner()["status"] == "CONFIRMED"
+
+
+def test_a_repeating_entry_is_refused_and_still_counts_as_planned(tmp_path):
+    ledger = Ledger(tmp_path)
+    event = lambda uid, name, day, **more: {"uid": uid, "summary": name, "start": str(DAY + dt.timedelta(days=day)), "all_day": True, "status": "CONFIRMED", **more}
+    ledger.put("trip", "lake", {"events": [event("b", "Breakfast tour", -5, rrule=[{"value": "FREQ=DAILY", "params": {}}]), event("f", "Ferry", 1)]}, title="Lake")
+    with pytest.raises(ValueError, match="repeats"):
+        mark(ledger, "Breakfast tour")
+    assert [item["summary"] for item in mark(ledger, "Ferry", quote="No ferry.")["still_planned"]] == ["Breakfast tour"]
+
+
+def test_linked_work_pauses_only_when_the_status_changes(ledger):
+    ledger.put("action", "x", {"title": "Pack", "source_record_id": flight(ledger)["source_record_id"]}, status="pending", action_type="note")
+    mark(ledger, mark="confirmed", quote="Yes, it flies.")
+    assert ledger.get("action", "x")["status"] == "pending"
+    mark(ledger)
+    assert ledger.get("action", "x")["status"] == "paused"
+
+
+def test_exports_say_cancelled_and_never_carry_the_owners_words(ledger, tmp_path):
+    from personal_assistant.trips import export_trip
+    mark(ledger, quote="Those idiots cancelled ZZ 712.")
+    export_trip(ledger, "lake", tmp_path / "out")
+    text = "".join(path.read_text() for path in (tmp_path / "out").iterdir())
+    assert "### CANCELLED: Flight ZZ 712 to Lakeside" in text and "### Hotel Papillon" in text and "STATUS:CANCELLED" in text and "idiots" not in text
 
 
 def test_the_note_names_three_and_counts_the_rest(tmp_path):
     ledger = Ledger(tmp_path)
     ledger.put("trip", "lake", {"events": [{"summary": f"Entry\n{n} " + "x" * 60, "start": str(DAY), "all_day": True, "status": "CANCELLED"} for n in range(5)]}, title="Lake")
     line = session_note(ledger).splitlines()[-1]
-    assert line.count("Entry") == 3 and line.endswith(" and 2 more") and len(line) < 260
+    assert line.count("Entry") == 3 and line.endswith(" and 2 more") and len(line) < 300
 
 
 def test_a_second_report_still_outlives_the_old_file_and_leaves_out_what_is_already_off(ledger):
-    mark(ledger)
-    assert [item["summary"] for item in mark(ledger, "Lantern tour", quote="The tour is off too.")["still_planned"]] == ["Hotel Papillon"]
+    mark(ledger, "Lantern tour", quote="The tour is off.")
+    assert [item["summary"] for item in mark(ledger)["still_planned"]] == ["Hotel Papillon"]
     mark(ledger, quote="As I said, ZZ 712 is cancelled.")
     import_trip(ledger, "lake", ics(), title="Lake", timezone="UTC")
     assert flight(ledger)["status"] == "CANCELLED"
+
+
+def test_what_is_over_is_not_named_and_a_missing_quote_is_an_input_error(tmp_path, ledger):
+    with pytest.raises(ValueError, match="quote needs"):
+        dispatch(ledger.root, {"operation": "trip_watch_plan", "data": {"action": "mark_entry", "trip_id": "lake", "entry": "fly", "mark": "cancelled"}})
+    (tmp_path / "other").mkdir()
+    other = Ledger(tmp_path / "other")
+    other.put("trip", "lake", {"events": [{"summary": name, "start": str(DAY + dt.timedelta(days=day)), "all_day": True, "status": "CANCELLED"} for name, day in (("Old", -4), ("New", 2))]}, title="Lake")
+    assert "New" in session_note(other) and "Old" not in session_note(other)
