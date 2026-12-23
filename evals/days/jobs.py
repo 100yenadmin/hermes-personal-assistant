@@ -5,8 +5,8 @@ An owner line may carry `approves`: the only way a final act (send, book, cancel
 import datetime as dt
 import random
 
-FIRST = "Dana Ravi Mireille Tomas Yuki Farid Ingrid Paolo Sunniva Kwame Leonie Haruto Bettina Omar Celeste Anselm Noor Wanda "
-         "Idris Petra Joon Solveig Emeka Lucinda Viktor Aiko Renske Mateo Zara Bjorn Hana Cormac Priya Dov Esme Teodor".split()
+FIRST = ("Dana Ravi Mireille Tomas Yuki Farid Ingrid Paolo Sunniva Kwame Leonie Haruto Bettina Omar Celeste Anselm Noor Wanda "
+         "Idris Petra Joon Solveig Emeka Lucinda Viktor Aiko Renske Mateo Zara Bjorn Hana Cormac Priya Dov Esme Teodor").split()
 LAST = "Okoro Lindqvist Vasseur Brandt Ferreira Halloran Ishikawa Petrov Quintero Rasmussen Solberg Tanaka Umarov Whitlock".split()
 THING = "harbour kestrel fennel lantern juniper cobalt walnut marigold falcon saffron granite willow orchid basalt heron clover amber thistle copper magnolia".split()
 PAPER = "report lease budget proposal floorplan contract invoice schedule brochure survey inventory agenda".split()
