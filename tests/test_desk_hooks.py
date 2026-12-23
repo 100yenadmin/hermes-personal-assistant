@@ -6,7 +6,7 @@ from time import perf_counter
 
 import pytest
 
-from personal_assistant import desk_hooks
+from personal_assistant import desk, desk_hooks
 from personal_assistant.desk_hooks import DeskHooks, register_desk_hooks
 
 
@@ -175,6 +175,14 @@ def test_awaited_unwatched(tmp_path, kind, priority, send_result, watch, logged)
     ("fyi", "p1", {"reply_to": "msg_fixture"}, False),
     ("fyi", "p1", {"in_reply_to": "", "reply_to": ""}, True),
     ("question", "p3", {"in_reply_to": "msg_fixture"}, True),
+    ("decision", "p1", {"in_reply_to": "msg_fixture"}, False),
+    ("Decision", "p3", {"reply_to": "msg_fixture"}, False),
+    ("decision", "p1", {"content": "DECISION: use A\nWAIT: none from me"}, False),
+    ("decision", "p1", {"content": "DECISION: use A\n**WAIT:** none"}, False),
+    ("question", "p3", {"content": "FYI only. No reply needed."}, False),
+    ("decision", "p3", {"content": "DECISION: A or B?\nWAIT: no rush, tomorrow is fine"}, True),
+    ("decision", "p3", {"content": "DECISION: A or B?\nWAIT: holding until you reply"}, True),
+    ("question", "p3", {"content": "Is no reply needed when the build passes?"}, True),
 ])
 def test_awaited_unwatched_reply(tmp_path, kind, priority, reply_args, logged):
     hooks, _ = make(tmp_path)
@@ -196,6 +204,24 @@ def test_awaited_unwatched_reply_wait_setting(tmp_path, setting, tool, logged):
     history = _history("Message sent.")
     history[1:1] = _tool_messages("send", "birdie_send_message", {"kind": "question"})
     history[-1:-1] = _tool_messages("watch", tool, {}, '{"ok": true}')
+    hooks.on_pre_llm_call(conversation_history=history)
+    assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
+
+
+@pytest.mark.parametrize(("operation", "logged"), [
+    ("wait", False), ("task", True), ("owe", True), ("ask", True), (None, False),
+])
+def test_awaited_unwatched_pulse_must_watch_a_wait_row(tmp_path, operation, logged):
+    hooks, _ = make(tmp_path)
+    row_id = "pa:desk:0123456789abcdef"
+    if operation:
+        row_id = desk.dispatch(tmp_path, {"operation": operation, "data": {
+            "recipient": "Fixture", "deliverable": "Fixture plan", "trigger": "at",
+            "done_when": "Plan arrives", "proof_kind": "artifact", "next_at": "2030-01-01"}})["action_id"]
+    history = _history("Message sent.")
+    history[1:1] = _tool_messages("send", "birdie_send_message", {"kind": "decision"})
+    history[-1:-1] = _tool_messages("wake", "pulse", {
+        "action": "create", "note": f"Check desk:{row_id}"}, '{"success": true}')
     hooks.on_pre_llm_call(conversation_history=history)
     assert [entry["event"] for entry in events(hooks)] == (["awaited_unwatched"] if logged else [])
 
