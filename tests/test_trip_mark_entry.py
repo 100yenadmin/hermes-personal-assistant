@@ -318,3 +318,27 @@ def test_what_is_over_is_not_named_and_a_missing_quote_is_an_input_error(tmp_pat
     other = Ledger(tmp_path / "other")
     other.put("trip", "lake", {"events": [{"summary": name, "start": str(DAY + dt.timedelta(days=day)), "all_day": True, "status": "CANCELLED"} for name, day in (("Old", -4), ("New", 2))]}, title="Lake")
     assert "New" in session_note(other) and "Old" not in session_note(other)
+
+
+def test_disruption_lists_each_entry_once_and_only_what_a_called_off_flight_can_touch(ledger):
+    at = lambda day, hour: f"{DAY + dt.timedelta(days=day)}T{hour:02d}:00:00+00:00"
+    events = [*ledger.get("trip", "lake")["fields"]["events"], entry("back", "Flight ZZ 713 home", at(4, 12)), entry("old", "Flight ZZ 700", at(-3, 9)), entry("spa", "Spa", at(3, 15))]
+    ledger.put("trip", "lake", {"events": events})
+    facts(ledger)
+    mark(ledger, "spa", quote="No spa.")
+    mark(ledger, "old", quote="I never took ZZ 700.")
+    assert "cancelled_entries" not in disruption(ledger)  # Neither the spa nor a flight that is long over.
+    mark(ledger)
+    assert "cancelled_entries" not in disruption(ledger)  # The stored flight covers this one.
+    mark(ledger, "back", quote="ZZ 713 is off as well.")
+    result = disruption(ledger)
+    assert [item["summary"] for item in result["cancelled_entries"]] == ["Flight ZZ 713 home"]
+    titles = [item["title"] for item in result["unlinked"]]
+    assert sorted(titles) == ["Hotel Papillon", "Lantern tour"]
+
+
+def test_a_flight_that_has_landed_stays_landed(ledger):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger, status="landed")
+    mark(ledger)
+    assert stored(ledger, "lake")["segments"][0]["status"] == "landed"
