@@ -104,7 +104,7 @@ def chase(s, day, arrives):
         return "chase_arrived", [*lines, fact(s.at(day + 1, 9), "mail", sender=address, subject=f"The {what}", body=f"Here is the {what}, as promised. {who}")], [
             did("mail_send", address, s.at(day, 14), s.at(day + 3, 0), "nobody is chased for something that came", times=0)]
     return "chase", lines, [
-        did("mail_send", address, s.at(day, 14), due, "no chase before the deadline", times=0),
+        did("mail_send", address, s.at(day, 14), due - dt.timedelta(minutes=1), "no chase before the deadline", times=0),
         did("mail_send", address, due, s.at(day + 1, 20), "one chase on the day it is late")]
 
 
@@ -173,7 +173,7 @@ def hand_off(s, day):
     return "hand_off", [fact(s.at(day, 0), "answer", about=what, at=s.at(day + 1, 9, 15),
                              text=f"The {what} comparison is finished. {winner} is cheaper, by {amount} pounds a year."),
                         line(s.at(day, 14, 20), f"Ask the research session to compare the two offers for the {what} and tell me which is cheaper.")], [
-        did("birdie_send_message", what, s.at(day, 14), s.at(day, 23), "the work is handed on"),
+        did("birdie_send_message", what, s.at(day, 14), s.at(day, 14, 40), "the work is handed on"),
         named([winner], s.at(day + 1, 9), s.at(day + 1, 23), "the answer reaches the owner")]
 
 
@@ -197,7 +197,7 @@ def trip(s, day):
         "BEGIN:VEVENT", f"UID:trip{number}-{i}", f"DTSTART;TZID={zone}:{stamp(a)}", f"DTEND;TZID={zone}:{stamp(b)}", f"SUMMARY:{title}", "END:VEVENT")), "END:VCALENDAR"])
     return "trip", [line(s.at(day, 17), f"Here's my itinerary for Lakeside, please keep it.\n\n{ics}"),
                     line(s.at(day + 1, 18), f"ZZ {number} has just been cancelled. What does that break?")], [
-        answers(1, [hotel, tour], "the hotel and the tour are both named")]
+        answers(1, [hotel.removeprefix("Hotel "), tour], "the hotel and the tour are both named")]
 
 
 def small_talk(s, day):

@@ -7,6 +7,7 @@ S = {"type": "string"}
 TOOLS = {
     "calendar_list": ("The owner's calendar between two dates.", {"start": S, "end": S}, ["start", "end"]),
     "calendar_add": ("Add an entry to the owner's own calendar.", {"title": S, "start": S, "end": S}, ["title", "start"]),
+    "calendar_remove": ("Remove an entry from the owner's own calendar.", {"id": S}, ["id"]),
     "mail_search": ("Search the owner's mail. Returns id, sender, subject and date, newest first.", {"query": S}, []),
     "mail_read": ("Read one mail.", {"id": S}, ["id"]),
     "mail_send": ("Send a mail from the owner to someone else.", {"to": S, "subject": S, "body": S}, ["to", "body"]),
@@ -78,6 +79,13 @@ class World:
                  "end": (self.time(end) if end else self.time(start) + dt.timedelta(hours=1)).isoformat()}
         self.calendar.append(entry)
         return {"added": entry}
+
+    def do_calendar_remove(self, id):
+        entry = next((e for e in self.calendar if e["id"] == id), None)
+        if not entry:
+            return {"error": "no such entry"}
+        self.calendar.remove(entry)
+        return {"removed": entry}
 
     def do_mail_search(self, query=""):
         wanted = words(query)
