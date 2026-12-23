@@ -222,8 +222,8 @@ def _underlying_calls(call: dict) -> list[dict]:
 def _says_no_answer(text: str) -> bool:
     for line in text.splitlines():
         line = " ".join(re.sub(r"[*_`]", "", line).lower().split()).lstrip("-\u2022 ")
-        if line.startswith(">") or "?" in line:
-            continue  # A quoted line is someone else's, and a question asks for an answer.
+        if line.startswith(">"):
+            continue  # Someone else's words.
         line = line.rstrip(" .!)")
         if line in ("wait: none", "wait: none from me"):
             return True
