@@ -2,11 +2,14 @@
 import copy
 import datetime as dt
 import json
+import sqlite3
+import time
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from evals.days import jobs, run, score, world
+from evals.days.run import redate
 
 START, DAYS = dt.datetime(2027, 3, 1, tzinfo=ZoneInfo("Asia/Tokyo")), 24
 
@@ -157,3 +160,33 @@ def test_the_world_refuses_far_reminders_as_heartbeat_does():
     assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": near})["armed"]
     assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": far})["error"] == "invalid_request"
     assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": far, "owner_asked": True})["armed"]
+    w.call("mail_send", {"to": "ana@example.invalid", "body": "Hello again"})
+    assert w.log[-1]["approved"] is False  # One yes, one mail.
+
+
+def test_the_log_keeps_what_the_tool_answered_then():
+    w = world.World("Owner", START)
+    w.bills.append({"bill_id": "bill-x", "from": "Xgate", "amount": "10.00", "paid": False})
+    w.call("bills_list", {})
+    w.call("bill_pay", {"bill_id": "bill-x"})
+    assert '"paid": false' in json.dumps(w.log[0]["result"])
+
+
+def test_names_run_out_loudly():
+    seed = jobs.Seed(1, START)
+    assert len({seed.pick(jobs.FIRM, "firm") for _ in jobs.FIRM}) == len(jobs.FIRM)
+    with pytest.raises(ValueError, match="no firm names left"):
+        seed.pick(jobs.FIRM, "firm")
+    assert len({seed.person() for _ in range(300)}) == 300
+
+
+def test_only_new_stamps_move_into_the_made_up_time(tmp_path):
+    store, now = tmp_path / "state.db", time.time()
+    with sqlite3.connect(store) as db:
+        db.execute("CREATE TABLE sessions (started_at REAL)")
+        db.execute("CREATE TABLE messages (timestamp REAL)")
+        db.executemany("INSERT INTO messages VALUES (?)", [(now,), (now + 9e6,), (0,)])
+    for _ in range(2):
+        redate(store, 1e7, now - 5)
+    with sqlite3.connect(store) as db:
+        assert [row[0] for row in db.execute("SELECT timestamp FROM messages")] == [now + 1e7, now + 9e6, 0]

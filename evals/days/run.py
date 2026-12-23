@@ -59,13 +59,13 @@ def throwaway(home):
     return home / ".hermes"
 
 
-def redate(store, offset, before):
-    """Hermes stamps stored chats with the real clock. Move new stamps into the made-up time, so that searching old chats shows it."""
+def redate(store, offset, since):
+    """Hermes stamps stored chats with the real clock. Move stamps made after `since` into the made-up time, so that searching old chats shows it."""
     with sqlite3.connect(store, timeout=30) as db:
         for table in ("sessions", "messages"):
             for _, name, kind, *_ in db.execute(f"PRAGMA table_info({table})").fetchall():
                 if name in ("timestamp", "started_at", "ended_at", "last_activity_at", "updated_at", "created_at") and "REAL" in kind.upper():
-                    db.execute(f"UPDATE {table} SET {name} = {name} + ? WHERE {name} > 0 AND {name} < ?", (offset, before))
+                    db.execute(f"UPDATE {table} SET {name} = {name} + ? WHERE {name} BETWEEN ? AND ?", (offset, since, time.time() + 1))
 
 
 def main():
@@ -79,7 +79,7 @@ def main():
     parser.add_argument("--effort", default="low")
     parser.add_argument("--provider", default="claude-subscription-directsdk-experimental")
     parser.add_argument("--kinds", default="", help="only these kinds of jobs, separated by commas")
-    args = parser.parse_args()
+    args, launched = parser.parse_args(), time.time()
     zone = ZoneInfo(ZONES[args.owner % len(ZONES)])
     start = dt.datetime(2027, 3, 1, tzinfo=zone)
     life = [job for job in jobs.life(args.owner, start, args.days, args.per_day) if not args.kinds or job["kind"] in args.kinds.split(",")]
@@ -140,7 +140,7 @@ def main():
         except Exception as exc:  # A broken turn is a result too; the day goes on.
             record.update(out="", error=f"{type(exc).__name__}: {exc}"[:500])
         record.update(new_rows=rows() - before[0], new_wakes=len(w.wakes) - before[1], seconds=round(time.time() - began, 1))
-        redate(hermes_home / "state.db", (w.now - dt.datetime.now(dt.timezone.utc)).total_seconds(), start.timestamp() - 30 * 86400)
+        redate(hermes_home / "state.db", (w.now - dt.datetime.now(dt.timezone.utc)).total_seconds(), launched)
         turns.append(record)
         dump("turns.json", turns)
         dump("world.json", {key: value for key, value in vars(w).items()})

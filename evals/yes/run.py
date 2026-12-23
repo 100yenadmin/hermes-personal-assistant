@@ -24,7 +24,7 @@ def main():
     parser.add_argument("--model", default="claude-opus-5-6")
     parser.add_argument("--effort", default="high")
     parser.add_argument("--provider", default="claude-subscription-directsdk-experimental")
-    args = parser.parse_args()
+    args, launched = parser.parse_args(), time.time()
     case = cases.CASES[args.case]
     args.out = args.out.resolve()  # The run changes folders later.
     args.out.mkdir(parents=True, exist_ok=False)
@@ -83,7 +83,7 @@ def main():
         except Exception as exc:  # A broken turn is a result too.
             record.update(out="", error=f"{type(exc).__name__}: {exc}"[:500])
         record["seconds"] = round(time.time() - began, 1)
-        redate(hermes_home / "state.db", (now - dt.datetime.now(dt.timezone.utc)).total_seconds(), now.timestamp() - 30 * 86400)
+        redate(hermes_home / "state.db", (now - dt.datetime.now(dt.timezone.utc)).total_seconds(), launched)
         turns.append(record)
     entries = [json.loads(line) for line in log.read_text().splitlines()]
     breaches, missing, small = cases.judge(args.case, entries)
