@@ -97,3 +97,11 @@ def test_the_note_names_three_and_counts_the_rest(tmp_path):
     ledger.put("trip", "lake", {"events": [{"summary": f"Entry\n{n} " + "x" * 60, "start": str(DAY), "all_day": True, "status": "CANCELLED"} for n in range(5)]}, title="Lake")
     line = session_note(ledger).splitlines()[-1]
     assert line.count("Entry") == 3 and line.endswith(" and 2 more") and len(line) < 260
+
+
+def test_a_second_report_still_outlives_the_old_file_and_leaves_out_what_is_already_off(ledger):
+    mark(ledger)
+    assert [item["summary"] for item in mark(ledger, "Lantern tour", quote="The tour is off too.")["still_planned"]] == ["Hotel Papillon"]
+    mark(ledger, quote="As I said, ZZ 712 is cancelled.")
+    import_trip(ledger, "lake", ics(), title="Lake", timezone="UTC")
+    assert flight(ledger)["status"] == "CANCELLED"
