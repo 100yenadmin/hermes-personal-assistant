@@ -5,6 +5,7 @@ HOME is a throwaway home whose .hermes/plugins already holds the plugins (see ma
 """
 import argparse
 import datetime as dt
+import importlib
 import json
 import os
 import sys
@@ -75,7 +76,7 @@ def main():
     from tools.registry import registry
     from evals.lab import clock
     pa = next(module for name, module in sorted(sys.modules.items()) if name.endswith("personal_assistant") and hasattr(module, "__path__"))
-    ledger_module = sys.modules[pa.__name__ + ".state"]
+    ledger_module = importlib.import_module(pa.__name__ + ".state")
     ledger_module.Ledger(hermes_home).put("action", "pa:preferences", {"timezone": str(zone)}, action_type="preference")
     runtime = resolve_runtime_provider(requested=args.provider)
     assert registry.get_entry("pa_desk") and registry.get_entry("mail_send")
