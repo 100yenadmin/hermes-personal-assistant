@@ -391,3 +391,12 @@ def test_the_import_result_keeps_its_note_beside_the_watch_offer(ledger):
     mark(ledger)
     result = dispatch(ledger.root, {"operation": "trip_import", "data": {"trip_id": "lake", "timezone": "UTC", "ics_text": ics(flight_status="TENTATIVE").decode()}})
     assert result["owner_marks_ended"] and "tell them what it says now" in result["owner_marks_note"] and result["next_step"]["offer_trip_watch"]
+
+
+def test_a_dinner_the_calendar_cancelled_is_not_a_disruption(tmp_path):
+    ledger = Ledger(tmp_path)
+    at = lambda day: f"{DAY + dt.timedelta(days=day)}T19:00:00+00:00"
+    ledger.put("trip", "lake", {"events": [entry("d", "Dinner", at(1), status="CANCELLED"), entry("t", "Tour", at(2))]}, title="Lake")
+    assert "cancelled_entries" not in disruption(ledger)
+    ledger.put("trip", "lake", {"events": [entry("f", "Flight ZZ 712", at(1), status="CANCELLED"), entry("t", "Tour", at(2))]})
+    assert [item["title"] for item in disruption(ledger)["unlinked"]] == ["Tour"]
