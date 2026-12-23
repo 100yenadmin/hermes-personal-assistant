@@ -33,6 +33,8 @@ from pathlib import Path
 from string import Formatter
 from typing import Any, Callable
 
+from .desk_reports import INBOX_TOOLS, DeskReports, reports_mode
+
 MODES = ("off", "shadow", "enforce")
 
 BIRDIE_RE = re.compile(r"<birdie-message\b([^>]*)>", re.I)
@@ -442,6 +444,7 @@ class DeskHooks:
         self._lock = threading.Lock()
         self._clock = lambda: datetime.now(timezone.utc)
         self.judge_capture = None
+        self.reports = None
 
     def _desk_rows(self, *, extra_fields=(), strict=False) -> list[dict]:
         try:
@@ -586,6 +589,8 @@ class DeskHooks:
             calls = list(_assistant_calls(turn))
             results = _tool_results(turn)
             resolved_calls = list(self._turn_calls(calls, results))
+            if self.reports is not None:
+                self._reports(self.reports.sent, resolved_calls, turn_ended=True)
             warnings.append(self._awaited_warning(resolved_calls))
             reply = next((m for m in reversed(turn) if m.get("role") == "assistant"), {})
             final = _text(reply.get("content"))
@@ -601,12 +606,20 @@ class DeskHooks:
                     ))
         except Exception:
             pass
+        if self.reports is not None:
+            self._reports(self.reports.received, text)
         # warnings are appended in this order and only trailing ones can be missing, so zip pairs them correctly.
         names = ("promise_unrecorded", "awaited_unwatched", "file_unattached")
         if mode == "enforce" and (context := "\n".join(self._with_suffix(w, e, session_id)
                                                        for e, w in zip(names, warnings) if w)):
             return {"context": context}
         return None
+
+    def _reports(self, step, *args, **kwargs) -> None:
+        try:
+            step(*args, **kwargs)
+        except Exception as exc:  # a report must never cost the turn its other checks
+            self.log("reports_failed", reason=type(exc).__name__)
 
     def _promise_check(self, history: Any) -> str | None:
         _, turn = _last_turn(history)
@@ -966,6 +979,12 @@ class DeskHooks:
         if self.mode == "off":
             return None
         args = args if isinstance(args, dict) else {}
+        if self.reports is not None and result is not None:
+            # Answers read with these tools never arrive as a user message. Their text may well say "failed".
+            if tool_name in {*INBOX_TOOLS, *self._turn_tool_names("reply_wait_tools", "birdie_wait_for_reply")}:
+                self._reports(self.reports.received, _text(result))
+            elif not self._failed(result):
+                self._reports(self.reports.sent, [(0, tool_name, args, _text(result), True)])
         if self._is_delivery(tool_name, args) and self._failed(result):
             target = {key: args[key] for key in ("to", "recipient", "chat_id") if args.get(key) is not None}
             self.log("delivery_failed", tool=tool_name, detail=_text(result)[:240],
@@ -1112,6 +1131,8 @@ def register_desk_hooks(ctx: Any, root: Path, get_config: Callable[[str, Any], A
     ctx.register_hook("pre_tool_call", hooks.on_pre_tool_call)
     ctx.register_hook("post_tool_call", hooks.on_post_tool_call)
     ctx.register_hook("post_compaction", hooks.on_post_compaction)
+    if reports_mode(get_config("desk", {})) != "off":
+        hooks.reports = DeskReports(hooks)
     if hooks._desk_setting("judge_capture", False) is True:
         from .desk_judge_capture import JudgeCapture
 

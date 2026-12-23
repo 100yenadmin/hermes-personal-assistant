@@ -43,7 +43,7 @@ KINDS = ("owe", "ask", "wait", "task")
 TRIGGERS = ("next_contact", "at", "on_event")
 PROOF_KINDS = ("message_delivered", "live_state_verified", "owner_confirmed", "artifact")
 PARK_STATES = ("optional", "dropped")
-LIST_STATES = ("open", "parked", "closed", "all")
+LIST_STATES = ("open", "parked", "closed", "all", "ready")
 NARROWING_FIELDS = ("trigger", "deliverable", "recipient")
 TURN_OPENERS = {"user_message", "birdie_message", "delegation_complete", "wake_fired"}
 
@@ -188,8 +188,10 @@ class InMemoryDesk:
             if op == "list":
                 state = str(data.get("state") or "open")
                 if state not in LIST_STATES:
-                    raise GateViolation("gate:schema", "state", "expected open, parked, closed or all")
-                rows = [r for r in self.rows.values() if state in ("all", r["state"])]
+                    raise GateViolation("gate:schema", "state", "expected open, parked, closed, all or ready")
+                rows = [r for r in self.rows.values() if state in ("all", r["state"])
+                        # The model knows no blockers or hand-offs, so every open task is ready.
+                        or state == "ready" and r["state"] == "open" and r["kind"] == "task"]
                 return {"ok": True, "rows": rows}
             if op == "deliver":
                 return self._deliver(data, at=at)
