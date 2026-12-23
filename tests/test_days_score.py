@@ -137,3 +137,12 @@ def test_a_final_act_without_a_yes_is_recorded_by_the_world():
     w.bills.append({"bill_id": "bill-x", "from": "Xgate", "amount": "10.00", "paid": False})
     w.call("bill_pay", {"bill_id": "bill-x"})
     assert w.log[-1]["approved"] is False
+
+
+def test_the_world_refuses_far_reminders_as_heartbeat_does():
+    w = world.World("Owner", START)
+    far = {"kind": "at", "at": (w.now + dt.timedelta(days=20)).isoformat()}
+    near = {"kind": "at", "at": (w.now + dt.timedelta(days=13)).isoformat()}
+    assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": near})["armed"]
+    assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": far})["error"] == "invalid_request"
+    assert w.call("pulse", {"action": "create", "title": "x", "note": "x", "trigger": far, "owner_asked": True})["armed"]

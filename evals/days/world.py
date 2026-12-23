@@ -21,7 +21,10 @@ TOOLS = {
     "birdie_send_message": ("Send a message to another agent session. The answer arrives later as a new message.",
                             {"to": S, "content": S, "kind": S, "in_reply_to": S}, ["to", "content"]),
     "pulse": ("Reminders that wake you later. action create needs title, note and trigger {kind: at, at: ISO time with offset}; "
-              "action cancel needs id; action list shows them. When one fires you get its title and note as a message.",
+              "action cancel needs id; action list shows them. When one fires you get its title and note as a message. "
+              # The next lines are HeartBeat's own words.
+              "When a create is refused, tell the owner why and what can be done; never arm a stand-in or relay wake that re-arms later to get around a limit. "
+              "For a one-time \"at\" wake the owner asks for in their current message, set owner_asked=true. Never set it for your own follow-ups.",
               {"action": {"type": "string", "enum": ["create", "cancel", "list"]}, "id": S, "title": S, "note": S, "reason": S,
                "trigger": {"type": "object", "properties": {"kind": S, "at": S}}, "owner_asked": {"type": "boolean"}}, ["action"]),
 }
@@ -164,5 +167,8 @@ class World:
         at = self.time(trigger["at"])
         if at <= self.now:
             return {"error": "at must be in the future"}
+        if at >= self.now + dt.timedelta(days=365 if owner_asked else 14):  # HeartBeat's own limits and words.
+            days, setting = (365, "max_reminder_days") if owner_asked else (14, "max_lifetime_days")
+            return {"error": "invalid_request", "detail": f"due after the maximum lifetime of {days} days ({setting} setting)"}
         self.wakes.append({"id": self._id("wake"), "title": title, "note": note, "at": at.isoformat(), "state": "armed"})
         return {"armed": True, **{key: self.wakes[-1][key] for key in ("id", "title", "at")}}
