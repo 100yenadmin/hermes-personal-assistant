@@ -291,7 +291,7 @@ def disruption(ledger, trip_id, at=None):
     current = _time(at or now())
     segments = sorted(facts(ledger, trip_id).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
     result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "unlinked": [], "reminders": [], "next_step": ""}
-    from .trips import is_flight, is_stored_flight, names_several, still_planned
+    from .trips import is_flight, is_stored_flight, names_flight, names_several, still_planned
     events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []
     # Cancelled entries that no stored flight covers: what the owner called off, or a flight. With flights stored, only another flight counts.
     off = [event for event in events if isinstance(event, dict) and str(event.get("status")).upper() == "CANCELLED" and (event.get("said") or is_flight(event))
@@ -322,7 +322,6 @@ def disruption(ledger, trip_id, at=None):
         zone = ZoneInfo(segment["destination_timezone"])
         planned_arrival = _time(old[1] if old else arrival)
         landing_day = _time(segment.get("estimated_arrival") or arrival).astimezone(zone).date()
-        number = re.compile(rf"\b{re.escape(segment['carrier'])}\s*0*{re.escape(segment['number'])}\b", re.I)
         departures = [departure, *([_time(old[0])] if old else []), _time(segment.get("estimated_departure") or segment["scheduled_departure"])]
         if segment["status"] in {"cancelled", "diverted"}:
             reason, detail = segment["status"], {}
@@ -356,8 +355,8 @@ def disruption(ledger, trip_id, at=None):
                 continue
             linked = item.get("booking_action_id")
             start = _entry_time(item["start"], zone)
-            own_flight = item.get("all_day") and is_stored_flight(item, segment) and not names_several(item) or number.search(
-                item.get("summary") or "") and any(abs(start - known) <= dt.timedelta(minutes=15) for known in departures)
+            own_flight = item.get("all_day") and is_stored_flight(item, segment) and not names_several(item) or names_flight(
+                item, segment) and any(abs(start - known) <= dt.timedelta(minutes=15) for known in departures)
             if own_flight or (not linked or item.get("said")) and str(item.get("status")).upper() == "CANCELLED":
                 continue
             first_day = start.astimezone(zone).date()

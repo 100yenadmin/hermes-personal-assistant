@@ -219,6 +219,16 @@ def test_malformed_segments_are_ignored(ledger, bad):
     assert timezone_check(ledger, MOMENT)["suggested"] == "Asia/Bangkok"
 
 
+def test_a_flight_stored_without_a_status_takes_the_cancellation(ledger):
+    segment = _segment()
+    segment.pop("status", None)
+    _facts(ledger, segment)
+    trip = ledger.list("action")[0]["action_id"].removeprefix("pa:trip-facts:")
+    ledger.put("trip", trip, {"events": [{"uid": "f", "summary": f"Flight {segment['carrier']} {segment['number']}", "start": segment["scheduled_departure"],
+                                          "status": "CANCELLED", "cancelled_at": "2026-01-01T00:00:00+00:00"}]})
+    assert timezone_check(ledger, MOMENT) is None
+
+
 def test_malformed_containers_and_non_fact_actions_ignored(ledger):
     ledger.put("action", "pa:trip-facts:bad", {"segments": "not-a-list"}, action_type="note")
     ledger.put("action", "not-trip-facts", {"segments": [_segment()]}, action_type="note")
