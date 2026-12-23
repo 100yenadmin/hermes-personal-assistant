@@ -167,3 +167,10 @@ def test_the_replay_model_lists_open_tasks_as_ready(tmp_path):
                   [("a", "task", "open"), ("b", "wait", "open"), ("c", "task", "closed")]}
     result = model.dispatch({"operation": "list", "data": {"state": "ready"}}, at="2030-01-01T00:00:00Z")
     assert [row["action_id"] for row in result["rows"]] == ["a"]
+
+
+@pytest.mark.parametrize("zone", ["America/New_York", "Asia/Tokyo"])
+def test_a_date_at_the_edge_does_not_break_the_list(tmp_path, zone):
+    far, undated = add(tmp_path, next_at="9999-12-31T23:59:59"), add(tmp_path)
+    rows = desk._ready_rows(list(desk._rows(Ledger(tmp_path))), set(), ZoneInfo(zone))
+    assert [row["action_id"] for row in rows] == [undated, far]

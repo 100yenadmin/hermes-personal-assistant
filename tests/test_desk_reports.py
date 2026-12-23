@@ -519,3 +519,28 @@ def test_two_spellings_of_one_row_keep_the_proof(tmp_path, proof_first):
     lines = [f"{row} done: finished | proof: /x", f"{short(row)} done: finished"]
     receive(hooks, message("\nDetails.\n".join(lines if proof_first else lines[::-1])))
     assert [item["proof"] for item in stored(tmp_path)[row]] == ["/x"]
+
+
+@pytest.mark.parametrize("damage", ["{", "[]", "null", '{"reports": 5}'])
+@pytest.mark.parametrize("reports", ["off", "on"])
+def test_a_damaged_reports_file_does_not_keep_the_page_old(tmp_path, damage, reports):
+    _, config = setup(tmp_path, reports=reports)
+    row = add_row(tmp_path)
+    desk_reports._path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+    desk_reports._path(tmp_path).write_text(damage)
+    result = desk.dispatch(tmp_path, {"operation": "update", "data": {"action_id": row, "next_at": "2030-02-02", "reason": "Changed"}}, config=config)
+    assert result["ok"] and "render_error" not in result and result["report_error"]
+    assert "2030-02-02" in _page(tmp_path)
+
+
+@pytest.mark.parametrize("damage", [[], None, "x", {"rows": None}, {"rows": 5}, {"rows": [{}]}])
+def test_a_damaged_thread_does_not_stop_new_links(tmp_path, damage):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    path = desk_reports._path(tmp_path)
+    state = json.loads(path.read_text())
+    path.write_text(json.dumps({**state, "threads": {"thr_old": damage, T2: damage, **state["threads"]}}))
+    send(hooks, short(row), thread=T2)
+    receive(hooks, message(f"{short(row)} done: ok", thread=T2))
+    assert stored(tmp_path)[row][-1]["kind"] == "done"

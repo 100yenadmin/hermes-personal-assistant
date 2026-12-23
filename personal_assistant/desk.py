@@ -258,7 +258,7 @@ def _ready_rows(rows, taken, zone):
     ready = [row for row in rows if row["state"] == "open" and not row["needs_triage"]
              and row["fields"]["loop_kind"] == "task" and row["action_id"] not in taken
              and unfinished.isdisjoint(_blockers(row))]
-    return sorted(ready, key=lambda row: (row["fields"].get("rung", 5), local_time(str(row["fields"].get("chase_at") or "9998-12-31"), zone).astimezone(timezone.utc)))
+    return sorted(ready, key=lambda row: (row["fields"].get("rung", 5), local_time(str(row["fields"].get("chase_at") or "9999-12-31"), zone).timestamp()))
 
 
 def _edit(ledger, operation, data, at, reports=None):
@@ -499,6 +499,10 @@ def dispatch(profile_root, args, *, config=None):
             try:
                 if op in ("update", "park"):  # Also while reports are hidden, or an old one would return with the setting.
                     mark_handled(ledger.root, [identity])
+            except Exception:  # A damaged reports file must not keep the page from being written.
+                result["report_error"] = "could not mark earlier reports as answered"
+            try:
+                if op in ("update", "park"):
                     reports = _shown_reports(ledger.root, config)
                 _render(ledger.root, output, list(_rows(ledger)), reports)
             except Exception:

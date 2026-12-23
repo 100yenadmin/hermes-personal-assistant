@@ -55,14 +55,18 @@ def load_reports(root) -> dict[str, list[dict]]:
             for row_id, items in reports.items() if isinstance(items, list)}
 
 
+def _rows_of(thread) -> list[str]:
+    rows = thread.get("rows") if isinstance(thread, dict) else None
+    return [row_id for row_id in rows if isinstance(row_id, str)] if isinstance(rows, list) else []
+
+
 def handed_out(root) -> set[str]:
     """Row ids that a sent message named, so some session already has the work."""
     try:
         threads = _load(_path(root))["threads"].values()
     except (OSError, ValueError, TypeError, AttributeError):
         return set()
-    named = [thread["rows"] for thread in threads if isinstance(thread, dict) and isinstance(thread.get("rows"), list)]
-    return {row_id for rows in named for row_id in rows if isinstance(row_id, str)}
+    return {row_id for thread in threads for row_id in _rows_of(thread)}
 
 
 def current(reports: list[dict]) -> dict:
@@ -147,13 +151,14 @@ class DeskReports:
         def change(state):
             threads = state["threads"]
             newest = next(reversed(threads), None) == thread_id
-            old = threads.pop(thread_id, {"rows": []})
-            new.extend(row_id for row_id in row_ids if row_id not in old["rows"])
-            threads[thread_id] = {"rows": old["rows"] + new, "to": target or old.get("to")}
+            old = threads.pop(thread_id, None)
+            known = _rows_of(old)
+            new.extend(row_id for row_id in row_ids if row_id not in known)
+            threads[thread_id] = {"rows": known + new, "to": target or (old.get("to") if isinstance(old, dict) else None)}
             # A row counts as handed out while a thread names it, so an open row keeps its newest thread.
             named, spare = set(), []
             for key, thread in reversed(threads.items()):
-                rows = unfinished.intersection(thread.get("rows", ()))
+                rows = unfinished.intersection(_rows_of(thread))
                 if rows <= named:
                     spare.insert(0, key)
                 named |= rows
