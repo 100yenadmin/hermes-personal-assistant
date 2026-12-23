@@ -273,10 +273,11 @@ jobs:
           PY
       - name: Fire the desk hooks inside Hermes with made-up turns
         run: |
-          # A profile of its own: something from the install can still write settings into the first one (#377).
+          # A profile of its own, with only this plugin: each hermes start leaves a child behind that installs
+          # Hermes's default plugins and writes config.yaml in the first one (#377).
           export HOME="$RUNNER_TEMP/hook-user" HERMES_HOME="$RUNNER_TEMP/hook-user/.hermes"
-          mkdir -p "$HERMES_HOME"
-          cp -R "$RUNNER_TEMP/scan-user/.hermes/plugins" "$HERMES_HOME/plugins"
+          mkdir -p "$HERMES_HOME/plugins"
+          cp -R "$RUNNER_TEMP/scan-user/.hermes/plugins/personal-assistant" "$HERMES_HOME/plugins/"
           # -P keeps this checkout off the import path, so Hermes loads the installed plugin.
           "$RUNNER_TEMP/hermes-v1-venv/bin/python" -P tools/check_hermes_hooks.py
 
