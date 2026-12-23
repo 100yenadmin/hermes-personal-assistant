@@ -75,7 +75,7 @@ def main():
     from run_agent import AIAgent
     from tools.registry import registry
     from evals.lab import clock
-    pa = next(module for name, module in sorted(sys.modules.items()) if name.endswith("personal_assistant") and hasattr(module, "__path__"))
+    pa = importlib.import_module("hermes_plugins.personal_assistant.personal_assistant")
     ledger_module = importlib.import_module(pa.__name__ + ".state")
     ledger_module.Ledger(hermes_home).put("action", "pa:preferences", {"timezone": str(zone)}, action_type="preference")
     runtime = resolve_runtime_provider(requested=args.provider)
@@ -97,7 +97,7 @@ def main():
         before, began = (rows(), len(w.wakes)), time.time()
         record = {"n": len(turns), "at": w.now.isoformat(), "kind": kind, "job": job, "line": line, "in": text}
         try:
-            with clock.shifted(plugin_api, w.now - dt.datetime.now(dt.timezone.utc)):
+            with clock.shifted(pa, w.now - dt.datetime.now(dt.timezone.utc)):
                 agent = AIAgent(provider=runtime["provider"], base_url=runtime.get("base_url"), api_key=runtime.get("api_key"), api_mode=runtime.get("api_mode"),
                                 model=args.model, reasoning_config={"effort": args.effort}, max_iterations=40, quiet_mode=True, skip_context_files=True,
                                 skip_memory=True, save_trajectories=False, enabled_toolsets=["personal_assistant", "days_world", "skills"],
