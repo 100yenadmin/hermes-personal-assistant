@@ -148,7 +148,9 @@ def test_update_never_ignores_a_state(call):
     call("wake_receipt", action_id=identity, wake_id="wake-1", revision=row["wake"]["create"]["revision"])
     reject(call("update", action_id=identity, state="dropped"), "reason")
     for state in ("closed", "open", "done", None, ["dropped"]):
-        reject(call("update", action_id=identity, state=state, reason="Not needed"), "state")
+        refused = call("update", action_id=identity, state=state, reason="Not needed")
+        reject(refused, "state")
+        assert "use park" in refused["error"] and "deliver with proof" in refused["error"]
     reject(call("update", action_id=identity, state="dropped", reason="Not needed", title="New"), "state")
     assert [item["action_id"] for item in call("list")["rows"]] == [identity]
     dropped = call("update", action_id=identity, state="dropped", reason="Not needed")
