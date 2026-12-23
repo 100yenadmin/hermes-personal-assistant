@@ -258,7 +258,7 @@ def _ready_rows(rows, taken, zone):
     ready = [row for row in rows if row["state"] == "open" and not row["needs_triage"]
              and row["fields"]["loop_kind"] == "task" and row["action_id"] not in taken
              and unfinished.isdisjoint(_blockers(row))]
-    return sorted(ready, key=lambda row: (row["fields"].get("rung", 5), local_time(row["fields"]["chase_at"], zone)))
+    return sorted(ready, key=lambda row: (row["fields"].get("rung", 5), local_time(str(row["fields"].get("chase_at") or "9999-12-31"), zone)))
 
 
 def _edit(ledger, operation, data, at, reports=None):

@@ -23,8 +23,11 @@ unfinished row in `blocked_by` holds back, lowest rung and then earliest date
 first. A parked row still blocks; a delivered or dropped one does not. With
 `desk.reports` in shadow or on, a row that a sent message has named counts as
 handed out and leaves this list. So name only the rows you are handing out, not
-the ones that wait on them. With reports off, the desk cannot tell what was
-handed out.
+the ones that wait on them. A row that was handed out does not come back to this
+list, so look at `state: open` for the rest. The list does not know about work you
+gave to a helper with `delegate_task` or a command, and with reports off it does
+not know about any handed-out work: check before you hand a row out twice. Rows
+with the trigger `on_event` or `next_contact` are listed before their event.
 
 Use `list` with `state: closed` and `since` to see rows closed after a time.
 Give an ISO timestamp with an offset, such as `2026-12-22T09:00:00Z`.

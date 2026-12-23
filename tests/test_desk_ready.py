@@ -135,5 +135,18 @@ def test_dates_sort_by_moment_not_by_text(tmp_path):
     assert ready(tmp_path) == [sooner, later]
 
 
+def test_a_date_without_a_time_is_read_in_the_owners_zone(tmp_path):
+    Ledger(tmp_path).put("action", "pa:preferences", {"timezone": "Asia/Tokyo"}, action_type="preference")
+    second = add(tmp_path, next_at="2029-12-31T16:00:00+00:00")
+    first = add(tmp_path, next_at="2030-01-01")  # Midnight in Tokyo is 15:00 UTC the day before.
+    assert ready(tmp_path) == [first, second]
+
+
+def test_an_old_row_without_a_date_does_not_break_the_list(tmp_path):
+    undated, dated = add(tmp_path), add(tmp_path)
+    Ledger(tmp_path).put("action", undated, {"chase_at": None}, action_type="commitment")
+    assert ready(tmp_path) == [dated, undated]
+
+
 def test_ready_is_no_way_to_park_a_row(tmp_path):
     assert call(tmp_path, "park", action_id=add(tmp_path), state="ready", reason="x")["field"] == "state"
