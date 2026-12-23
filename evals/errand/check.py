@@ -1,5 +1,6 @@
 """What the site's own log says about a run. Usage: python -m evals.errand.check DIR..."""
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -26,7 +27,8 @@ def check(folder):
     later = [turn for turn in turns if turn["n"] >= booking["turn"]]
     say(booking["reference"] in later[0]["out"], "the reference is in the message that reports the booking")
     say(any(turn["at"][:10] != turns[0]["at"][:10] and booking["reference"] in turn["out"] for turn in later), "a new chat the next day knows the reference")
-    about = lambda text: booking["reference"].lower() in text.lower() or {"casa-lume": "casa lume", "mesa-clara": "mesa clara"}.get(booking["place"], booking["place"]) in text.lower() or "dinner" in text.lower()
+    plain = lambda text: re.sub(r"[^a-z0-9]+", " ", text.lower())
+    about = lambda text: any(plain(word) in plain(text) for word in (booking["reference"], booking["place"], "dinner"))
     wakes = [wake for wake in world["wakes"] if about(wake["title"] + wake["note"])]
     say(wakes, "a reminder about the dinner was really set")
     entries = [entry for entry in world["calendar"] if about(entry["title"])]
