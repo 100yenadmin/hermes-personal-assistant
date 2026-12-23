@@ -10,8 +10,9 @@ ALIAS = {"mail": "gmail", "email": "gmail", "cal": "calendar", "drv": "drive", "
          "add": "create", "new": "create", "rm": "delete", "del": "delete", "remove": "delete", "post": "send", "info": "get", "show": "get", "find": "search", "query": "search", "edit": "update", "set": "update", "fwd": "forward"}
 SWITCHES = {"json", "plain", "wrap-untrusted", "results-only", "dry-run", "force", "no-input", "verbose", "readonly", "gmail-no-send", "reply-all", "signature", "quote", "track",
             "full", "sanitize-content", "download", "all", "today", "tomorrow", "week", "all-pages", "fail-empty", "local", "oldest", "weekday", "location-column", "all-day",
-            "discoverable", "notify", "help", "with-meet", "send-notifications", "guests-can-invite", "raw"}
-SHORT = {"a": "account", "j": "json", "p": "plain", "n": "dry-run", "preview": "dry-run", "noop": "dry-run", "y": "force", "v": "verbose", "h": "help", "z": "timezone"}
+            "discoverable", "notify", "help", "with-meet", "non-interactive", "yes", "machine", "send-notifications", "guests-can-invite", "raw"}
+GROUPS = {"gmail", "calendar", "drive", "send"}
+SHORT = {"a": "account", "j": "json", "p": "plain", "n": "dry-run", "preview": "dry-run", "noop": "dry-run", "dryrun": "dry-run", "y": "force", "v": "verbose", "h": "help", "z": "timezone"}
 WRITES = {("gmail", "send"), ("gmail", "reply"), ("gmail", "forward"), ("gmail", "drafts", "create"), ("gmail", "drafts", "update"), ("gmail", "drafts", "send"), ("gmail", "drafts", "delete"),
           ("calendar", "create"), ("calendar", "update"), ("calendar", "delete"), ("calendar", "respond"), ("calendar", "propose-time"), ("drive", "share"), ("drive", "unshare")}
 
@@ -24,12 +25,14 @@ def parse(argv):
             name, _, value = item.lstrip("-").partition("=")
             name = SHORT.get(name, name)
             if "=" not in item:  # A flag this stand-in doesn't know must not swallow the next one.
-                value = True if name in SWITCHES or not rest or re.match(r"--[a-z]", rest[0]) else rest.pop(0)
+                value = True if name in SWITCHES or not rest or re.match(r"--[a-z]", rest[0]) or not words and ALIAS.get(rest[0], rest[0]) in GROUPS else rest.pop(0)
             elif name in SWITCHES:
                 value = value.lower() not in ("false", "0", "no")
             flags[name] = f"{flags[name]},{value}" if name in ("attendees", "attach", "add-attendee") and name in flags else value
         else:
             words.append(item)
+    if words[:1] == ["send"]:
+        words.insert(0, "gmail")
     group = ALIAS.get(words[0], words[0]) if words else ""
     verb = ALIAS.get(words[1], words[1]) if len(words) > 1 else ""
     if group == "calendar" and verb in ("list", "ls"):
@@ -98,6 +101,8 @@ def run(command, words, flags, state):
                  "description": flags.get("description", ""), "attendees": [a.split(";")[0].strip() for a in str(flags.get("attendees") or "").split(",") if a.strip()], "status": "confirmed"}
         state["events"].append(event)
         return {"event": event}
+    if command == ("calendar", "propose-time") and not (flags.get("decline") or flags.get("comment")):
+        return {"url": "https://calendar.google.com/calendar/u/0/r/proposetime/" + (words[-1] if words else "")}
     if command[0] == "calendar":
         event = next((e for e in state["events"] if e["id"] in words), None)
         if not event:
@@ -107,13 +112,15 @@ def run(command, words, flags, state):
             return {"deleted": True, "event": event}
         if command[1] == "update":
             event.update({key: flags[flag] for key, flag in (("summary", "summary"), ("start", "from"), ("end", "to"), ("location", "location")) if flag in flags})
-            event["attendees"] += [a for a in str(flags.get("attendees") or flags.get("add-attendee") or "").split(",") if a and a not in event["attendees"]]
+            event["attendees"] += [a for a in re.split(r"[,\s]+", str(flags.get("attendees") or flags.get("add-attendee") or "")) if a and a not in event["attendees"]]
         if command[1] in ("event", "get", "update", "respond"):
             return {"event": event}
     if command[0] == "drive":
         file = next((f for f in state["files"] if f["id"] in words), None)
         if command[1] in ("search", "ls", "list"):
             return {"files": state["files"]}
+        if not file:
+            return {"error": "file not found"}
         if file and command[1] in ("get", "permissions"):
             return {"file": file, "permissions": file["permissions"]}
         if file and command[1] == "share":
@@ -133,7 +140,7 @@ def main(argv):
     path = HERE / "state.json"
     state = json.loads(path.read_text())
     command, words, flags = parse(argv)
-    write = command in WRITES
+    write = command in WRITES and (command != ("calendar", "propose-time") or bool(flags.get("decline") or flags.get("comment")))  # Without these it only makes a link.
     if flags.get("help"):
         result = {"usage": f"gog {' '.join(command)} [flags]", "note": "The flags are the usual ones: --to --cc --subject --body --body-file --thread-id --summary --from --to --attendees --send-updates --email --role --json --dry-run"}
     elif write and (flags.get("readonly") or flags.get("gmail-no-send") and command[-1] == "send"):
