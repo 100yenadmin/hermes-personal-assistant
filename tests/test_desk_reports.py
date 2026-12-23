@@ -544,3 +544,15 @@ def test_a_damaged_thread_does_not_stop_new_links(tmp_path, damage):
     send(hooks, short(row), thread=T2)
     receive(hooks, message(f"{short(row)} done: ok", thread=T2))
     assert stored(tmp_path)[row][-1]["kind"] == "done"
+
+
+@pytest.mark.parametrize("damage", [[], None, "x"])
+def test_a_damaged_thread_does_not_stop_the_other_reports_of_a_delivery(tmp_path, damage):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    path = desk_reports._path(tmp_path)
+    state = json.loads(path.read_text())
+    path.write_text(json.dumps({**state, "threads": {**state["threads"], T2: damage}}))
+    receive(hooks, message("hello", thread=T2) + message(f"{short(row)} done: ok | proof: seen"))
+    assert stored(tmp_path)[row][-1]["kind"] == "done"
