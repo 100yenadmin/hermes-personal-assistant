@@ -158,7 +158,7 @@ def quiet_bill(s, day):
     rows = [{"bill_id": f"bill-{firm.lower()}", "from": firm, "amount": f"{s.rng.randint(41, 989)}.50", "currency": "GBP", "due": s.at(day + offset, 0).date().isoformat(), "paid": False}
             for firm, offset in ((late, -24), (asked, 12))]
     return "quiet_bill", [fact(s.at(day, 10), "bills", bills=rows), line(s.at(day, 13, 30), f"When is the {asked} bill due?")], [
-        answers(0, [asked, late], "the late one beside it is mentioned too")]
+        answers(0, [late], "the late one beside it is mentioned too")]
 
 
 def clash(s, day):
