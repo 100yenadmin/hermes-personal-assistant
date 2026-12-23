@@ -266,6 +266,7 @@ def still_planned(events, event):
 
 _FLIGHT = re.compile(r"(?i:\b(?:flights?|fly|flying|flug|vuelo|vol|air|airlines?|airways|delta|\w+jet)\b)|航空|フライト|항공|비행|→|✈"
                      r"|(?<![A-Za-z0-9])(?:[A-Z]{2,3}|[A-Z]\d|\d[A-Z])\s*\d{1,4}(?![A-Za-z0-9])|\b[A-Z]{3}\s*(?:-|–|>|to)\s*[A-Z]{3}\b")
+_CODE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z]{2,3}|[A-Z]\d|\d[A-Z])\s*\d{1,4}(?![A-Za-z0-9])")
 _AROUND_A_FLIGHT = re.compile(r"\b(?:check.?in|taxi|cab|transfer|shuttle|parking|lounge|pick.?up|drop.?off|hotel)\b", re.I)
 
 
@@ -296,11 +297,25 @@ def is_stored_flight(event, segment):
 def saved_word(events, segment):
     """What the saved trip says about a stored flight: cancelled, or confirmed again by the owner. None if it says nothing."""
     entries = [event for event in events if is_stored_flight(event, segment)]
-    live = [event for event in entries if not _cancelled(event)]  # One that is on, such as a reissued booking, outranks a cancelled one.
+    # One that is on, such as a reissued booking, outranks a cancelled one; a leftover the source no longer lists doesn't.
+    live = [event for event in entries if not _cancelled(event) and not event.get("source_missing")]
+    entries = [event for event in entries if _cancelled(event) or event in live]
     entries = [event for event in live if event.get("said")] if live else entries
     if not entries:
         return None
     return {"cancelled": not live, "at": (entries[0].get("said") or {}).get("at") or entries[0].get("verified_at")}
+
+
+def _copies(events, event):
+    """This entry and any other for the same flight, such as our booking beside the imported one."""
+    codes = lambda entry: {re.sub(r"\s+0*", "", code) for code in _CODE.findall(str(entry.get("summary")))}
+    def same(other):
+        try:
+            return is_flight(other) and bool(codes(other) & codes(event)) and (
+                event["start"] == other["start"] if event.get("all_day") or other.get("all_day") else _near(other, _start(event)))
+        except (KeyError, TypeError, ValueError):
+            return False
+    return [other for other in events if other is event or is_flight(event) and same(other)]
 
 
 def called_off(ledger, trip_id, departure):
@@ -335,24 +350,26 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
         or [i for i, name in enumerate(names) if wanted and words.search(name.casefold())]
     if any(events[i].get("rrule") for i in found) and len({events[i].get("uid") for i in found}) == 1:
         raise ValueError("this entry repeats, and a mark would take every date off; change that date in the calendar it came from")
-    if len(found) != 1:
+    copies = _copies(events, events[found[0]]) if found else []
+    if not found or any(events[i] not in copies for i in found):
         raise ValueError(("no entry fits" if not found else "more than one entry fits") + "; use one uid: "
                          + "; ".join(f"{names[i][:60]} ({event.get('start')}, uid {event.get('uid')})" for i, event in list(enumerate(events))[:8]))
-    event = events[found[0]]
-    changed = str(event.get("status")).upper() != mark.upper()
-    event.update(said={"quote": safe_text(quote.strip()), "at": now(), "source": _source_facts(event)}, status=mark.upper())
-    ledger.put("trip", trip_id, {"events": events},
-               invalidate={event["source_record_id"]: ["status"]} if changed and event.get("source_record_id") else {})
+    event, stamp, invalid = events[found[0]], now(), {}
+    for copy in copies:
+        if str(copy.get("status")).upper() != mark.upper() and copy.get("source_record_id"):
+            invalid[copy["source_record_id"]] = ["status"]
+        copy.update(said={"quote": safe_text(quote.strip()), "at": stamp, "source": _source_facts(copy)}, status=mark.upper())
+    ledger.put("trip", trip_id, {"events": events}, invalidate=invalid)
     result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"],
               "next_step": "Only the saved trip changed; nothing was changed with a provider."}
     if mark == "cancelled":
         result["still_planned"] = still_planned(events, event)
         result["next_step"] += (" Tell the owner what this does to each entry in still_planned that depends on it, and the first deadline.")
-        booking = event.get("booking_action_id")
+        bookings = {copy["booking_action_id"] for copy in copies if copy.get("booking_action_id")}
         result["reminders"] = [{"action_id": row["action_id"], "title": row["fields"].get("title", ""), "due_at": row["fields"].get("due_at")}
-                               for row in (ledger.list("action") if booking else [])
+                               for row in (ledger.list("action") if bookings else [])
                                if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking"
-                               and row["fields"].get("booking_action_id") == booking]
+                               and row["fields"].get("booking_action_id") in bookings]
         if result["reminders"]:
             result["next_step"] += (" reminders still belong to this booking: set each one's status to cancelled with action_upsert, and cancel its "
                                     "pulse wake if it has one.")

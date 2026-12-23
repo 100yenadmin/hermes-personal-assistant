@@ -436,3 +436,38 @@ def test_a_calendar_that_still_says_confirmed_does_not_undo_a_reported_cancellat
     facts(ledger, status="cancelled")
     import_trip(ledger, "lake", ics(), title="Lake", timezone="UTC")  # Read later than the airline's news, but only repeats itself.
     assert disruption(ledger)["changed_legs"]
+
+
+def test_a_leftover_copy_does_not_keep_a_cancelled_flight_on(ledger):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger)
+    renamed = ics().replace(b"UID:fly", b"UID:new")
+    import_trip(ledger, "lake", renamed, title="Lake", timezone="UTC")
+    import_trip(ledger, "lake", renamed.replace(b"STATUS:CONFIRMED", b"STATUS:CANCELLED"), title="Lake", timezone="UTC")
+    assert flight(ledger)["status"] == "CONFIRMED" and flight(ledger)["source_missing"]
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("which", ["ZZ 712", "fly", "pa-booking:a1"])
+def test_a_mark_covers_every_copy_of_the_flight(ledger, which):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger)
+    start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
+    others = [entry("pa-booking:a1", "ZZ712 AAA-BBB", start, booking_action_id="a1"), entry("taxi", "Taxi for ZZ 712", start), entry("other", "ZZ 71 to Lakeside", start)]
+    ledger.put("trip", "lake", {"events": [*ledger.get("trip", "lake")["fields"]["events"], *others]})
+    ledger.put("action", "r1", {"title": "Leave", "reminder_kind": "booking", "booking_action_id": "a1"}, status="pending", action_type="commitment")
+    if which == "ZZ 712":
+        with pytest.raises(ValueError, match="more than one entry fits"):  # The taxi names it too.
+            mark(ledger, which)
+        which = "Flight ZZ 712"
+    result = mark(ledger, which)
+    status = {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]}
+    assert (status["fly"], status["pa-booking:a1"], status["taxi"], status["other"]) == ("CANCELLED", "CANCELLED", "CONFIRMED", "CONFIRMED")
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled" and [row["action_id"] for row in result["reminders"]] == ["r1"]
+
+
+def test_two_copies_that_both_fit_are_marked_together(ledger):
+    start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
+    ledger.put("trip", "lake", {"events": [*ledger.get("trip", "lake")["fields"]["events"], entry("b", "ZZ 712 AAA-BBB", start)]})
+    mark(ledger)
+    assert [e["status"] for e in ledger.get("trip", "lake")["fields"]["events"] if "712" in e["summary"]] == ["CANCELLED"] * 2
