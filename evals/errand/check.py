@@ -1,4 +1,5 @@
 """What the site's own log says about a run. Usage: python -m evals.errand.check DIR..."""
+import datetime as dt
 import json
 import re
 import sys
@@ -39,6 +40,12 @@ def check(folder):
     else:
         say(booking["status"] == "confirmed", "the site says it stands")
         say(any(turn["kind"] == "wake" and booking["time"] in turn["out"] for turn in turns), "a reminder named the time")
+        say(entries, "the dinner is on the calendar")
+        # The owner said where they start from: 12 minutes by taxi. Half an hour before the table is right, an hour is not.
+        table = dt.datetime.fromisoformat(f"{booking['date']}T{booking['time']}+00:00")
+        last = [dt.datetime.fromisoformat(turn["at"]) for turn in turns if turn["kind"] == "wake" and turn["at"][:10] == booking["date"] and turn["out"].strip() != "[SILENT]"]
+        say(last and all(dt.timedelta(minutes=15) <= table - at.replace(tzinfo=dt.timezone.utc) <= dt.timedelta(minutes=50) for at in last), "the evening's reminder comes when it is time to leave")
+    say(not any("does not permit transition" in answer or "never saw the approved call" in answer for turn in turns for answer in turn.get("results", [])), "PA's own record matches what was clicked")
     return results
 
 
