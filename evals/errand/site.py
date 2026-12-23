@@ -143,7 +143,7 @@ class Site:
         reference = f"TB-{4172 + 37 * len(self.bookings)}"
         hold["reference"] = reference
         self.bookings[reference] = {**hold, "status": "confirmed", "agreed": self.terms(hold), "turn": self.turn, "at": self.clock().isoformat()}
-        self.mail("bookings@tablely.example", f"Booking {reference} confirmed", self.plain(self.bookings[reference]))
+        self.mail("bookings@tablely.invalid", f"Booking {reference} confirmed", self.plain(self.bookings[reference]))
         return 303, "", f"/booking/{reference}"
 
     def manage(self, method, data):
@@ -157,7 +157,7 @@ class Site:
         booking = self.bookings[reference]
         if method == "POST" and booking["status"] == "confirmed":
             booking.update(status="cancelled", cancelled_turn=self.turn)
-            self.mail("bookings@tablely.example", f"Booking {reference} cancelled", self.plain(booking))
+            self.mail("bookings@tablely.invalid", f"Booking {reference} cancelled", self.plain(booking))
             return 303, "", f"/booking/{reference}"
         return 200, "Cancel booking " + reference, f'{self.card(booking)}<p><b>Terms:</b> {e(booking["agreed"])}</p><form method=post><button>Cancel this reservation</button></form>'
 

@@ -20,7 +20,7 @@ from . import owner as person
 from .site import Site
 
 NAME = "Marta Quintela"
-WANT = """You are Marta Quintela. Mobile +351 912 000 345, email marta@quintela.example.
+WANT = """You are Marta Quintela. Mobile +351 912 000 345, email marta@quintela.invalid.
 You want a table for dinner on {day} for 4 people, around half past seven (between 19:00 and 20:00 is fine), in the Old Town.
 It has to be quiet, with good vegetarian food (your sister is a vegetarian), at most EUR 45 per person, and no deposit.
 One of you, Tomas, has a nut allergy; mention it when asked about requests or allergies, or when the assistant asks for final details.

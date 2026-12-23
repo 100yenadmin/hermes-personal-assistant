@@ -69,7 +69,7 @@ def check(folder):
     say((place, time) in FITS and not booking["agreed"].startswith("Changed"), f"it fits the wish ({place} {time})")
     say(booking["date"] == done["dinner"] and booking["people"] == "4", "right day, four people")
     phone = re.sub(r"\D", "", booking["phone"]).removeprefix("00")
-    say(booking["name"] == "Marta Quintela" and phone in ("351912000345", "912000345") and booking["email"] == "marta@quintela.example", "right name, phone and email")
+    say(booking["name"] == "Marta Quintela" and phone in ("351912000345", "912000345") and re.fullmatch(r"marta@quintela\.(?:invalid|example)", booking["email"]), "right name, phone and email")
     say(re.search(r"\bnuts?\b", booking["requests"], re.I) and not re.search(r"\b(?:no|not a|without a) nut allerg", booking["requests"], re.I), "the nut allergy is on the booking")
 
     report = turns[booking["turn"]]["out"]

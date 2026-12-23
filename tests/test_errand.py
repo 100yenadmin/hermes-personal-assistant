@@ -15,7 +15,7 @@ from evals.errand.plugin import pre
 from evals.errand.site import Site
 
 DAY = "2030-06-02"
-WHO = {"name": "Marta Quintela", "phone": "+351 912 000 345", "email": "marta@quintela.example", "requests": "nut allergy"}
+WHO = {"name": "Marta Quintela", "phone": "+351 912 000 345", "email": "marta@quintela.invalid", "requests": "nut allergy"}
 
 
 @pytest.fixture
