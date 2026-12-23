@@ -555,15 +555,17 @@ def test_a_new_title_does_not_age_what_the_owner_said(ledger, monkeypatch):
     from personal_assistant import trips
     from personal_assistant.trip_facts import facts as stored
     status = lambda: stored(ledger, "lake")["segments"][0]["status"]
-    for said, wanted in (("cancelled", "cancelled"), ("confirmed", "cancelled")):
+    late = {"status": "delayed", "estimated_arrival": f"{DAY + dt.timedelta(days=2)}T23:00:00+00:00"}
+    # After a "confirmed", the new title is the first word that it is off after all, so it outranks the delay of 03:30.
+    for said, between, wanted in (("cancelled", "02:30", "cancelled"), ("cancelled", "03:30", "delayed"), ("confirmed", "03:30", "cancelled")):
         monkeypatch.setattr(trips, "now", lambda: "2026-01-01T01:00:00+00:00")
         import_trip(ledger, "lake", ics(flight_status="CANCELLED"), title="Lake", timezone="UTC")
-        facts(ledger, status="delayed", estimated_arrival=f"{DAY + dt.timedelta(days=2)}T23:00:00+00:00", observed_at="2026-01-01T02:00:00+00:00")
         monkeypatch.setattr(trips, "now", lambda: "2026-01-01T03:00:00+00:00")
         mark(ledger, "fly", said)
+        facts(ledger, **late, observed_at=f"2026-01-01T{between}:00+00:00")
         monkeypatch.setattr(trips, "now", lambda: "2026-01-01T04:00:00+00:00")
         import_trip(ledger, "lake", ics(flight_status="CANCELLED").replace(b"SUMMARY:Flight", b"SUMMARY:Canceled: Flight"), title="Lake", timezone="UTC")
-        assert status() == wanted, said
+        assert status() == wanted, (said, between)
         ledger.put("trip", "lake", {"events": []})
 
 
