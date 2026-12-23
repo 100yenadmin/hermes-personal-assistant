@@ -115,12 +115,14 @@ def test_on_shows_a_dated_quote_and_changes_no_row(tmp_path):
     ("{id}: done \u2014 ok", ["done"]),
     ("{full} done: ok", ["done"]),
     ("{id} done: ok\n{id} done: ok | proof: x", ["done"]),
-    ("{id} progress: one\nmiddle\n{id} done: two", ["done", "progress"]),
+    ("{id} progress: one\nmiddle\n{id} done: two", ["progress", "done"]),
     ("First\n{id} done: in the middle\nLast", []),
     ("> {id} done: quoted\nLast", []),
     ("{id}\nPlease answer", []),
     ("{id} done:", []),
     ("{id} finished: ok", []),
+    ("{id} done-when is unclear", []),
+    ("{id} blocked-by list is empty", []),
     ("", []),
 ])
 def test_only_the_first_and_last_lines_count(tmp_path, body, kinds):
@@ -180,7 +182,7 @@ def test_every_send_adds_its_thread_and_a_digest_reads_each_message(tmp_path):
     receive(hooks, message(f"{short(row)} progress: a", T1, "msg_1"), message(f"{short(other)} done: b", T2, "msg_2"),
             message(f"{short(row)} done: c", T2, "msg_3"))
     reports = stored(tmp_path)
-    assert [report["text"] for report in reports[row]] == ["c", "a"]  # Done first within one delivery.
+    assert [report["text"] for report in reports[row]] == ["a", "c"]
     assert [report["text"] for report in reports[other]] == ["b"]
 
 
@@ -345,6 +347,31 @@ def test_a_problem_is_not_hidden_by_a_done_report_in_the_same_delivery(tmp_path,
     assert "reported blocked" in _page(tmp_path) and "Reported done" not in _page(tmp_path)
 
 
+@pytest.mark.parametrize("together", [True, False])
+@pytest.mark.parametrize("order", [("progress", "done"), ("done", "progress")])
+def test_progress_never_hides_an_unanswered_done_report(tmp_path, together, order):
+    hooks, config = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    answers = [message(f"{short(row)} {kind}: x | proof: https://example.com/*.md", message_id=f"msg_{kind}") for kind in order]
+    for batch in ([answers] if together else [[answer] for answer in answers]):
+        receive(hooks, *batch)
+    assert "Reported done" in _page(tmp_path) and len(stored(tmp_path)[row]) == 2
+    closed = desk.dispatch(tmp_path, {"operation": "deliver", "data": {
+        "action_id": row, "proof": {"report": "msg_done"}}}, config=config)
+    assert closed["fields"]["confirmation"]["evidence"] == "https://example.com/*.md"
+
+
+def test_progress_after_an_answered_done_report_shows(tmp_path):
+    hooks, _ = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    receive(hooks, message(f"{short(row)} done: v1"))
+    send(hooks, f"Please redo it. {short(row)}")
+    receive(hooks, message(f"{short(row)} progress: redoing", message_id="msg_2"))
+    assert "reported progress" in _page(tmp_path) and "Reported done" not in _page(tmp_path)
+
+
 def test_another_rows_report_is_no_proof_and_only_the_newest_shows(tmp_path):
     hooks, config = setup(tmp_path)
     row, other = add_row(tmp_path), add_row(tmp_path)
@@ -405,3 +432,17 @@ def test_a_repeated_done_line_keeps_the_proof():
     for body in (f"{line}\n{line} | proof: x", f"{line} | proof: x\n{line}"):
         report, = desk_reports.report_lines(body)
         assert report["proof"] == "x"
+
+
+def test_a_damaged_entry_does_not_stop_a_row_change(tmp_path):
+    hooks, config = setup(tmp_path)
+    row = add_row(tmp_path)
+    send(hooks, short(row))
+    receive(hooks, message(f"{short(row)} done: ok"))
+    path = desk_reports._path(tmp_path)
+    state = json.loads(path.read_text())
+    state["reports"][row].insert(0, None)
+    path.write_text(json.dumps(state))
+    result = desk.dispatch(tmp_path, {"operation": "update", "data": {"action_id": row, "priority": 1}}, config=config)
+    assert result["ok"] is True and "render_error" not in result
+    assert "Reported done" not in _page(tmp_path)

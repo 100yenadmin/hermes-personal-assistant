@@ -152,7 +152,8 @@ characters, a proof over 1,000 is dropped, and each row keeps its last 20 report
   dated quote, and `list` returns them all as `reports`. Open rows whose newest
   report is `done` move to the top under "Reported done, check it".
 
-A report counts as answered, and leaves `DESK.md`, once you `update` or `park` the
+A progress report never replaces an unanswered done report, because messages can
+arrive late. A report counts as answered, and leaves `DESK.md`, once you `update` or `park` the
 row or send another message that names it. So if the work is not right, send it
 back with the row ID.
 

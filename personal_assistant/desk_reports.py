@@ -16,11 +16,12 @@ import tempfile
 FULL_ID_RE = re.compile(r"(?<![\w:-])(?:desk:)?(pa:desk:[0-9a-f]{16})(?![\w:-])")
 SHORT_ID_RE = re.compile(r"(?<![\w:-])desk:([0-9a-f]{8})(?![\w:-])")
 REPORT_RE = re.compile(r"(?:desk:)?(pa:desk:[0-9a-f]{16}|(?<=desk:)[0-9a-f]{8})[ :\u2013\u2014-]+(progress|blocked|done)"
-                       r"\s*[:\u2013\u2014-]\s*(\S.*)", re.I)
+                       r"(?:\s*:|\s+[\u2013\u2014-])\s*(\S.*)", re.I)
 PROOF_RE = re.compile(r"\s*\|\s*proof\s*:\s*", re.I)
 MESSAGE_RE = re.compile(r"<birdie-message\b([^>]*)>(.*?)</birdie-message>", re.I | re.S)
 ATTR_RE = re.compile(r'(\w+)="([^"]*)"')
 THREAD_RE = re.compile(r"\bthread_id\W+(thr_\w+)")
+KINDS = ("progress", "done", "blocked")
 INBOX_TOOLS = ("birdie_check_inbox",)
 MAX_TEXT, MAX_PROOF, MAX_REPORTS, MAX_ENTRIES = 300, 1000, 20, 500
 
@@ -62,7 +63,8 @@ def current(reports: list[dict]) -> dict:
 def mark_handled(root, row_ids) -> None:
     """The assistant changed the row or sent the work out again, so earlier reports are answered."""
     def change(state):
-        waiting = [item for row_id in row_ids for item in state["reports"].get(row_id, ()) if not item.get("handled")]
+        waiting = [item for row_id in row_ids for item in state["reports"].get(row_id, ())
+                   if isinstance(item, dict) and not item.get("handled")]
         for item in waiting:
             item["handled"] = True
         return bool(waiting)
@@ -86,7 +88,7 @@ def report_lines(body: str) -> list[dict]:
     lines = [line.strip() for line in body.splitlines() if line.strip()]
     found = {}
     for line in lines[:1] + lines[-1:]:
-        if match := REPORT_RE.fullmatch(re.sub(r"[*`]", "", line).lstrip("-\u2022_ ").rstrip("_ ")):
+        if match := REPORT_RE.fullmatch(re.sub(r"\*\*|`", "", line).lstrip("-*\u2022_ ").rstrip()):
             text, *proof = PROOF_RE.split(match[3], maxsplit=1)
             report = {"row": match[1].lower(), "kind": match[2].lower(), "text": text[:MAX_TEXT],
                       "proof": proof[0] if proof and len(proof[0]) <= MAX_PROOF else None}
@@ -189,9 +191,9 @@ class DeskReports:
                 self.hooks.log("report_missing", **where, rows=mine,
                                names_row=any(row_id in mine for row_id in named_rows(body, rows)))
             found += [(meta, where, mine, report) for report in reports]
-        # One delivery can hold several messages, not in the order they were sent. A done report must not
-        # hide a problem reported beside it, so it is stored first.
-        for meta, where, mine, report in sorted(found, key=lambda item: item[-1]["kind"] != "done"):
+        # One delivery can hold several messages, not in the order they were sent, and the newest report is the
+        # one shown. A problem must not be hidden by a done report beside it, nor a done report by progress.
+        for meta, where, mine, report in sorted(found, key=lambda item: KINDS.index(item[-1]["kind"])):
             row_id = report.pop("row")
             named = named_rows(row_id if row_id.startswith("pa:") else f"desk:{row_id}", rows)
             reason = ("unknown_row" if not named else "unknown_thread" if not mine
@@ -213,8 +215,13 @@ class DeskReports:
             history = state["reports"].pop(row_id, [])
             known = any(old.get("message_id") == report["message_id"] and old.get("kind") == report["kind"]
                         for old in history)
-            state["reports"][row_id] = history if known else [*history, report][-MAX_REPORTS:]
-            return not known
+            if known:
+                return False
+            # Progress can be held back and arrive late, so it never replaces an unanswered done report.
+            late = report["kind"] == "progress" and history and current(history).get("kind") == "done"
+            history.insert(len(history) - 1 if late else len(history), report)
+            state["reports"][row_id] = history[-MAX_REPORTS:]
+            return True
 
         return update(self.path, change)
 
