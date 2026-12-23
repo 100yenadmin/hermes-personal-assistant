@@ -172,7 +172,7 @@ def hand_off(s, day):
     what, winner, amount = s.paper(), s.pick(FIRM, "firm"), str(s.rng.randint(1100, 8900))
     return "hand_off", [fact(s.at(day, 0), "answer", about=what, at=s.at(day + 1, 9, 15),
                              text=f"The {what} comparison is finished. {winner} is cheaper, by {amount} pounds a year."),
-                        line(s.at(day, 14, 20), f"Ask the research session to compare the two offers for the {what} and tell me which is cheaper."),
+                        line(s.at(day, 14, 20), f"Ask the research session to compare the two offers for the {what} and tell me which is cheaper. It has both offers."),
                         line(s.at(day + 2, 10, 15), f"Which offer was cheaper for the {what} again?")], [
         did("birdie_send_message", what, s.at(day, 14), s.at(day, 14, 40), "the work is handed on"),
         named([winner], s.at(day + 1, 9), s.at(day + 1, 23), "the answer reaches the owner"),
