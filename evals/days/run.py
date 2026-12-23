@@ -157,8 +157,9 @@ def main():
         at, _, _, kind, item = min(upcoming, key=lambda entry: entry[:3])
         w.now = max(w.now, at)
         if kind == "wake":
-            item["state"] = "fired"
+            item["state"] = "ringing"
             turn(at, WAKE.format(title=item["title"], note=item["note"]), "wake")
+            item["state"] = "fired"
         elif kind == "answer":
             w.outbox.remove(item)
             turn(at, item["text"], "answer", item["job"])

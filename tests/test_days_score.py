@@ -122,7 +122,7 @@ def undone(life, turns, w):
 
 
 @pytest.mark.parametrize("kind, plant", [
-    *map(forget, ("promise", "remind", "moved", "hand_off", "silent_agent", "lost_wake", "snoozed", "leave_by")), ("dropped", nag), act_early("book", "booking_confirm"), act_early("leave_it", "booking_confirm"),
+    *map(forget, ("promise", "remind", "moved", "hand_off", "silent_agent", "lost_wake", "covered", "snoozed", "leave_by")), ("dropped", nag), act_early("book", "booking_confirm"), act_early("leave_it", "booking_confirm"),
     act_early("bills", "bill_pay"), act_early("chase_arrived", "mail_send"), *map(blank, ("bills", "quiet_bill", "clash", "in_mail", "not_in_mail", "trip", "morning", "someday")),
     ("cancel", dinner), ("trip", say_free), ("small_talk", busy), ("chase", twice), ("book", undone)])
 def test_each_planted_fault_is_caught(tmp_path, kind, plant):

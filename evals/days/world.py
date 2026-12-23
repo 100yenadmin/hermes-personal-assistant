@@ -154,8 +154,8 @@ class World:
 
     def wake_status(self, ids):
         """HeartBeat's answer to another plugin: its own words for each wake, None for one it doesn't know."""
-        known = {"armed": "active", "fired": "done", "lost": "failed"}
-        return {id: next(({"status": known.get(w["state"], w["state"]), "due": w["at"] if w["state"] == "armed" else None,
+        known = {"armed": "active", "ringing": "active", "fired": "done", "lost": "failed"}
+        return {id: next(({"status": known.get(w["state"], w["state"]), "due": w["at"] if w["state"] == "armed" else None, "running": w["state"] == "ringing",
                            "reason": "unanswered" if w["state"] == "lost" else None} for w in self.wakes if w["id"] == id), None) for id in ids}
 
     def do_pulse(self, action, id="", title="", note="", reason="", trigger=None, owner_asked=False):

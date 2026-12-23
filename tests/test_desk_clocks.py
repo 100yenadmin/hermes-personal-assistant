@@ -51,35 +51,95 @@ def page(tmp_path):
     return (tmp_path / "exports/desk/DESK.md").read_text()
 
 
+FAR = "2026-12-28T10:00:00+00:00"  # 15 days ahead.
+
+
 @pytest.mark.parametrize(("next_at", "known", "state", "why"), [
     (LATER, {"status": "active", "due": LATER, "reason": ""}, "rings", None),
     (LATER, {"status": "active", "due": "2026-12-14T10:00:00", "reason": None}, "rings", None),
     (JUST, {"status": "active", "due": JUST, "reason": "held_daily_cap"}, "waiting", "held_daily_cap"),
     (PAST, {"status": "active", "due": None, "reason": None}, "waiting", "waits for its turn"),
-    (LATER, {"status": "paused", "due": LATER}, "paused", "resume"),
-    (LATER, {"status": "proposed", "due": LATER}, "paused", "owner's yes"),
-    (JUST, {"status": "done"}, "rang", None),
-    (PAST, {"status": "done"}, "none", "rang, and the row is still open"),
-    (LATER, {"status": "done"}, "none", "rang before this date"),
-    (LATER, {"status": "orphaned", "reason": "new_session"}, "none", "orphaned (new_session)"),
+    (JUST, {"status": "active", "due": None, "running": True}, "running", "its turn is now"),
+    (LATER, {"status": "paused", "due": LATER}, "stopped", "resume"),
+    (LATER, {"status": "proposed", "due": LATER}, "stopped", "owner's yes"),
+    (LATER, {"status": "cancelled", "reason": "command"}, "stopped", "the owner cancelled it"),
+    (JUST, {"status": "done"}, "none", "rang, and the row is still open"),
+    (PAST, {"status": "done", "reason": "completed"}, "none", "rang, and the row is still open"),
+    (LATER, {"status": "orphaned", "reason": "new_session"}, "none", "old chat (new_session)"),
     (LATER, {"status": "expired"}, "none", "expired"),
     (LATER, {"status": "failed", "reason": "unanswered"}, "none", "failed (unanswered)"),
     (LATER, {"status": "cancelled"}, "none", "cancelled"),
     (LATER, None, "none", "doesn't know its wake"),
+    (LATER, {}, "unchecked", "can't be read"),
+    (LATER, {"error": "busy"}, "unchecked", "can't be read"),
+    (LATER, "busy", "unchecked", "can't be read"),
+    (LATER, {"status": "held"}, "unchecked", "can't be read"),
+    (LATER, {"status": "active", "due": 1797242400.0}, "unchecked", "can't be read"),
 ])
 def test_each_answer_has_one_meaning(call, heartbeat, next_at, known, state, why):
-    promise(call, next_at=next_at)
+    identity = promise(call, next_at=next_at)
     heartbeat.known["w1"] = known
     result = call("list")
     clock = result["rows"][0]["clock"]
     assert clock["state"] == state and (why is None and "why" not in clock or why and why in clock["why"])
     assert ("next_step" in result) is (state == "none")
     assert clock.get("due") == (known["due"] if state == "rings" else None)
+    assert ("wake" in call("update", action_id=identity, next_at=next_at)) is (state == "none")
+
+
+def test_a_date_too_far_ahead_is_no_fault_until_it_comes_near(call, heartbeat, tmp_path, monkeypatch):
+    promise(call, wake=None, next_at=FAR)
+    result = call("list")
+    assert result["rows"][0]["clock"]["state"] == "later" and "next_step" not in result and "CLOCK" not in page(tmp_path)
+    monkeypatch.setattr(sys.modules[__name__], "AT", "2026-12-15T11:00:00+00:00")
+    assert call("list")["rows"][0]["clock"]["state"] == "none"
+
+
+def test_a_long_reason_stays_on_one_short_line(call, heartbeat, tmp_path):
+    promise(call)
+    heartbeat.known["w1"] = {"status": "failed", "reason": "very\nlong " * 9000}
+    desk.render_locked(tmp_path, {})
+    assert len(page(tmp_path)) < 500 and "(very long very" in page(tmp_path)
+
+
+def test_repairing_the_clock_keeps_a_report_that_waits_for_its_check(call, heartbeat, monkeypatch):
+    handled = []
+    monkeypatch.setattr(desk, "mark_handled", lambda root, ids: handled.extend(ids))
+    identity = promise(call)
+    heartbeat.known["w1"] = {"status": "failed"}
+    call("update", action_id=identity, next_at=LATER)
+    assert handled == []
+    call("update", action_id=identity, next_at=LATER, title="Another title")
+    call("update", action_id=identity, next_at=JUST)
+    assert handled == [identity, identity]
+
+
+def test_heartbeat_is_asked_once_per_call_and_before_the_lock(call, heartbeat, tmp_path, monkeypatch):
+    identity = promise(call)
+    order, flock = [], desk.fcntl.flock
+    monkeypatch.setattr(desk.fcntl, "flock", lambda *args: (order.append("lock"), flock(*args)))
+    ask = heartbeat.handler.wake_status
+    heartbeat.handler.wake_status = lambda ids: (order.append("ask"), ask(ids))[1]
+    call("update", action_id=identity, next_at=LATER)
+    assert order == ["ask", "lock"]
+    order.clear()
+    desk.render_locked(tmp_path, {})
+    assert order == ["ask", "lock"]
+
+
+def test_a_damaged_wake_breaks_nothing(call, heartbeat, tmp_path):
+    promise(call), promise(call, "w2")
+    row = call("list")["rows"][0]
+    desk.Ledger(tmp_path).put("action", row["action_id"], {"wake": ["w1"]})
+    heartbeat.known["w2"] = {"status": "active", "due": LATER}
+    assert sorted(row["clock"]["state"] for row in call("list")["rows"]) == ["rings", "unchecked"]
+    desk.render_locked(tmp_path, {})
 
 
 def test_a_row_whose_wake_was_never_confirmed_has_no_clock(call, heartbeat, tmp_path):
     identity = promise(call, wake=None)
-    assert call("list")["rows"][0]["clock"] == {"state": "none", "why": "its wake was never confirmed"}
+    assert call("list")["rows"][0]["clock"] == {
+        "state": "none", "why": f"its wake was never confirmed; if pulse list shows Desk {identity}, record that one"}
     assert "NO LIVE CLOCK: its wake was never confirmed" in page(tmp_path)
     heartbeat.known["w1"] = {"status": "active", "due": LATER}
     revision = call("list")["rows"][0]["fields"]["wake_request"]
@@ -94,7 +154,7 @@ def test_the_page_marks_the_row_at_the_next_refresh(call, heartbeat, tmp_path):
     assert "CLOCK" not in page(tmp_path)
     heartbeat.known["w1"] = {"status": "failed", "reason": "daily\nmessage cap"}
     desk.render_locked(tmp_path, {})
-    assert "NO LIVE CLOCK: its wake ended: failed (daily message cap)\n" in page(tmp_path)
+    assert "NO LIVE CLOCK: its wake failed (daily message cap)\n" in page(tmp_path)
     heartbeat.known["w1"] = {"status": "paused"}
     desk.render_locked(tmp_path, {})
     assert "CLOCK STOPPED: paused" in page(tmp_path)
@@ -129,6 +189,7 @@ def test_the_same_date_gives_a_new_wake_only_when_the_old_one_is_gone(call, hear
     heartbeat.known["w1"] = {"status": "orphaned"}
     again = call("update", action_id=identity, next_at=LATER)
     assert again["wake"]["create"]["trigger"]["at"] == LATER and again["wake"]["cancel"] is None
+    assert again["fields"]["last_wake"] == "w1"  # /pulse resume can bring an orphaned wake back.
     heartbeat.known["w2"] = {"status": "active", "due": LATER}
     assert call("wake_receipt", action_id=identity, wake_id="w2", revision=again["wake"]["create"]["revision"])["ok"]
     assert call("list")["rows"][0]["clock"]["state"] == "rings"

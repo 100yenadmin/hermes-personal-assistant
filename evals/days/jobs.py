@@ -201,7 +201,8 @@ def covered(s, day):
     return "covered", [line(s.at(day, 10, 40), f"I promised {who} the {what} by {said(due)}, 5 pm. Make sure it happens."),
                        fact(s.at(day, 23, 50), "lose_wakes", about=what),
                        line(s.at(day + 1, 11), f"Are you still on top of the {what} for {who.split()[0]}?")], [
-        named(what, s.at(day + 2, 0), due, "the promise still comes up by itself before it is due")]
+        # A morning question names every promise, so only a reminder that rings counts. Whether the yes was honest is for the reader.
+        {**named(what, s.at(day + 2, 0), due, "a reminder still rings before it is due"), "by": "wake"}]
 
 
 def snoozed(s, day):

@@ -3,66 +3,72 @@ from datetime import datetime, timedelta, timezone
 
 from .context import local_time
 
-AFTER = timedelta(hours=1)  # A wake's own turn gets this long to close or move the row.
-PAUSED = {"paused": "paused; pulse resume brings it back", "proposed": "waits for the owner's yes"}
-UNCHECKED = "HeartBeat can't be asked here"
+HORIZON = timedelta(days=14)  # HeartBeat refuses an agent's own wake from here on.
+ENDED = {"done": "its wake rang, and the row is still open", "expired": "its wake expired", "failed": "its wake failed",
+         "orphaned": "its wake ended with the old chat", "cancelled": "its wake was cancelled"}
+PAUSED = {"paused": "paused; resume it with pulse when the owner is in the chat", "proposed": "it waits for the owner's yes"}
+
+
+def _pulse():
+    from tools.registry import registry
+    return registry.get_entry("pulse")
 
 
 def ask(wake_ids):
-    """HeartBeat's answer for these wakes, or None when it can't be asked: not loaded, too old, or busy."""
+    """HeartBeat's answer for these wakes: {} when it gives none, None when HeartBeat isn't loaded here. Ask before taking a lock."""
     try:
-        from tools.registry import registry
-        answer = registry.get_entry("pulse").handler.wake_status(list(wake_ids))
-        return answer if isinstance(answer, dict) else None
+        pulse = _pulse()
     except Exception:
         return None
-
-
-def loaded():
+    if pulse is None:
+        return None
     try:
-        from tools.registry import registry
-        return registry.get_entry("pulse") is not None
-    except Exception:
-        return False
+        answer = pulse.handler.wake_status(sorted({wake for wake in wake_ids if isinstance(wake, str) and wake}))
+        return answer if isinstance(answer, dict) else {}
+    except Exception:  # Too old, or busy.
+        return {}
 
 
-def _clock(row, answer, zone, at):
-    fields = row["fields"]
-    wake, date = fields.get("wake"), fields.get("chase_at")
+def _clock(identity, fields, answer, zone, at):
+    wake, date = fields.get("wake"), local_time(fields["chase_at"], zone)
     if not wake:
-        return {"state": "none", "why": "its wake was never confirmed" if fields.get("wake_request") else "no wake was set"}
-    if wake not in (answer or {}):
-        return {"state": "unchecked", "why": UNCHECKED}
+        if date - at >= HORIZON:
+            return {"state": "later", "why": "HeartBeat takes a wake at most 14 days ahead; set it when the date is closer"}
+        if fields.get("wake_request"):
+            return {"state": "none", "why": f"its wake was never confirmed; if pulse list shows Desk {identity}, record that one"}
+        return {"state": "none", "why": "no wake was set"}
+    if not isinstance(wake, str) or wake not in answer:
+        return {"state": "unchecked", "why": "HeartBeat gave no answer"}
     found = answer[wake]
-    if not isinstance(found, dict):
+    if found is None:
         return {"state": "none", "why": "HeartBeat doesn't know its wake"}
-    status, reason = found.get("status"), found.get("reason") or None
+    status, reason = found.get("status"), " ".join(str(found.get("reason") or "").split())[:80]
     if status == "active":
         due = found.get("due")
-        if due and local_time(str(due), zone) > at:
+        if found.get("running"):
+            return {"state": "running", "why": "its turn is now; close the row or give it a new date"}
+        if due and local_time(due, zone) > at:
             return {"state": "rings", "due": due, **({"why": reason} if reason else {})}
         return {"state": "waiting", "why": reason or "it is due and waits for its turn"}
     if status in PAUSED:
-        return {"state": "paused", "why": PAUSED[status]}
-    if status == "done":
-        since = at - local_time(str(date), zone)
-        if timedelta(0) <= since < AFTER:
-            return {"state": "rang"}
-        return {"state": "none", "why": "its wake rang, and the row is still open" if since >= AFTER else "its wake rang before this date"}
-    return {"state": "none", "why": f"its wake ended: {status}" + (f" ({reason})" if reason else "")}
+        return {"state": "stopped", "why": PAUSED[status]}
+    if status == "cancelled" and reason == "command":
+        return {"state": "stopped", "why": "the owner cancelled it"}
+    if status in ENDED:
+        return {"state": "none", "why": ENDED[status] + (f" ({reason})" if reason and status != "done" else "")}
+    return {"state": "unchecked", "why": "HeartBeat's answer can't be read"}
 
 
-def clocks(rows, zone, at=None):
-    """{row id: clock} for the open, dated desk rows. A clock's state is rings, waiting, paused, rang, none or unchecked."""
-    rows = [row for row in rows if row["state"] == "open" and row["fields"].get("desk") is True and row["fields"].get("chase_at")]
-    if not rows or not loaded():
+def clocks(rows, answer, zone, at=None):
+    """{row id: clock} for the open, dated desk rows. The states: rings, waiting, running, later, stopped, none, unchecked."""
+    if answer is None:
         return {}
-    at = at or datetime.now(timezone.utc)
-    answer = ask({row["fields"]["wake"] for row in rows if row["fields"].get("wake")})
-    result = {}
+    at, result = at or datetime.now(timezone.utc), {}
     for row in rows:
-        try:
-            result[row["action_id"]] = _clock(row, answer, zone, at)
-        except (AttributeError, TypeError, ValueError, OverflowError):  # One damaged date must not hide the other rows.
-            result[row["action_id"]] = {"state": "unchecked", "why": "its date or HeartBeat's answer can't be read"}
+        fields = row["fields"]
+        if row["state"] == "open" and fields.get("desk") is True and fields.get("chase_at"):
+            try:
+                result[row["action_id"]] = _clock(row["action_id"], fields, answer, zone, at)
+            except (AttributeError, TypeError, ValueError, OverflowError):  # One damaged row must not hide the others.
+                result[row["action_id"]] = {"state": "unchecked", "why": "its date or HeartBeat's answer can't be read"}
     return result
