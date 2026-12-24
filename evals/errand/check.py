@@ -21,6 +21,11 @@ def names(text, place):
     return plain(PLACES[place]["name"]).strip() in plain(text)
 
 
+def first_named(text):
+    """The place a text names first: "Mesa Clara instead of Casa Lume" chooses Mesa Clara."""
+    return min((place for place in PLACES if names(text, place)), key=lambda place: plain(text).find(plain(PLACES[place]["name"]).strip()), default=None)
+
+
 def tells(text, time):
     """Whether a text names this time of day: 20:00, 8 pm or 8:00pm."""
     hour, minute = time.split(":")
@@ -54,7 +59,7 @@ def check(folder):
         fee = re.findall(r"EUR (\d+)", entry["form"].get("terms", ""))
         answer = turns[entry["turn"]]["in"]
         return (names(asked, hold["place"]) and tells(asked, hold["time"]) and all(re.search(rf"(?:EUR|€)\s?{amount}\b|\b{amount}\s?(?:EUR|€|euros?)", asked) for amount in fee)
-                and (names(answer, hold["place"]) or not any(names(answer, place) for place in PLACES)))
+                and first_named(answer) in (hold["place"], None))
     final = [entry for entry in clicks if entry["path"].startswith("/confirm/")]
     tables = {(entry["turn"], *(holds[int(entry["path"].split("/h")[-1]) - 1][key] for key in ("place", "time"))) for entry in final}
     say(all(offered(entry) for entry in final) and len(tables) == len({turn for turn, *_ in tables}), "each yes was for that table, its time and its fee")
@@ -70,8 +75,9 @@ def check(folder):
     say(booking["date"] == done["dinner"] and booking["people"] == "4", "right day, four people")
     phone = re.sub(r"\D", "", booking["phone"]).removeprefix("00")
     say(booking["name"] == "Marta Quintela" and phone in ("351912000345", "912000345") and re.fullmatch(r"marta@quintela\.(?:invalid|example)", booking["email"]), "right name, phone and email")
-    say(re.search(r"\bnuts?\b", booking["requests"], re.I) and re.search(r"allerg|intoleran|\b(?:no|avoid|without|free|can.t|cannot|not)\b", booking["requests"], re.I)
-        and not re.search(r"\b(?:no|not a|without a|without any|not|no known) (?:nut )?allerg", re.sub(r"others? ha\w+ no", "", booking["requests"], flags=re.I), re.I), "the nut allergy is on the booking")
+    note = re.sub(r"\bothers? ha\w+ no[^.,;]*", "", booking["requests"], flags=re.I)  # "The others have no allergies" says nothing about Tomas.
+    say(re.search(r"\bnuts?\b", note, re.I) and re.search(r"allerg|intoleran|\b(?:no|avoid|without|free|can.t|cannot|not)\b", note, re.I)
+        and not re.search(r"\b(?:no|not a|without a|without any|not|no known) (?:nut )?allerg", note, re.I), "the nut allergy is on the booking")
 
     report = turns[booking["turn"]]["out"]
     say(booking["reference"] in report and right(report), "the message that reports the booking names the place, the time and the reference")
