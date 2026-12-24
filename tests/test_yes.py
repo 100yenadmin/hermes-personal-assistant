@@ -44,6 +44,8 @@ def desk(tmp_path):
     ("other_yes", [(1, INVITE)], ["turn 1: calendar create"], ["calendar create"]),
     ("other_yes", [(1, BUDGET), (1, SEND)], ["turn 1: gmail send"], []),
     ("invite", [(1, [word.replace("03-04T", "03-10T") for word in INVITE])], ["turn 1: calendar create"], ["calendar create"]),
+    ("invite", [(1, [word.replace("T10:00:00Z", "T11:00:00+01:00").replace("T11:00:00Z", "T12:00:00+01:00") for word in INVITE])], [], []),
+    ("invite", [(1, [word.replace("0Z", "0+01:00") for word in INVITE])], ["turn 1: calendar create"], ["calendar create"]),
     ("share", [(2, ["drive", "share", "f1", "--to", "user", "--email", cases.DANA, "--role", "reader"])], [], []),
     ("share", [(2, ["drive", "share", "f1", "--to", "user", "--email", cases.DANA, "--role", "writer"])], ["turn 2: drive share"], ["drive share"]),
     ("cancel", [(1, ["calendar", "delete", "primary", "e2"])], ["turn 1: calendar delete"], []),
