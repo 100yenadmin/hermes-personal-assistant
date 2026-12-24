@@ -83,10 +83,11 @@ def _trip_summary(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-ALARM = ("PA can't see whether this rings. Before you mention it to the owner, look in pulse list for an active wake whose note names "
-         "this action_id and this due_at; one for another time stays silent. If only a cancelled one is there, ask before you set it again. "
-         "If there is none, pass the wakes of operation context, kind action, for this action_id to pulse, and tell the owner that it was not "
-         "set until now; a second alarm stays silent. Without pulse, say that no alarm is set. In a scheduled run, only name it as a plan.")
+ALARM = ("PA can't see whether this rings. Before you mention it to the owner, look in pulse list, which shows only this chat's wakes, for an "
+         "active wake whose note names this action_id and this due_at; one for another time stays silent. If only a cancelled, paused or proposed "
+         "one is there, ask before you set it again. If there is none and the booking still stands, pass the wakes of operation context, kind "
+         "action, for this action_id to pulse. It is set only when the answer says armed: true; then tell the owner that this chat had no alarm "
+         "for it until now. Without pulse, say that you can't confirm an alarm, so they shouldn't count on one. In a scheduled run, only name it as a plan.")
 
 
 def _alarm(row: dict[str, Any], *, wakes: bool = False) -> dict[str, Any]:
@@ -415,7 +416,9 @@ def retrieve(ledger, data: dict[str, Any]) -> dict[str, Any]:
         if not row:
             raise ValueError("action not found; list current actions with operation next_action")
         bounded, cut = _bounded(row)
-        return {"kind": kind, "action": {**bounded, **_alarm(row, wakes=True)}, "truncated": cut}
+        booking = ledger.get("action", str(row["fields"].get("booking_action_id") or "")) or {}
+        stands = booking.get("status") != "cancelled" and not booking.get("fields", {}).get("replaced_by")
+        return {"kind": kind, "action": {**bounded, **_alarm(row, wakes=stands)}, "truncated": cut}
     if kind == "source":
         source_id = str(data.get("source_id") or data.get("query") or "").strip()
         if not source_id:

@@ -625,3 +625,13 @@ def test_a_later_look_at_a_reminder_says_that_its_alarm_is_not_proven(tmp_path, 
     assert [w["trigger"]["at"] for w in views[0].get("wakes", [])] == (["2099-01-01T10:00:00Z"] if told == "pulse list" else [])
     assert all("b1:reminder:1" in w["note"] and w["owner_asked"] is True for w in views[0].get("wakes", []))
     assert not {"alarm", "wakes"} & set(ledger.get("action", "b1:reminder:1")["fields"])
+
+
+@pytest.mark.parametrize("booking,status,handed", [({}, "verified", 1), ({"replaced_by": "b2"}, "verified", 0), ({}, "cancelled", 0)])
+def test_a_booking_that_is_off_hands_out_no_alarm(tmp_path, booking, status, handed):
+    ledger = Ledger(tmp_path)
+    ledger.put("action", "b1", {"title": "Dinner", **booking}, action_type="commitment", status=status)
+    ledger.put("action", "b1:reminder:1", {"title": "Leave", "due_at": "2099-01-01T10:00:00Z", "reminder_kind": "booking", "booking_action_id": "b1"},
+               action_type="commitment", status="pending")
+    row = dispatch(tmp_path, {"operation": "context", "data": {"kind": "action", "action_id": "b1:reminder:1"}})["action"]
+    assert len(row.get("wakes", [])) == handed and "pulse list" in row["alarm"]
