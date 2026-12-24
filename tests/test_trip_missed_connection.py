@@ -302,3 +302,36 @@ def test_after_a_new_plan_it_is_still_a_missed_connection_and_the_watch_uses_the
     assert watch["planned_order"] == ["ZZ1:2026-11-10", "ZZ2:2026-11-10", "ZZ3:2026-11-11"] and len(watch["planned_itinerary"]) == 3
     put(tmp_path, {**LATE, "status": "delayed", "estimated_arrival": "2026-11-10T18:00:00+00:00"}, at="2026-11-03T00:00:00+00:00")
     assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
+
+
+def test_the_warning_is_still_there_the_next_morning_but_not_for_good(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, {**LATE, "status": "landed"}, at="2026-11-10T17:00:00+00:00")
+    told = lambda at: [item["origin"] for item in tw.disruption(Ledger(tmp_path), "trip", at=at)["changed_legs"] if item.get("connection_at_risk")]
+    assert told("2026-11-11T07:00:00+00:00") == ["LHR"] and told("2026-11-11T17:00:00+00:00") == []
+
+
+def test_a_moved_leg_gets_the_same_allowance_as_a_late_one(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    gone = {**ONWARD, "status": "departed"}
+    for arrival, missed in (("10T13:35:00", None), ("10T13:50:00", True)):
+        put(tmp_path, leg("1", "LHR", "FRA", "10T11:55:00", arrival), gone, at="2026-11-10T13:20:00+00:00")
+        assert changed(tmp_path)["LHR"].get("connection_at_risk") is missed
+
+
+def test_a_plan_made_in_the_air_keeps_the_onward_flight_that_would_have_landed_first(tmp_path):
+    put(tmp_path, FIRST, leg("2", "FRA", "SIN", "10T12:00:00", "10T14:00:00"))
+    plan(tmp_path)
+    put(tmp_path, leg("1", "LHR", "FRA", "10T17:00:00", "11T03:00:00"), at=T1)
+    flying = tw.plan(Ledger(tmp_path), "trip", at="2026-11-11T02:30:00+00:00", hb2_timezone="UTC")
+    assert [row[2] for row in flying["inputs"]["facts_signature"]] == ["LHR", "FRA"]
+
+
+def test_a_saved_order_that_was_wrong_heals_by_the_times_of_today(tmp_path):
+    put(tmp_path, FIRST, leg("2", "FRA", "SIN", "11T06:00:00", "11T18:00:00"), LAST)
+    plan(tmp_path)
+    put(tmp_path, ONWARD, at=T1)
+    put(tmp_path, {**FIRST, "estimated_arrival": "2026-11-10T14:00:00+00:00"}, at="2026-11-03T00:00:00+00:00")
+    assert changed(tmp_path)["LHR"]["missed_flight"]["origin"] == "FRA"

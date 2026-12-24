@@ -27,7 +27,7 @@ def in_plan_order(segments, planned, departs=None):
                 beside = planned.index(old["segment_id"]) + (0.5 if later else -0.5)
                 rank[segment["segment_id"]] = min(beside, rank.get(segment["segment_id"], beside))
     in_plan = [s for s in ordered if s.get("segment_id") in rank]
-    by_time = [s for s in in_plan if s.get("status") != "cancelled"]
+    by_time = sorted((s for s in in_plan if s.get("status") != "cancelled"), key=lambda s: _time(s["scheduled_departure"]))
     in_plan.sort(key=lambda s: rank[s["segment_id"]])
     if all(before["destination"] == after["origin"] for before, after in zip(by_time, by_time[1:])):
         live = iter(by_time)  # Cancelled flights keep their place: they have no time any more.

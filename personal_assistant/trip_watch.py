@@ -291,6 +291,14 @@ def _misses(first, onward, minutes=0):
         onward.get("estimated_departure") or onward["scheduled_departure"]) + dt.timedelta(minutes=minutes)
 
 
+def _allowance(onward):
+    return 45 if onward["status"] in {"departed", "landed"} else 0
+
+
+def _missed(first, onward):
+    return _misses(first, onward, _allowance(onward))
+
+
 def disruption(ledger, trip_id, at=None):
     """Read changed flight legs and their booking consequences without updating the plan."""
     from .trip_facts import facts
@@ -316,9 +324,6 @@ def disruption(ledger, trip_id, at=None):
     segments = trip_math.in_plan_order(segments, _planned(saved), lambda s: _time(baseline.get(s["segment_id"], [s["scheduled_departure"]])[0]))
     for index, segment in enumerate(segments):
         departure = _time(segment["scheduled_departure"])
-        if (segment["status"] == "landed"
-                and current - _time(segment.get("estimated_arrival") or segment["scheduled_arrival"]) > dt.timedelta(hours=6)):
-            continue
         arrival = segment["scheduled_arrival"]
         delay = ((_time(segment["estimated_arrival"]) - _time(arrival)).total_seconds() / 60
                  if segment.get("estimated_arrival") else None)
@@ -335,13 +340,17 @@ def disruption(ledger, trip_id, at=None):
         live_segments = [s for s in segments[index + 1:] if s["status"] != "cancelled" and (
             segment["status"] == "cancelled" or (s["origin"], s["destination"]) != (segment["origin"], segment["destination"]))]
         onward = live_segments[0] if live_segments else None
+        # Somebody who missed the evening's last flight still needs the warning the next morning.
+        hours = 24 if onward and _missed(segment, onward) else 6
+        if segment["status"] == "landed" and current - _time(segment.get("estimated_arrival") or segment["scheduled_arrival"]) > dt.timedelta(hours=hours):
+            continue
         if segment["status"] in {"cancelled", "diverted"}:
             reason, detail = segment["status"], {}
         elif delay is not None and delay >= 45 or segment["status"] == "delayed" and delay is None:
             reason, detail = "delayed", {"delay_minutes": max(0, delay) if delay is not None else None}
         elif shift >= 2700:
             reason, detail = "rescheduled", {"shift_minutes": shift / 60}
-        elif onward and _misses(segment, onward, 45 if onward["status"] in {"departed", "landed"} else 0):  # Also after a new plan, which takes the new times as given.
+        elif onward and _missed(segment, onward):  # Also after a new plan, which takes the new times as given.
             reason, detail = "missed_connection", {}
         else:
             continue
@@ -357,7 +366,7 @@ def disruption(ledger, trip_id, at=None):
             and _time(onward["scheduled_departure"]) - _time(arrival) <= dt.timedelta(hours=24)
             and not any(trip_math.replaces(s, segment) and not _misses(s, onward) for s in segments)
             or reason in {"delayed", "rescheduled", "missed_connection"} and _time(segment.get("estimated_arrival") or arrival)
-            >= _time(onward.get("estimated_departure") or onward["scheduled_departure"])))
+            >= _time(onward.get("estimated_departure") or onward["scheduled_departure"]) + dt.timedelta(minutes=_allowance(onward))))
         window_end = next_departure
         if connection_at_risk:
             detail.update(connection_at_risk=True, missed_flight={k: onward[k] for k in ("segment_id", "origin", "destination", "scheduled_departure")})
@@ -666,8 +675,8 @@ def _retained_journey(segments, planned, current):
         journey = trip_math._next_journey(segments, start, planned)
         if watched.isdisjoint(s["segment_id"] for s in journey):
             continue
-        last_live = next((s for s in reversed(journey) if s["status"] != "cancelled"), None)
-        if last_live and current < trip_math._latest_arrival(last_live) + WATCH_FLIGHT_POST_ARRIVAL:
+        landings = [trip_math._latest_arrival(s) for s in journey if s["status"] != "cancelled"]
+        if landings and current < max(landings) + WATCH_FLIGHT_POST_ARRIVAL:
             kept = journey
     return kept
 
