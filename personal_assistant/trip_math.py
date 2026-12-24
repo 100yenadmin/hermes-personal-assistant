@@ -13,17 +13,29 @@ def _time(value):
     return parsed.astimezone(dt.timezone.utc)
 
 
-def _next_journey(all_segments, current):
+def in_plan_order(segments, planned, departs=None):
+    """Flights by departure, but those of a saved plan (`planned`: its ids, in order) keep their order when an airline moves one past the next.
+
+    A flight that replaces a cancelled one of the plan takes its place."""
+    ordered, rank = sorted(segments, key=departs or (lambda s: _time(s["scheduled_departure"]))), {}
+    for segment in ordered:
+        if segment.get("segment_id") in planned:
+            rank[segment["segment_id"]] = planned.index(segment["segment_id"])
+            continue
+        for old in ordered:
+            if (planned and old.get("segment_id") in planned and old.get("status") == "cancelled" and all(old[k] == segment[k] for k in ("origin", "destination"))
+                    and abs(later := _time(segment["scheduled_departure"]) - _time(old["scheduled_departure"])) < dt.timedelta(hours=24)):
+                rank[segment["segment_id"]] = planned.index(old["segment_id"]) + (0.5 if later > dt.timedelta(0) else -0.5)
+    known = iter(sorted((s for s in ordered if s.get("segment_id") in rank), key=lambda s: rank[s["segment_id"]]))
+    return [next(known) if s.get("segment_id") in rank else s for s in ordered]
+
+
+def _next_journey(all_segments, current, planned=()):
     """The next departure plus segments within 24 h of it (connections, rebooked alternatives).
 
     A flight back to the journey's origin, or one more than 24 h later, starts a later journey."""
-    ordered = sorted(all_segments, key=lambda s: _time(s["scheduled_departure"]))
+    ordered = in_plan_order(all_segments, planned)
     upcoming = [s for s in ordered if _time(s["scheduled_departure"]) >= current] or ordered
-    # A leg moved past its onward flight still comes first. One that leaves after that flight has landed is another trip, such as the way home.
-    feeder = next((s for s in upcoming[1:] if s["destination"] == upcoming[0]["origin"] and s["origin"] != upcoming[0]["destination"]
-                   and s.get("status") != "cancelled" and _time(s["scheduled_departure"]) < _time(upcoming[0]["scheduled_arrival"])), None)
-    if feeder:
-        upcoming = [feeder, *(s for s in upcoming if s is not feeder)]
     journey = upcoming[:1]
     for s in upcoming[1:]:
         if (_time(s["scheduled_departure"]) - _time(journey[-1]["scheduled_arrival"]) > dt.timedelta(hours=24)
@@ -39,14 +51,14 @@ def _latest_arrival(leg):
     return max(scheduled, _time(estimated)) if estimated else scheduled
 
 
-def _in_progress_journeys(segments, current, *, first_watched=None):
+def _in_progress_journeys(segments, current, *, first_watched=None, planned=()):
     """Yield unfinished journeys in scheduled order, optionally starting at the watched part of each."""
     remaining = sorted(segments, key=lambda s: _time(s["scheduled_departure"]))
     floor = _time(first_watched["scheduled_departure"]) if first_watched is not None else None
     replacement_origin = first_watched["origin"] if first_watched and first_watched.get("status") == "cancelled" else None
     while remaining:
         scheduled_start = _time(remaining[0]["scheduled_departure"])
-        journey = _next_journey(remaining, scheduled_start)
+        journey = _next_journey(remaining, scheduled_start, planned)
         remaining = [s for s in remaining if s not in journey]
         # Keep the cutoff from the full itinerary, even for a watch that began during a layover.
         if remaining and current >= _time(remaining[0]["scheduled_departure"]) >= _time(journey[0]["scheduled_departure"]):
@@ -78,14 +90,14 @@ def itinerary(facts):
                                       "scheduled_arrival")] + [s.get("status") == "cancelled"] for s in facts.get("segments", []))
 
 
-def watched_journey(segments, departure_at, planned_ids):
+def watched_journey(segments, departure_at, planned_ids, planned=()):
     planned_departures = (_time(s["scheduled_departure"]) for s in segments if s["segment_id"] in planned_ids)
     start = min(planned_departures, default=departure_at - dt.timedelta(minutes=45))
-    return _next_journey(segments, start)
+    return _next_journey(segments, start, planned)
 
 
-def journey_itinerary(segments, departure_at, planned_ids):
-    return itinerary({"segments": watched_journey(segments, departure_at, planned_ids)})
+def journey_itinerary(segments, departure_at, planned_ids, planned=()):
+    return itinerary({"segments": watched_journey(segments, departure_at, planned_ids, planned)})
 
 
 def _minutes(value):

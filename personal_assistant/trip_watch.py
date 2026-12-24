@@ -307,7 +307,7 @@ def disruption(ledger, trip_id, at=None):
                 if isinstance(entry, list) and len(entry) == 4 and isinstance(times, list) and len(times) == 2}
     baseline_routes = {entry[0]: entry[2:] for entry in signature if isinstance(entry, list) and len(entry) == 4}
     # In the planned order, so that a leg moved past its onward flight still finds it.
-    segments.sort(key=lambda s: _time(baseline.get(s["segment_id"], [s["scheduled_departure"]])[0]))
+    segments = trip_math.in_plan_order(segments, _planned(saved), lambda s: _time(baseline.get(s["segment_id"], [s["scheduled_departure"]])[0]))
     for index, segment in enumerate(segments):
         departure = _time(segment["scheduled_departure"])
         if (segment["status"] == "landed"
@@ -446,7 +446,7 @@ def _timing(ledger, trip_id, payload, facts, current):
     observer = (ledger.get("action", "pa:observe:" + watch_id) or {}).get("fields", {})
     acks = (ledger.get("action", "pa:observe-control:" + watch_id) or {}).get("fields", {}).get("acks", {})
     notices = sorted((n for n in observer.get("notices", []) if n["id"] not in acks), key=lambda n: _time(n["last_at"]), reverse=True)[:5]
-    first, last = _journey(facts, current)
+    first, last = _journey(facts, current, _planned(inputs))
     departure, origin = first.get("scheduled_departure", inputs.get("departure_at")), first.get("origin_timezone", inputs.get("origin_timezone"))
     arrival, destination = last.get("scheduled_arrival", inputs.get("arrival_at")), last.get("destination_timezone", inputs.get("arrival_timezone"))
     from .trips import called_off
@@ -467,14 +467,19 @@ def _timing(ledger, trip_id, payload, facts, current):
             "notices": [{k: n[k] for k in ("id", "offer_type", "signals", "last_at")} for n in notices]}
 
 
-def _journey(facts, current):
+def _planned(inputs):
+    """The ids of the saved plan's flights, in the order they were planned."""
+    return [row[0] for row in inputs.get("facts_signature") or [] if isinstance(row, list) and row]
+
+
+def _journey(facts, current, planned):
     """First and last live legs of the journey in progress or next; a flight in the air still counts."""
     segments = facts.get("segments", [])
     if not segments:
         return {}, {}
     airborne = next((s for s in sorted(segments, key=lambda s: _time(s["scheduled_departure"]))
                      if s.get("status") != "cancelled" and _time(s.get("estimated_arrival") or s["scheduled_arrival"]) >= current), None)
-    journey = trip_math._next_journey(segments, min(current, _time(airborne["scheduled_departure"])) if airborne else current)
+    journey = trip_math._next_journey(segments, min(current, _time(airborne["scheduled_departure"])) if airborne else current, planned)
     live = [s for s in journey if s.get("status") != "cancelled"] or journey
     return live[0], live[-1]
 
@@ -492,7 +497,7 @@ def departures(ledger, at=None):
     for row in rows:
         trip_id, payload = row["source_id"], json.loads(row["payload_json"])
         inputs, flight = payload["inputs"], flight_facts(ledger, row["source_id"])
-        first, _ = _journey(flight, current)
+        first, _ = _journey(flight, current, _planned(inputs))
         if first.get("status") == "cancelled" or not first and called_off(ledger, trip_id, inputs["departure_at"]):
             continue  # No live leg: nothing to leave for.
         legacy = payload.get("derivation", 0) <= 3
@@ -568,16 +573,16 @@ def record_wake(ledger, trip_id, moment, wake_id, armed=True, expires_at=None, s
             current_facts = status(ledger, trip_id)["facts"]
             # The observer reads the stored flights as they are, so its baseline must not carry a mark from the trip.
             flight = (ledger.get("action", "pa:trip-facts:" + trip_id) or {}).get("fields", {}).get("segments", [])
-            planned_ids = {pair[0] for pair in (i.get("facts_signature") or [])}
+            planned_ids = _planned(i)
             watch_key = "pa:observe-watch:" + _watch_id(trip_id)
             if current_facts.get("digest") == i.get("facts_digest"):
-                planned_itinerary = trip_math.journey_itinerary(flight, _time(i["departure_at"]), planned_ids)
+                planned_itinerary = trip_math.journey_itinerary(flight, _time(i["departure_at"]), planned_ids, planned_ids)
             else:
                 # Keep an itinerary recorded for this same plan; otherwise the observer's digest check decides.
                 previous = (ledger.get("action", watch_key) or {}).get("fields", {})
                 same_plan = previous.get("planned_facts_digest") == i.get("facts_digest")
                 planned_itinerary = previous.get("planned_itinerary") if same_plan else None
-            flight = [s for s in flight if s["segment_id"] in planned_ids] or flight
+            flight = trip_math.in_plan_order([s for s in flight if s["segment_id"] in planned_ids] or flight, planned_ids)
             ledger.put("action", watch_key, {
                 "schema": 1, "watch_id": _watch_id(trip_id), "trip_id": trip_id, "event_id": event["event_id"], "status": "active", "profile_root": str(ledger.root),
                 "checks": {"trip_change": True, "flight": True, "weather": i["weather"]},
@@ -585,7 +590,7 @@ def record_wake(ledger, trip_id, moment, wake_id, armed=True, expires_at=None, s
                 "weather_included_minutes": i.get("weather_included_minutes") or 0,  # Plans saved before this field have none.
                 "origin": {"iata": flight[0]["origin"] if flight else None, "tz": flight[0]["origin_timezone"] if flight else i["origin_timezone"], "label": flight[0]["origin"] if flight else "Origin"},
                 "destination": {"iata": flight[-1]["destination"] if flight else None, "tz": i.get("arrival_timezone") or str(_time(i["arrival_at"]).tzinfo), "label": flight[-1]["destination"] if flight else "Destination"},
-                "planned_facts_digest": i.get("facts_digest"),
+                "planned_facts_digest": i.get("facts_digest"), "planned_order": planned_ids,
                 **({"planned_itinerary": planned_itinerary} if planned_itinerary is not None else {}),
                 "created_at": now()}, action_type="observe_watch", trip_id=trip_id,
                 remove=() if planned_itinerary is not None else ("planned_itinerary",))  # put merges fields
@@ -630,19 +635,20 @@ def verify(ledger, trip_id, wakes, session_id=None, at=None):
     return {**status(ledger, trip_id), **result, "replanned": replanned}
 
 
-def _retained_journey(segments, watched, current):
+def _retained_journey(segments, planned, current):
+    watched = set(planned)
     first_watched = min((s for s in segments if s["segment_id"] in watched),
                         key=lambda s: _time(s["scheduled_departure"]), default=None)
     if first_watched is None:
         return []
     floor = _time(first_watched["scheduled_departure"])
     kept = []
-    for candidate in trip_math._in_progress_journeys(segments, current, first_watched=first_watched):
+    for candidate in trip_math._in_progress_journeys(segments, current, first_watched=first_watched, planned=planned):
         if watched.isdisjoint(s["segment_id"] for s in candidate):
             continue
         # Group the watched legs from the saved plan's start, or from an earlier rebooking.
         start = min(floor, _time(candidate[0]["scheduled_departure"]))
-        journey = trip_math._next_journey(segments, start)
+        journey = trip_math._next_journey(segments, start, planned)
         if watched.isdisjoint(s["segment_id"] for s in journey):
             continue
         last_live = next((s for s in reversed(journey) if s["status"] != "cancelled"), None)
@@ -667,10 +673,10 @@ def plan(ledger, trip_id, departure_at=None, arrival_at=None, arrival_timezone=N
         airborne = next((s for s in flight["segments"] if s["status"] != "cancelled"
                          and _time(s.get("estimated_departure") or s["scheduled_departure"]) <= current
                          < _time(s.get("estimated_arrival") or s["scheduled_arrival"])), None)
-        watched = {row[0] for row in saved.get("facts_signature") or []}
-        kept = _retained_journey(flight["segments"], watched, current) if watched else []
+        planned = _planned(saved)
+        kept = _retained_journey(flight["segments"], planned, current) if planned else []
         fallback_start = _time(airborne["scheduled_departure"]) if airborne else current
-        segments = kept or trip_math._next_journey(flight["segments"], fallback_start)
+        segments = kept or trip_math._next_journey(flight["segments"], fallback_start, planned)
         # A cancelled leg with a rebooked alternative in the same journey: the trip goes on with the live legs.
         live = [s for s in segments if s["status"] != "cancelled"] or segments
         departure_at, arrival_at, arrival_timezone = _time(live[0]["scheduled_departure"]).astimezone(ZoneInfo(live[0]["origin_timezone"])).isoformat(), _time(live[-1]["scheduled_arrival"]).astimezone(ZoneInfo(live[-1]["destination_timezone"])).isoformat(), live[-1]["destination_timezone"]

@@ -64,27 +64,51 @@ def test_the_last_leg_moved_past_the_way_home_is_at_risk(tmp_path):
     assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
 
 
-def order(*segments, at="2026-11-10T00:00:00+00:00"):
-    return [s["number"] for s in trip_math._next_journey(list(segments), tf._time(at))]
+def order(*segments, planned=("ZZ1", "ZZ2", "ZZ3"), at="2026-11-10T00:00:00+00:00"):
+    stored = [{"status": "scheduled", **s, "segment_id": "ZZ" + s["number"]} for s in segments]
+    return [s["number"] for s in trip_math._next_journey(stored, tf._time(at), list(planned))]
 
 
-def test_only_a_leg_that_cannot_come_later_is_put_first():
-    late = leg("1", "LHR", "FRA", "10T15:00:00", "10T16:40:00")
-    assert order(ONWARD, late, LAST) == ["1", "2", "3"]
-    assert order(ONWARD, {**late, "status": "cancelled"}, LAST)[0] == "2"
-    assert order(late, ONWARD, LAST, at="2026-11-10T14:00:00+00:00")[0] == "1"
-    # A day trip: out in the morning, a train in between, home from another city in the evening.
-    assert order(leg("5", "FRA", "SIN", "10T06:00:00", "10T07:00:00"), leg("6", "LHR", "FRA", "10T18:00:00", "10T19:40:00"))[0] == "5"
-    assert order(leg("5", "FRA", "SIN", "10T06:00:00", "10T19:00:00"), leg("6", "SIN", "FRA", "10T18:00:00", "10T23:00:00")) == ["5"]
-    # Someone else's flight at the same time.
-    assert order(leg("5", "FRA", "SIN", "10T06:00:00", "10T19:00:00"), leg("6", "LHR", "SYD", "10T18:00:00", "11T18:00:00"))[0] == "5"
+LATE = leg("1", "LHR", "FRA", "10T15:00:00", "10T16:40:00")
 
 
-def test_a_journey_put_in_order_is_seen_once_while_it_runs():
-    late = leg("1", "LHR", "FRA", "10T15:00:00", "10T16:40:00", status="scheduled")
-    segments = [{**ONWARD, "status": "scheduled"}, late, {**LAST, "status": "scheduled"}]
-    called_off = leg("7", "FRA", "LHR", "10T14:00:00", "10T15:40:00", status="cancelled")  # Between the two by time, but part of neither.
-    running = list(trip_math._in_progress_journeys(segments, tf._time("2026-11-10T15:30:00+00:00")))
-    assert [[s["number"] for s in journey] for journey in running] == [["1", "2", "3"]]
-    running = list(trip_math._in_progress_journeys([*segments[:2], called_off], tf._time("2026-11-10T15:30:00+00:00")))
-    assert [[s["number"] for s in journey] for journey in running] == [["1", "2"]]
+def test_the_saved_plan_decides_the_order():
+    assert order(ONWARD, LATE, LAST) == ["1", "2", "3"]
+    assert order(LATE, leg("2", "FRA", "SIN", "10T16:00:00", "11T04:00:00"), leg("3", "SIN", "SYD", "10T14:00:00", "11T12:00:00")) == ["1", "2", "3"]  # Two legs moved.
+    assert order(leg("2", "FRA", "SIN", "10T13:00:00", "10T14:20:00"), LATE, LAST) == ["1", "2", "3"]  # The onward flight has landed by then.
+    assert order(ONWARD, LATE, LAST, planned=()) == ["2"]  # Without a plan nothing tells which comes first.
+
+
+def test_the_way_home_from_another_city_is_never_the_first_flight():
+    out, home = leg("1", "LHR", "FRA", "10T16:30:00", "10T18:10:00"), leg("6", "SIN", "LHR", "10T18:00:00", "10T20:00:00")
+    assert order(out, home, planned=("ZZ1",)) == ["1"]
+
+
+def test_a_flight_that_replaces_a_cancelled_one_takes_its_place():
+    off = {**FIRST, "status": "cancelled"}
+    assert order(off, ONWARD, {**LATE, "number": "8"}, LAST) == ["1", "8", "2", "3"]
+    assert order(off, ONWARD, leg("8", "LHR", "FRA", "10T07:00:00", "10T08:40:00"), LAST) == ["8", "1", "2", "3"]
+    assert order(FIRST, ONWARD, {**LATE, "number": "8"}, LAST)[0] == "1"  # Nothing is cancelled.
+    assert order(off, ONWARD, leg("8", "LHR", "FRA", "12T15:00:00", "12T16:40:00"), LAST)[:2] == ["1", "2"]  # Two days later.
+
+
+def test_a_trip_put_in_order_is_seen_once_while_it_runs():
+    stored = [{"status": "scheduled", **s, "segment_id": "ZZ" + s["number"]} for s in (ONWARD, LATE, LAST)]
+    called_off = {**leg("7", "FRA", "LHR", "10T14:00:00", "10T15:40:00", status="cancelled"), "segment_id": "ZZ7"}  # Between them by time.
+    for segments, expected in ((stored, [["1", "2", "3"]]), ([*stored[:2], called_off], [["1"], ["2", "7"]])):  # In two parts, but not lost.
+        running = trip_math._in_progress_journeys(segments, tf._time("2026-11-10T15:30:00+00:00"), planned=["ZZ1", "ZZ2", "ZZ3"])
+        assert [[s["number"] for s in journey] for journey in running] == expected
+
+
+def test_after_a_new_plan_it_is_still_a_missed_connection_and_the_watch_uses_the_first_airport(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, LATE, at=T1)
+    plan(tmp_path, arm=["watch"])
+    root = Ledger(tmp_path)
+    tw.record_wake(root, "trip", "watch", "w_1")
+    watch = root.get("action", "pa:observe-watch:" + tw._watch_id("trip"))["fields"]
+    assert (watch["origin"]["iata"], watch["origin"]["tz"], watch["destination"]["iata"]) == ("LHR", "Europe/London", "SYD")
+    assert watch["planned_order"] == ["ZZ1:2026-11-10", "ZZ2:2026-11-10", "ZZ3:2026-11-11"] and len(watch["planned_itinerary"]) == 3
+    put(tmp_path, {**LATE, "status": "delayed", "estimated_arrival": "2026-11-10T18:00:00+00:00"}, at="2026-11-03T00:00:00+00:00")
+    assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
