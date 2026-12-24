@@ -49,11 +49,13 @@ def test_a_forgotten_alarm_is_set_later_and_rings_once(rig):
         assert all(len(wake["title"]) <= 80 for wake in wakes)
         return done
 
-    def woken(record):
-        user = next(m for m in reversed(record["body"]["messages"]) if m["role"] == "user")
-        assert "⟦pulse" in rig.director._text(user)
-        looked.append(dt.datetime.now(dt.timezone.utc))
-        return look
+    def woken(due):
+        def wake(record):
+            text = rig.director._text(next(m for m in reversed(record["body"]["messages"]) if m["role"] == "user"))
+            assert "⟦pulse" in text and f"its due_at is {due}" in text, text  # The right one of the two alarms.
+            looked.append(dt.datetime.now(dt.timezone.utc))
+            return look
+        return wake
 
     def stay_silent(record):
         assert result(record)["action"]["fields"]["due_at"] == new
@@ -81,7 +83,7 @@ def test_a_forgotten_alarm_is_set_later_and_rings_once(rig):
     assert dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(old), "the setup took too long for this machine"
 
     final, before = "RING: leave for dinner now.", rig.texts()
-    rig.director.actions = [woken, stay_silent, Text(silent), woken, ring,
+    rig.director.actions = [woken(old), stay_silent, Text(silent), woken(new), ring,
                             ToolCall("pulse", {"action": "respond", "outcome": "done", "notify": True, "summary": "Told the owner to leave."}), Text(final)]
     rig.wait(lambda: rig.director.errors or final in rig.texts(), "the reminder rings", 240)
     rig.settle()
