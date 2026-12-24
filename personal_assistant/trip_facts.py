@@ -133,7 +133,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         rows, gone = list(news), {}
         for off, on in ((off, on) for off in news for on in news if off['status'] == 'cancelled' != on['status']):
             # "12:00 is cancelled, you leave at 15:00" is a move, unless the two are about different saved flights.
-            if _same_flight([off], on) and _apart(off, on, route=False) > dt.timedelta(0) and about(off) in (None, about(on)):
+            if _same_flight([off], on) and _apart(off, on, route=False) > dt.timedelta(0) and about(off) is about(on):
                 rows = [row for row in rows if row is not off]
                 gone.setdefault(id(on), []).append(off['scheduled_departure'])
         for seg in sorted(rows, key=lambda seg: not exact(seg)):  # A row that names a saved time is about that flight.
@@ -164,9 +164,8 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                     if away and 'cancelled' in (old['status'], seg['status']):  # News about another time neither cancels this one nor brings it back.
                         merged['status'] = old['status']
             else:
-                before_move = [*merged.get('moved_from', []), *dropped, *([old['scheduled_departure']] if away else [])]
-                if before_move:
-                    merged['moved_from'] = list(dict.fromkeys(before_move))[-5:]
+                before_move = [*merged.get('moved_from', []), *dropped, *([old['scheduled_departure']] if old else [])]
+                merged['moved_from'] = [at for at in dict.fromkeys(before_move) if at != seg['scheduled_departure']][-5:]
                 for k in ('estimated_departure', 'estimated_arrival') if moved else ():  # An estimate belongs to the schedule it was made for.
                     if k not in seg:
                         merged.pop(k, None)

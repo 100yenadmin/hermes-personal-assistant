@@ -319,8 +319,17 @@ def test_a_cancellation_a_few_minutes_off_still_counts_beside_the_next_day(tmp_p
 def test_the_first_time_is_known_after_many_moves(tmp_path):
     for at, row in ((T0, day(10, "10:00", "11:35")), (T1, day(10, "20:00", "21:35")), (T2, day(11, "06:00", "07:35"))):
         put(tmp_path, row, at=at, source="inbox")
-    result, after = report(tmp_path, [day(10, "10:00", "11:35", status="cancelled")], at="2026-11-04T00:00:00+00:00")
+    off = day(10, "10:00", "11:35", status="cancelled")
+    assert "not_applied" not in report(tmp_path, [off], at=T1)[0]  # Read late, written before the last move.
+    result, after = report(tmp_path, [off], at="2026-11-04T00:00:00+00:00")
     assert after == [("21:00", "scheduled")] and result["not_applied"][0]["reason"] == "old_time"
+
+
+def test_small_moves_that_add_up_are_remembered(tmp_path):
+    for at, start in ((T0, "12:00"), (T1, "12:30"), (T2, "13:00")):
+        put(tmp_path, day(10, start, "14:35"), at=at, source="inbox")
+    result, after = report(tmp_path, [OFF], at="2026-11-04T00:00:00+00:00")
+    assert after == [("04:00", "scheduled")] and result["not_applied"][0]["reason"] == "old_time"
 
 
 def test_an_unchanged_flight_named_after_a_new_one_stays_unchanged(tmp_path):
