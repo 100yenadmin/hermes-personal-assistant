@@ -292,7 +292,7 @@ jobs:
       # package-tests has no Hermes, so tests that need one are skipped there. None may be skipped here.
       - name: Run the whole test suite in this Hermes's Python
         run: |
-          uv pip install --python "$RUNNER_TEMP/hermes-v1-venv/bin/python" -r requirements.txt pytest pyyaml
+          uv pip install --python "$RUNNER_TEMP/hermes-v1-venv/bin/python" -r requirements.txt pytest pyyaml icalendar==6.3.2  # The version PA carries, or its comparison is skipped.
           export HOME="$RUNNER_TEMP/suite-user" HERMES_HOME="$RUNNER_TEMP/suite-user/.hermes"
           mkdir -p "$HERMES_HOME"
           set -o pipefail
