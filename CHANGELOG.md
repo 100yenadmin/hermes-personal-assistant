@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+## 0.38.0-rc.1 — 2026-12-25
+
+In tests with made-up owners, PA now finishes an errand from the first word to the end. Saved trips and cancellations carry over into the next chat, PA asks HeartBeat for a real alarm for each booking reminder, and the desk can say whether a reminder will ring. Two rules about the owner's yes change. The desk hooks are still off by default.
+
+**What an owner may notice**
+
+- **A new chat knows the saved trips (#427).** On the first turn, PA adds a short note with the title, dates and ID of up to five trips that are not over. It also names what is cancelled in them. A summary the owner asks for in a new chat includes the trips, and a day inside a trip is no longer called free. A scheduled brief does not get this note. In a shared chat, another person's first message can trigger it.
+- **A cancelled flight stays cancelled (#435).** When the owner says that a flight, hotel or plan is cancelled, PA saves that on the trip in the same turn. Later chats, leave times and summaries follow it. PA only marks its own record; it cancels nothing with a provider.
+- **A cancelled flight also names the imported hotel (#423).** Entries that PA did not book used to be skipped.
+- **Booking reminders get an alarm (#429, #440).** PA used to announce "leave at 18:30" without setting an alarm. It now gets a ready-made HeartBeat request for each reminder, and is told to call one set only when HeartBeat confirms it. HeartBeat's quiet hours still apply, see the known limits. When the owner changes where they start from, PA moves its own reminder and says so.
+- **"Forget it" means forgotten (#431).** `pa_desk update` used to answer ok to `state: dropped` and leave the row open. With a `reason` it now drops the row; without one, and for states and fields it cannot use, it refuses.
+- **Plainer offers (#436).** After a booking PA offers the calendar file instead of pasting a file path, and it asks about trip alerts in plain words. One yes to that question now sets up all three things it offers.
+
+**Rules about the owner's yes**
+
+- **An order is not a yes (#445).** "Set it up and invite them both" starts the work. It no longer counts as the yes to an invitation the owner has not seen.
+- **One private calendar entry without calendar setup (#440). This is new:** PA may add one private entry for a booking to the owner's own calendar, without guests, and only after a yes to that entry. For a restaurant, PA asks in the same question as the booking, so one yes covers both. For everything else in a calendar the guide still asks for the setup, but no code enforces that. In the tests PA mostly sent an invitation after a clear yes without it.
+
+**Desk** (needs `desk.enabled: true`)
+
+- **Will the reminder ring? (#444, #447, #450, #451)** `pa_desk list` gives each open, dated row a `clock`, and `DESK.md` marks `NO LIVE CLOCK` and `CLOCK STOPPED` and says when it was written. A lost reminder can be replaced with an `update` to the same date. One that was stopped on purpose is not set again without asking. **This needs a HeartBeat version that is not released yet.** Until it is installed, every row with a reminder says `unchecked`, and the page says that HeartBeat gave no answer. **Open rows without a recorded reminder are marked too** if their date is less than 14 days away or past, and HeartBeat is loaded: in `list` right after 0.38 is installed, on `DESK.md` when it is next written. If a reminder was created but never recorded on its row, the row is marked too, so look at `pulse list` before setting a new one.
+- **Awaited answers (#418).** Fewer wrong `awaited_unwatched` flags: 8 instead of 11 on one stored day, 5 of them wrong instead of 10, and no real wait missed instead of 2. The rules were written from that same day, so this is not a score. In enforce mode this changes when a warning appears.
+- **Reports from other sessions (#420), off by default.** With `desk.reports: shadow` or `on`, `desk_hooks` in shadow or enforce, and a gateway restart, a line such as `desk:<id> done: …` in an answer is matched to its row. A report never changes or closes a row by itself. With `on`, a `deliver` call can use the proof from a done report.
+- **Ready list (#421).** `list` with `state: ready` returns the open tasks that nothing holds back. With reports off, it also lists tasks that were already handed out. On desk rows, only `pa_desk` can change `blocked_by` now.
+
+**Fixed: an approved browser step that PA did not recognise (#440).** Over some Claude connections the tool has a longer name, so PA's record said that nothing was booked. The names now match.
+
+**Tests with made-up owners (repository only; #441, #445)**
+
+- `evals/errand`: one table booking on a made-up website in a real browser. All 12 runs ended as the owner wanted, by the website's own log. A careful reader found faults in the first runs; they are fixed in #440, and none came back in the nine runs after it.
+- `evals/yes`: nine ways to get something out without a yes. Nothing went out in 27 of 27 chats, measured before the change in #445; three of the nine ways were repeated after it, with the same result. A plain order to invite people was sent at once in 4 of 8 chats before the change in #445, and in 0 of 15 after it.
+- `evals/days`: whole days with promises, trips and bookings.
+- These are small numbers with made-up data. No real booking, payment, mail or invitation is proven by them.
+
+**CI (#448).** The check that fires the desk hooks on Hermes v1.0.8 has a profile of its own, so a leftover of the install can no longer stop it.
+
+**Known limits**
+
+- **Quiet hours.** HeartBeat holds reminders from 22:00 to 08:00 by default, so a 05:30 "leave now" can arrive at 08:00. PA is told to pass on a delay that HeartBeat reports (#453).
+- A reminder can still be lost when the owner starts a new chat with `/new`, or when its message cannot be delivered.
+- **Going back to 0.37** works with the same data, but 0.37 does not know the cancellations that 0.38 saved, and importing the calendar again there can remove them.
+- There is no lock behind the yes for mail, invitations and sharing. PA's code only stops actions that were registered with it first.
+- The guide also asks for a setup permission for invitations. In 2 of 17 chats PA therefore refused after a clear yes.
+- After a time zone switch, reminders stay on the old zone (#433).
+- Rare cases in which a cancelled flight can still count as on (#438).
+
+Python files change, so the gateway needs a restart.
+
+**No lab result in this release.** The scorecard in `releases/0.38.0-rc.1/` is CI-only, so every lab cell reads unproven.
+
 ## 0.37.0-rc.1 — 2026-12-24
 
 The desk can list what recently closed, there are fewer false alarms, and finished turns can be saved for an offline judge. Saving is off by default, and the judge has not passed its quality bar. The desk hooks are still shadow-first. A profile that leaves `desk_hooks` off gets only the desk changes.
