@@ -156,6 +156,27 @@ def test_a_cancellation_of_the_old_time_from_the_same_source_keeps_the_moved_fli
     assert [segment["status"] for segment in off] == ["cancelled"]
 
 
+def test_a_changed_arrival_does_not_forget_the_old_time(tmp_path):
+    for at, segment in ((T0, day(10, "07:00", "08:35")), (T1, day(10, "10:00", "11:35")), (T2, day(10, "10:00", "12:35"))):
+        put(tmp_path, segment, at=at, source="inbox")
+    kept = put(tmp_path, day(10, "07:00", "08:35", status="cancelled"), at="2026-11-04T00:00:00+00:00", source="inbox")
+    assert [segment["status"] for segment in kept] == ["scheduled"]
+
+
+@pytest.mark.parametrize("moved,named", [("10:00", "13:00"), ("07:50", "07:20")])  # A time not heard before; and one near both.
+def test_any_other_cancellation_after_a_move_counts(tmp_path, moved, named):
+    put(tmp_path, day(10, "07:00", "08:35"), source="inbox")
+    put(tmp_path, day(10, moved, "14:00"), at=T1, source="inbox")
+    assert [segment["status"] for segment in put(tmp_path, day(10, named, "15:00", status="cancelled"), at=T2, source="inbox")] == ["cancelled"]
+
+
+def test_a_moved_flight_counts_as_the_same_facts_as_one_saved_at_that_time(tmp_path):
+    root = Ledger(tmp_path)
+    tf.record_facts(root, "moved", [day(10, "12:00", "13:35")], "user", observed_at=T0)
+    moved, fresh = (tf.record_facts(root, trip, [day(10, "15:00", "16:35")], "user", observed_at=T1) for trip in ("moved", "fresh"))
+    assert moved["digest"] == fresh["digest"]
+
+
 def test_a_cancellation_that_names_a_new_time_still_counts(tmp_path):
     put(tmp_path, day(10, "07:00", "08:35"), source="inbox")
     off = put(tmp_path, day(10, "10:00", "11:35", status="cancelled"), at=T1, source="inbox")
@@ -173,6 +194,9 @@ def test_two_moves_in_one_report_change_two_flights(tmp_path):
     tf.record_facts(root, "trip", [day(10, "19:00", "20:35"), day(11, "19:00", "20:35")], "user", observed_at=T0)
     both = tf.record_facts(root, "trip", [day(11, "08:00", "09:35"), day(11, "12:00", "13:35")], "user", observed_at=T1)["segments"]
     assert times(both) == ["2026-11-10T23:00:00+00:00", "2026-11-11T03:00:00+00:00"]
+    tf.record_facts(root, "one", [day(10, "19:00", "20:35")], "user", observed_at=T0)
+    new = tf.record_facts(root, "one", [day(10, "21:00", "22:35"), day(11, "08:00", "09:35")], "user", observed_at=T1)["segments"]
+    assert times(new) == ["2026-11-10T12:00:00+00:00", "2026-11-10T23:00:00+00:00"]  # One moved, one is new.
 
 
 def test_a_row_repeated_in_one_report_is_one_flight(tmp_path):
