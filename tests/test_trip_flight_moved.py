@@ -277,6 +277,16 @@ def test_one_day_cancelled_and_the_other_moved_in_one_mail(tmp_path, saved, rows
     assert report(tmp_path, [make(number, start, status=status) for number, start, status in rows])[1] == after
 
 
+def test_a_repeated_row_leaves_the_other_day_alone(tmp_path):
+    tf.record_facts(Ledger(tmp_path), "trip", [day(10, "19:00", "20:35"), day(11, "19:00", "20:35")], "inbox", observed_at=T0)
+    assert report(tmp_path, [day(11, "08:00", "09:35")] * 2)[1] == [("23:00", "scheduled"), ("10:00", "scheduled")]
+
+
+def test_a_new_time_that_is_too_old_does_not_swallow_a_cancellation(tmp_path):
+    put(tmp_path, OLD, at=T1, source="inbox")
+    assert report(tmp_path, [{**OFF, "observed_at": T2}, {**NEW, "observed_at": T0}])[1] == [("03:00", "cancelled")]
+
+
 def test_an_unchanged_flight_named_after_a_new_one_stays_unchanged(tmp_path):
     first = put(tmp_path, day(10, "19:00", "20:35"), source="inbox")[0]
     result, flights = report(tmp_path, [day(11, "08:00", "09:35"), day(10, "19:00", "20:35")])
