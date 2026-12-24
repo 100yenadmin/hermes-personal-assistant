@@ -13,11 +13,40 @@ def _time(value):
     return parsed.astimezone(dt.timezone.utc)
 
 
-def _next_journey(all_segments, current):
+def in_plan_order(segments, planned, departs=None):
+    """Flights by departure, but those of a saved plan (`planned`: its ids, in order) keep their order when an airline moves one past the next.
+
+    A flight that replaces a cancelled one of the plan stands beside it, also when it is in the plan itself. If the live flights connect in the order of their times, that order is right."""
+    ordered, rank = sorted(segments, key=departs or (lambda s: _time(s["scheduled_departure"]))), {}
+    for segment in ordered:
+        if segment.get("segment_id") in planned:
+            rank[segment["segment_id"]] = planned.index(segment["segment_id"])
+        for old in ordered:
+            if planned and old.get("segment_id") in planned and old.get("status") == "cancelled" and replaces(segment, old):
+                later = _time(segment["scheduled_departure"]) > _time(old["scheduled_departure"])
+                beside = planned.index(old["segment_id"]) + (0.5 if later else -0.5)
+                rank[segment["segment_id"]] = min(beside, rank.get(segment["segment_id"], beside))
+    in_plan = [s for s in ordered if s.get("segment_id") in rank]
+    by_time = sorted((s for s in in_plan if s.get("status") != "cancelled"), key=lambda s: _time(s["scheduled_departure"]))
+    in_plan.sort(key=lambda s: rank[s["segment_id"]])
+    if all(before["destination"] == after["origin"] for before, after in zip(by_time, by_time[1:])):
+        live = iter(by_time)  # Cancelled flights keep their place: they have no time any more.
+        in_plan = [s if s.get("status") == "cancelled" else next(live) for s in in_plan]
+    known = iter(in_plan)
+    return [next(known) if s.get("segment_id") in rank else s for s in ordered]
+
+
+def replaces(new, old):
+    """Whether `new` can stand in for the cancelled flight `old`: the same route within a day."""
+    return (new is not old and new.get("status") != "cancelled" and all(new[k] == old[k] for k in ("origin", "destination"))
+            and abs(_time(new["scheduled_departure"]) - _time(old["scheduled_departure"])) < dt.timedelta(hours=24))
+
+
+def _next_journey(all_segments, current, planned=()):
     """The next departure plus segments within 24 h of it (connections, rebooked alternatives).
 
     A flight back to the journey's origin, or one more than 24 h later, starts a later journey."""
-    ordered = sorted(all_segments, key=lambda s: _time(s["scheduled_departure"]))
+    ordered = in_plan_order(all_segments, planned)
     upcoming = [s for s in ordered if _time(s["scheduled_departure"]) >= current] or ordered
     journey = upcoming[:1]
     for s in upcoming[1:]:
@@ -28,23 +57,28 @@ def _next_journey(all_segments, current):
     return journey
 
 
+def last_leg(live):
+    """The leg that lands last ends the trip. It isn't always the last of the plan: a missed onward flight can land before the first leg."""
+    return max(live, key=lambda s: _time(s["scheduled_arrival"]))
+
+
 def _latest_arrival(leg):
     scheduled = _time(leg["scheduled_arrival"])
     estimated = leg.get("estimated_arrival")
     return max(scheduled, _time(estimated)) if estimated else scheduled
 
 
-def _in_progress_journeys(segments, current, *, first_watched=None):
+def _in_progress_journeys(segments, current, *, first_watched=None, planned=()):
     """Yield unfinished journeys in scheduled order, optionally starting at the watched part of each."""
     remaining = sorted(segments, key=lambda s: _time(s["scheduled_departure"]))
     floor = _time(first_watched["scheduled_departure"]) if first_watched is not None else None
     replacement_origin = first_watched["origin"] if first_watched and first_watched.get("status") == "cancelled" else None
     while remaining:
         scheduled_start = _time(remaining[0]["scheduled_departure"])
-        journey = _next_journey(remaining, scheduled_start)
-        remaining = remaining[len(journey):]
+        journey = _next_journey(remaining, scheduled_start, planned)
+        remaining = [s for s in remaining if s not in journey]
         # Keep the cutoff from the full itinerary, even for a watch that began during a layover.
-        if remaining and current >= _time(remaining[0]["scheduled_departure"]):
+        if remaining and current >= _time(remaining[0]["scheduled_departure"]) >= _time(journey[0]["scheduled_departure"]):
             continue
         if floor is not None:
             # A same-origin replacement can leave earlier than the cancelled leg it replaces.
@@ -73,14 +107,14 @@ def itinerary(facts):
                                       "scheduled_arrival")] + [s.get("status") == "cancelled"] for s in facts.get("segments", []))
 
 
-def watched_journey(segments, departure_at, planned_ids):
+def watched_journey(segments, departure_at, planned_ids, planned=()):
     planned_departures = (_time(s["scheduled_departure"]) for s in segments if s["segment_id"] in planned_ids)
     start = min(planned_departures, default=departure_at - dt.timedelta(minutes=45))
-    return _next_journey(segments, start)
+    return _next_journey(segments, start, planned)
 
 
-def journey_itinerary(segments, departure_at, planned_ids):
-    return itinerary({"segments": watched_journey(segments, departure_at, planned_ids)})
+def journey_itinerary(segments, departure_at, planned_ids, planned=()):
+    return itinerary({"segments": watched_journey(segments, departure_at, planned_ids, planned)})
 
 
 def _minutes(value):

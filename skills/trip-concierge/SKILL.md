@@ -21,8 +21,9 @@ Arming works only in a messaging chat, such as a Telegram DM.
 On Desktop or TUI, say you will set it up from their phone chat.
 On no, record `trip_offer offer_type=trip_watch outcome=declined`.
 On yes, gather departure and arrival times with offsets; use itinerary-intake if needed.
-Save flight facts for the watch: flat `trip_watch_plan action=record_facts` with trip_id, `source` ("user"), carrier, number,
+Save flight facts for the watch: flat `trip_watch_plan action=record_facts` with trip_id, `source` ("user"; "inbox" for what a mail says), carrier, number,
 origin, destination, origin_timezone, destination_timezone, scheduled_departure and scheduled_arrival; one flight per call.
+If the result has `tell_owner`, do that: a mail doesn't change the times the owner gave.
 While arming after a yes, ignore any `next_step` it returns; the question is already answered.
 Send one `pa` entry per `tool_call` (local tools cannot be batched); pass `calls` as a native array, never a string.
 If a tool_call error says "'calls' is not valid JSON", PA was not reached: resend the single call; never say the ledger or PA rejected it.

@@ -189,7 +189,7 @@ def probe(ledger, watch_id, watch, settings, deadline, started):
             if "planned_itinerary" in watch:
                 planned_itinerary = watch["planned_itinerary"]
                 planned_ids = {row[0] for row in planned_itinerary}
-                plan = trip_math.journey_itinerary(facts.get("segments", []), watched_departure, planned_ids)
+                plan = trip_math.journey_itinerary(facts.get("segments", []), watched_departure, planned_ids, watch.get("planned_order") or ())
                 back_to_plan = plan == planned_itinerary
                 new_plan = planned_itinerary != state.get("planned_itinerary")
                 state["planned_itinerary"] = planned_itinerary

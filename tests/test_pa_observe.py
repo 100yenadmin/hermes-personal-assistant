@@ -411,6 +411,24 @@ def test_return_added_before_first_trip_change_check(profile):
     assert output["fire"] and "offer_type=trip_change" in output["message"]
 
 
+def test_a_first_leg_planned_after_its_onward_flight_is_no_trip_change(profile):
+    first = get(profile, "pa:trip-facts:synthetic")["segments"][0]
+    onward = {**first, "number": "124", "origin": "BBB", "destination": "CCC", "origin_timezone": "UTC",
+              "scheduled_departure": shift(first["scheduled_arrival"], 90), "scheduled_arrival": shift(first["scheduled_arrival"], 600)}
+    record_facts(profile, "missed", [onward], "user")
+    _, watch_id = arm_facts_watch(profile, "missed", first)
+    late = {**first, "scheduled_departure": shift(first["scheduled_departure"], 300), "scheduled_arrival": shift(first["scheduled_arrival"], 300)}
+    record_facts(profile, "missed", [late], "user")
+    assert "offer_type=trip_change" in run(profile, args=("trip", watch_id))["message"]  # The move itself is told.
+    trip_watch.plan(profile, "missed")
+    watch = get(profile, "pa:observe-watch:" + watch_id)
+    assert len(watch["planned_itinerary"]) == 2 and watch["origin"]["iata"] == "AAA"
+    settings(profile, reemit_after_s=0)
+    for terminal in ("1", "2"):  # Any other news makes the observer compare the trip with the plan again.
+        record_facts(profile, "missed", [{**late, "terminal_departure": terminal}], "user")
+        assert "Trip facts changed" not in run(profile, args=("trip", watch_id))["message"]
+
+
 @pytest.mark.parametrize("delay", [5, 90])
 def test_estimate_before_first_trip_change_check(profile, delay):
     original = get(profile, "pa:trip-facts:synthetic")["segments"][0]

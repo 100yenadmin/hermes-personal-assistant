@@ -162,7 +162,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             if old and SOURCE_RANK[old['source']] > SOURCE_RANK[source]:
                 merged.update({k: old[k] for k in SCHEDULE})
                 merged['source'] = old['source']
-                if moved:
+                if any(abs(_time(seg[k]) - _time(old[k])) > dt.timedelta(minutes=5) for k in ('scheduled_departure', 'scheduled_arrival')):
                     refuse(old, seg, 'stronger_source')
                     if away and 'cancelled' in (old['status'], seg['status']):  # News about another time neither cancels this one nor brings it back.
                         merged['status'] = old['status']
@@ -188,7 +188,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
     if not_applied:
         reasons = {entry['reason'] for entry in not_applied}
         result.update(not_applied=not_applied, tell_owner=' '.join(text for reason, text in (
-            ('stronger_source', 'The saved flight keeps its time, because it came from a stronger source than this report. Tell the owner '
+            ('stronger_source', 'The saved flight keeps its scheduled time, because it came from a stronger source than this report. Tell the owner '
                                 'both times and the reported status. If the report is right, record it again with source user.'),
             ('old_time', 'This cancellation names the time before the flight was moved, so the flight stays on at kept_departure. Tell the owner what was reported. '
                          'If it is cancelled altogether, record that with its current time.')) if reason in reasons))
