@@ -57,7 +57,7 @@ class ContextTests(unittest.TestCase):
             self.assertEqual((result["kind"], result["total"]), ("search", 3))
             first = result["items"][0]  # The record with the most of the words.
             self.assertEqual((first["record"], first["identity"], first["kind"]), ("profile", wish["action_id"], "preference"))
-            self.assertEqual({item.get("action_id") for item in result["items"][1:]}, {"b1", "b2"})
+            self.assertEqual([item.get("action_id") for item in result["items"][1:]], ["b2", "b1"])  # The newest first.
             booking = retrieve(ledger, {"query": "tb-1", "kind": ""})["items"][0]
             self.assertEqual((booking["action_id"], booking["details"]["venue"], booking["found"]), ("b1", "Dinner at Casa Lume", ["reference: TB-1"]))
             self.assertEqual(retrieve(ledger, {"query": "feed1e"})["total"], 0)

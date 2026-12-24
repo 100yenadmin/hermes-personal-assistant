@@ -402,7 +402,7 @@ def _texts(value, path=""):
 
 
 def _search(ledger, query, limit, offset):
-    """Records with any of the words, the ones with the most of them first."""
+    """Records with any of the words: the ones with the most of them first, then the newest."""
     words = [word for word in dict.fromkeys(part.strip(".,;:!?\"'()") for part in query.casefold().split()) if word]
     words = [word for word in words if len(word) > 2] or words
     hits = []
@@ -432,7 +432,7 @@ def _search(ledger, query, limit, offset):
             if "title" not in summary and isinstance(fields.get("material_summary"), dict):  # A booking says there what it is.
                 summary["details"] = _bounded(fields["material_summary"])[0]
             add({"record": "action", **summary}, {"action_id": row["action_id"], **fields})
-    hits.sort(key=lambda hit: -hit[0])
+    hits = sorted(reversed(hits), key=lambda hit: -hit[0])  # The newest first among equals.
     result = {"kind": "search", "query": query, **_page([item for _, item in hits], limit, offset)}
     if not hits:
         result["next_step"] = "PA's records don't have these words. Mail, calendar and past chats weren't searched."
