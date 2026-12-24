@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## 0.39.0-rc.1 — 2026-12-26
+
+PA asks before it changes an event on the owner's calendar, a reminder without an alarm is no longer called saved, and saved trips stay right when an airline moves a flight. PA is now tested on Hermes v1.1.0 as well. The install check held 0.38.0-rc.1 back for two of these fixes, so the owner's pilot profile goes from 0.37.0-rc.1 to this version.
+
+**What an owner may notice**
+
+- **Your calendar is yours (#464). This changes a rule of 0.38.** When a booking moves or is cancelled, PA updates the trip, names the event on the owner's calendar and asks once before it changes or removes it. In 0.38 a text told PA to change that event without asking. In test chats with a first, smaller fix, PA still did so in 5 of 6; now it asks in 6 of 6. If the owner asks for the calendar change in the same message, PA makes it without another question. It leaves events with guests, and those on shared or work calendars, alone. With calendar permission from setup, a dinner or an appointment now also needs a yes to the entry.
+- **Reminders without an alarm (#462).** Asked again after a booking, PA used to answer "with saved reminders" even if no alarm was set. Now it looks at `pulse list` first. It sets a missing alarm and says so, asks before it brings back one that was cancelled, notices an alarm that still has the old time, and without HeartBeat it says that nothing will ring.
+- **Only the flight that is off (#464).** Cancelling "ZZ 712" no longer takes off a calendar entry for two flights, such as "Fly AAA-CCC (ZZ 712, ZZ 45)", and never marks the taxi instead of the flight. If a cancelled entry comes back with a new calendar file, PA is told so once, and the note for a new chat says that another entry has it on.
+- **A moved flight stays one flight (#454).** PA stored a second flight when a move crossed midnight UTC. In Japan and Korea that is every move across 09:00 local time. PA now keeps one flight with its new time, and a late cancellation notice for the old time no longer cancels the new one. If an airline mail differs from what the owner entered, the owner's time stays and PA is told to say both.
+- **A missed connection is in the record (#456).** When the first flight now lands after the onward flight leaves, `disruption` says `missed_connection` and lists what hangs on it. Leave-by still belongs to the first flight. The warning stays until the onward flight is recorded as cancelled, or until 24 hours after the landing.
+
+**How much this changes in a chat: little.** In 18 test chats about a moved flight, Claude Opus 5.6 told the owner the missed connection and the right time to leave every time, 9 of 9 on 0.38 and 9 of 9 on this version. It compares the times itself. What the two flight changes add is a clean record, for the daily brief, for the trip alerts and for models that don't compare.
+
+**Hermes v1.1.0 (#458).** Every change is now tested on Hermes v1.1.0 (`064c0c9d`) and on v1.0.8: the install with the security scan on, the desk hooks, and the whole test suite in that Hermes's own environment, where a skipped test counts as a failure. Two test chats on v1.1.0 went right.
+
+**Tests (repository only; #457).** The scorers of the made-up tests no longer misjudge two wordings. Two rules that were often wrong are gone; a reader checks those cases.
+
+**Known limits**
+
+- A plan made while the owner is already between two flights, or several changes in one mail, can still confuse the order of flights (#438).
+- PA can't see by itself whether a booking reminder rings. It has to look at `pulse list`, which shows only the wakes of the current chat, so an alarm from another chat can be set a second time.
+- The calendar rule is an instruction to the assistant. No code watches the calendar tool.
+- The same booking recorded twice gives two alarms.
+- The limits of 0.38 still hold: HeartBeat's quiet hours, `/new`, no lock behind the yes for mail and invitations, and reminders after a time zone switch (#433).
+- Six Hermes modules that PA imports aren't on Hermes's public list. `hermes plugins validate` warns about them (#460).
+- Not proven: a running gateway on Hermes v1.1.0, and a real airline mail.
+
+Python files change, so the gateway needs a restart.
+
+**No lab result in this release.** The scorecard in `releases/0.39.0-rc.1/` is CI-only, so every lab cell reads unproven.
+
 ## 0.38.0-rc.1 — 2026-12-25
 
 In tests with made-up owners, PA now finishes an errand from the first word to the end. Saved trips and cancellations carry over into the next chat, PA asks HeartBeat for a real alarm for each booking reminder, and the desk can say whether a reminder will ring. Two rules about the owner's yes change. The desk hooks are still off by default.

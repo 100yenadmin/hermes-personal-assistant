@@ -1,3 +1,3 @@
 """Personal Assistant domain helpers; provider/runtime integrations remain Hermes-owned."""
 
-__version__ = "0.38.0-rc.1"
+__version__ = "0.39.0-rc.1"
