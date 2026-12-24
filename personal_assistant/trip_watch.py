@@ -285,10 +285,10 @@ def _entry_time(value, zone):
     return parsed if parsed.utcoffset() is not None else parsed.replace(tzinfo=zone)
 
 
-def _misses(first, onward):
-    """Whether `first` brings the owner to `onward` too late."""
+def _misses(first, onward, minutes=0):
+    """Whether `first` brings the owner to `onward` too late. One that has left may have left late with the owner on it, so allow `minutes`."""
     return first["destination"] == onward["origin"] and _time(first.get("estimated_arrival") or first["scheduled_arrival"]) >= _time(
-        onward.get("estimated_departure") or onward["scheduled_departure"])
+        onward.get("estimated_departure") or onward["scheduled_departure"]) + dt.timedelta(minutes=minutes)
 
 
 def disruption(ledger, trip_id, at=None):
@@ -339,8 +339,7 @@ def disruption(ledger, trip_id, at=None):
             reason, detail = "delayed", {"delay_minutes": max(0, delay) if delay is not None else None}
         elif shift >= 2700:
             reason, detail = "rescheduled", {"shift_minutes": shift / 60}
-        elif onward and _misses(segment, onward) and not (
-                onward["status"] in {"departed", "landed"} and segment["status"] in {"departed", "landed"}):  # Also after a new plan, which takes the new times as given.
+        elif onward and _misses(segment, onward, 45 if onward["status"] in {"departed", "landed"} else 0):  # Also after a new plan, which takes the new times as given.
             reason, detail = "missed_connection", {}
         else:
             continue

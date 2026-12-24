@@ -185,8 +185,15 @@ def test_an_onward_flight_that_has_left_is_not_called_missed_over_a_few_minutes(
     assert list(changed(tmp_path)) == ["LHR"]
     put(tmp_path, {**ONWARD, "status": "departed"}, at="2026-11-03T00:00:00+00:00")
     assert not changed(tmp_path)  # The owner may well be on it.
-    put(tmp_path, {**few, "status": "scheduled"}, at="2026-11-04T00:00:00+00:00")
-    assert list(changed(tmp_path)) == ["LHR"]  # Not if they haven't even left.
+
+
+@pytest.mark.parametrize("status", ["scheduled", "departed"])
+def test_a_missed_connection_is_still_told_after_the_missed_flight_has_left(tmp_path, status):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, {**FIRST, "status": "cancelled"}, {**LATE, "number": "8", "status": status}, {**ONWARD, "status": "departed"}, at=T1)
+    result = tw.disruption(Ledger(tmp_path), "trip", at=AT)["changed_legs"]
+    assert [item["missed_flight"]["segment_id"][:3] for item in result if item.get("connection_at_risk")] == ["ZZ2"]
 
 
 def test_a_spare_flight_that_is_cancelled_again_changes_nothing(tmp_path):
