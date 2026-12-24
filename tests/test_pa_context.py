@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from personal_assistant.context import loop_chase, next_actions, read_kanban_task, retrieve, status_snapshot
 from personal_assistant.entry import dispatch
+from personal_assistant.profile import dispatch as profile_dispatch, remember
 from personal_assistant.state import Ledger
 from personal_assistant.trips import import_trip
 
@@ -36,7 +37,32 @@ class ContextTests(unittest.TestCase):
                          {"kind": "invalid", "source_id": "s"}):
                 with self.subTest(data=data), self.assertRaises(ValueError) as exc:
                     retrieve(ledger, data)
-                self.assertEqual(str(exc.exception), "context needs kind (trip, action, source, or guide); guide takes trip_id plus optional query")
+                self.assertEqual(str(exc.exception), "context needs kind (trip, action, source, or guide), or only a query to search them all; guide takes trip_id plus optional query")
+
+    def test_a_plain_query_searches_every_record(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger = Ledger(root)
+            import_trip(ledger, "trip-1", ICS)
+            ledger.put("action", "b1", {"booked_item": {"title": "Dinner at Casa Lume"}, "reference": "TB-1"}, action_type="transaction", status="confirmed")
+            ledger.put("action", "b2", {"title": "Dinner with Dana"}, action_type="commitment", status="pending")
+            ledger.put("action", "pa:trip-facts:x", {"note": "dinner"}, action_type="trip_facts", status="active")
+            ledger.put("action", "pa:expense:x", {"title": "dinner"}, action_type="expense", status="recorded")
+            wish = remember(ledger, {"kind": "preference", "text": "Quiet places for dinner, vegetarian", "category": "food", "source": "said", "evidence": "Owner said so"})
+            gone = remember(ledger, {"kind": "preference", "text": "Dinner before six", "category": "food", "source": "said", "evidence": "Owner said so"})
+            profile_dispatch(ledger, {"action": "forget", "identity": gone["action_id"]})
+            result = retrieve(ledger, {"query": "restaurant dinner vegetarian"})
+            self.assertEqual((result["kind"], result["total"]), ("search", 3))
+            first = result["items"][0]  # The record with the most of the words.
+            self.assertEqual((first["record"], first["identity"], first["kind"]), ("profile", wish["action_id"], "preference"))
+            self.assertEqual({item.get("action_id") for item in result["items"][1:]}, {"b1", "b2"})
+            self.assertIn("title: Dinner at Casa Lume", [text for item in result["items"] for text in item["found"]])
+            self.assertEqual(retrieve(ledger, {"query": "tb-1", "kind": ""})["items"][0]["action_id"], "b1")
+            self.assertEqual(retrieve(ledger, {"query": "dinner", "limit": 1})["next_offset"], 1)
+            nothing = retrieve(ledger, {"query": "umbrella"})
+            self.assertEqual((nothing["items"], "weren't searched" in nothing["next_step"]), ([], True))
+            entry = ledger.get("trip", "trip-1")["fields"]["events"][0]
+            found = retrieve(ledger, {"query": entry["summary"]})["items"][0]
+            self.assertEqual((found["record"], found["summary"], found["start"]), ("trip_entry", entry["summary"], entry["start"]))
 
     def test_native_kanban_reader_uses_exact_read_only_store(self):
         with tempfile.TemporaryDirectory() as root:
