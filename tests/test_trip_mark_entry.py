@@ -712,3 +712,14 @@ def test_each_spelling_of_the_number_counts_before_an_entry_is_chosen(ledger):
         ledger.put("trip", "lake", {"events": [entry("other", other, start[:10], all_day=True), entry("own", "Flight ZZ712", start)]})
         mark(ledger, "ZZ 712")
         assert {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]} == {"other": "CONFIRMED", "own": "CANCELLED"}
+
+
+@pytest.mark.parametrize("on", ["cancelled", "confirmed"])
+@pytest.mark.parametrize("name", ["Flight ZZ 712 Gate B12", "Flight ZZ 712 / YY 4120", "Fly AAA-CCC (ZZ 712, ZZ 45)", "Flight ZZ 712 + airport transfer", "ZZ 712 - hotel pick-up included"])
+def test_the_same_number_on_another_day_is_asked_about(ledger, name, on):
+    start = lambda days: f"{DAY + dt.timedelta(days=days)}T18:00:00+00:00"
+    ledger.put("trip", "lake", {"events": [entry("first", name, start(2)), entry("second", "Flight ZZ 712", start(6))]})
+    for word in ("ZZ 712", "ZZ712"):
+        with pytest.raises(ValueError, match="more than one entry fits; use one uid: .*uid first.*uid second"):
+            mark(ledger, word, mark=on)
+    assert mark(ledger, "second")["start"] == start(6)

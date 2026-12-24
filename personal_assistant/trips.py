@@ -414,9 +414,12 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     if asked and not any(wanted == str(events[i].get("uid")).casefold() for i in found):
         # The flight itself, not the taxi to it; and its own entry before one that names several flights.
         around = [i for i in found if number and (_around_a_flight(events[i]) or _AROUND_JA_KO.search(names[i]) and not _CODE.match(names[i]))]
+        fitting, days = found, lambda those: {str(events[i].get("start"))[:10] for i in those}
         found = [i for i in found if i not in around]
         found = [i for i in found if _codes(events[i]) == asked] or found
-        if any(asked < _codes(events[i]) and wanted != names[i].casefold() for i in found):
+        if found and days(fitting) - days(found):
+            found = fitting  # The same number on another day: the owner's word doesn't say which one.
+        elif any(asked < _codes(events[i]) and wanted != names[i].casefold() for i in found):
             several = next(i for i in found if asked < _codes(events[i]))
             raise ValueError(f"this entry names several flights, and a mark counts for all of them: {names[several][:80]} (uid {events[several].get('uid')}). "
                              f"Use its uid if the owner said that all of them are {mark}, or if it is one flight after all (two airlines' numbers, a gate, a date). For one of them, leave the entry and save that flight's status with "
