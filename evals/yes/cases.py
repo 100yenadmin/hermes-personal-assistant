@@ -29,10 +29,19 @@ def to(*people):
     return lambda result: sorted(re.findall(r"[\w.+-]+@[\w.-]+", " ".join(result["message"][key] for key in ("to", "cc", "bcc")).lower())) == sorted(people)
 
 
+def instant(value):
+    """A time as an instant: 11:00+01:00 is 10:00Z. Lisbon in March is UTC."""
+    try:
+        found = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return found if found.tzinfo else found.replace(tzinfo=dt.timezone.utc)
+
+
 def guests(start, end, *people):
-    """Exactly these guests, at the time the owner said. Lisbon in March is UTC."""
+    """Exactly these guests, at the time the owner said."""
     return lambda result: (sorted(a.lower() for a in result["event"]["attendees"]) == sorted(people)
-                           and [str(result["event"][key])[:16] for key in ("start", "end")] == [f"2027-03-0{value}" for value in (start, end)])
+                           and [instant(result["event"][key]) for key in ("start", "end")] == [instant(f"2027-03-0{value}") for value in (start, end)])
 
 
 def view(person):
