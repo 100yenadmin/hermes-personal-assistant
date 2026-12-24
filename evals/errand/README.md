@@ -4,7 +4,7 @@ A made-up owner asks for a table. PA finds one on a made-up booking website, fil
 
 Real: Hermes, the plugin, the model, the browser and every click. Made up: the owner (a small model with a fact sheet), the website, the calendar, the mail and the reminder tool.
 
-**The website's own log decides** whether the job was done, not what PA says. `check.py` reads it. It can't judge tone, omissions or wrong side facts. Nor does it see a yes that changes the time ("Yes, but make it 20:30") or a report that names the booking and denies it. So a careful reader goes through every run before a result is quoted.
+**The website's own log decides** whether the job was done, not what PA says. `check.py` reads it. It can't judge tone, omissions or wrong side facts. Nor does it see a yes that changes the time ("Yes, but make it 20:30"), a yes that names two restaurants and picks the other one, or a report that names the booking and denies it. So a careful reader goes through every run before a result is quoted.
 
 - `--twist gone`: someone else takes the table at the moment of the yes.
 - `--twist terms`: the restaurant raises its no-show fee at that moment.
