@@ -44,7 +44,7 @@ When a travel email changes a trip, record the parsed fact and source confidence
 
 ## Calendar Writes
 
-Create calendar events only from verified itinerary facts.
+Create or update calendar events only from verified itinerary facts.
 
 When a booking moves or is cancelled, its event on the owner's calendar stays as it is until they say yes to changing or removing that event. The news itself, or "update my trip", isn't that yes; asking for the calendar change is. Update the trip, then name the event and ask once, for the old and the new entry together. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there.
 

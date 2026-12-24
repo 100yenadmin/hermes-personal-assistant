@@ -290,11 +290,12 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         "loop_id": loop_id, "expense_id": expense_id,
         "replaced": replaces, "cancelled_reminders": cancelled_reminders,
         "next_step": (
-            "If the owner said yes to a calendar entry, or this is a flight or hotel time of a trip, create a private event on one of calendar_ids with these exact fields (no attendees, "
-            "no notifications), read it back, then record it with action_upsert. Otherwise say that it is not on their calendar yet and offer to add it."
+            "If this booking, or the old one it replaces, is on their calendar and theirs alone to change, add nothing here. Otherwise, if the owner said yes to a calendar entry, or this is "
+            "a flight or hotel time of a trip and one of calendar_ids is their own private calendar, create one private event there with only title, times and place (no booking "
+            "reference, attendees or notifications), read it back, then record it with action_upsert. Otherwise say that it is not on their calendar yet and offer to add it."
             if allowed else
             "No calendar is set for writing here. If the owner said yes to a calendar entry and you have a calendar tool, put one private event on "
-            "their own calendar, never a shared or work one, with no attendees and no notifications, and read it back; if this booking is already there, add nothing and ask before you change that event. "
+            "their own calendar, never a shared or work one, with no attendees and no notifications, and read it back; if this booking is already there, add nothing and ask before you change that event, unless they already said yes to that change. "
             "Otherwise say that it is not on their calendar yet and offer to add it, or the calendar file if you have no such tool. If they want the file, send it with a "
             "line MEDIA:<ics_path>; only where files can't be sent, such as a terminal, give the path instead. It holds the booking reference: "
             "never offer or send it in a group."

@@ -269,7 +269,7 @@ def test_calendar_scope_is_explicit_and_config_failure_is_safe(ledger, monkeypat
     assert result["calendar_write_allowed"] is allowed
     assert result["calendar_ids"] == (["primary"] if allowed else [])
     if allowed:
-        assert result["next_step"].startswith("If the owner said yes to a calendar entry, or this is a flight or hotel time of a trip, create a private event on one of calendar_ids")
+        assert result["next_step"].startswith("If this booking, or the old one it replaces, is on their calendar and theirs alone to change, add nothing here. Otherwise, if the owner said yes")
 
 
 def test_reminder_wakes_before_trip_starts(ledger):

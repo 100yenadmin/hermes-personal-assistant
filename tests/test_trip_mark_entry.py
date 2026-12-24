@@ -689,19 +689,26 @@ def test_an_entry_around_the_flight_is_listed_first_not_marked(ledger, taxi):
         mark(ledger, "ZZ712")
 
 
-def test_a_timed_entry_for_two_flights_is_no_copy_of_the_first(ledger):
+def test_a_timed_entry_for_two_flights_still_shows_that_its_flight_is_on(ledger):
     from personal_assistant.trip_facts import facts as stored
     facts(ledger)
     start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
-    ledger.put("trip", "lake", {"events": [entry("own", "Flight ZZ 712", start), entry("both", "Fly AAA-CCC (ZZ 712, ZZ 45)", start), entry("code", "ZZ 712 / YY 4120", start)]})
-    mark(ledger, "ZZ712")
-    assert {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]} == {"own": "CANCELLED", "both": "CONFIRMED", "code": "CANCELLED"}
-    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
+    both = "Fly AAA-CCC (ZZ 712, ZZ 45)"
+    ledger.put("trip", "lake", {"events": [entry("old", both, start, status="CANCELLED"), entry("new", both, start)]})
+    assert stored(ledger, "lake")["segments"][0]["status"] == "scheduled"
+
+
+@pytest.mark.parametrize("name", ["ZZ712便（ホテル送迎付き）", "ZZ712편 제주 - 체크인 16:00"])
+def test_a_flight_with_an_extra_in_japanese_or_korean_is_still_the_flight(ledger, name):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger)
+    ledger.put("trip", "lake", {"events": [entry("f", name, f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00")]})
+    assert mark(ledger, "ZZ712")["entry"] == name and stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
 
 
 def test_each_spelling_of_the_number_counts_before_an_entry_is_chosen(ledger):
     start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
     for other in ("Taxi for ZZ 712", "Fly AAA-CCC (ZZ 712, ZZ 45)"):
-        ledger.put("trip", "lake", {"events": [entry("other", other, start), entry("own", "Flight ZZ712", start)]})
+        ledger.put("trip", "lake", {"events": [entry("other", other, start[:10], all_day=True), entry("own", "Flight ZZ712", start)]})
         mark(ledger, "ZZ 712")
         assert {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]} == {"other": "CONFIRMED", "own": "CANCELLED"}

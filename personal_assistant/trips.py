@@ -295,8 +295,8 @@ def still_planned(events, event):
 _FLIGHT = re.compile(r"(?i:\b(?:flights?|fly|flying|flug|vuelo|vol|air|airlines?|airways|delta|\w+jet)\b)|航空|フライト|항공|비행|→|✈"
                      r"|(?<![A-Za-z0-9])(?:[A-Z]{2,3}|[A-Z]\d|\d[A-Z])\s*\d{1,4}(?![A-Za-z0-9])|\b[A-Z]{3}\s*(?:-|–|>|to)\s*[A-Z]{3}\b")
 _CODE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2,3}|[A-Z]\d|\d[A-Z])\s*(\d{1,4})(?![A-Za-z0-9])")
-_AROUND_A_FLIGHT = re.compile(r"\b(?:check.?in|taxi|cab|transfer|shuttle|parking|lounge|pick.?up|drop.?off|hotel)\b"
-                              r"|チェックイン|タクシー|送迎|ホテル|ラウンジ|체크인|택시|픽업|셔틀|호텔|라운지", re.I)
+_AROUND_A_FLIGHT = re.compile(r"\b(?:check.?in|taxi|cab|transfer|shuttle|parking|lounge|pick.?up|drop.?off|hotel)\b", re.I)
+_AROUND_JA_KO = re.compile("チェックイン|タクシー|送迎|ホテル|ラウンジ|체크인|택시|픽업|셔틀|호텔|라운지")
 
 
 def _around_a_flight(event):
@@ -333,9 +333,8 @@ def _codes(event):
 
 
 def names_several(event):
-    """An entry such as "Fly AAA-CCC (ZZ 712, ZZ 45)". One with a time and two airlines may be a single flight with two numbers."""
-    codes = _codes(event)
-    return len(codes) > (1 if event.get("all_day") else len({airline for airline, _ in codes}))
+    """An all-day entry such as "Fly AAA-CCC (ZZ 712, ZZ 45)"."""
+    return bool(event.get("all_day")) and len(_codes(event)) > 1
 
 
 def _still_on(event):
@@ -363,8 +362,6 @@ def _copies(events, event):
                 return False
             if event.get("all_day") or other.get("all_day"):  # It has only its date, and may name several flights of that day.
                 return bool(_codes(event)) and _codes(other) == _codes(event) and event["start"][:10] == other["start"][:10]
-            if names_several(event) or names_several(other):
-                return _codes(event) == _codes(other) and _near(other, _start(event))
             return bool(_codes(other) & _codes(event)) and _near(other, _start(event))
         except (KeyError, TypeError, ValueError):
             return False
@@ -416,7 +413,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
         or [i for i, name in enumerate(names) if wanted and (words.search(name.casefold()) or number and asked <= _codes(events[i]))]  # ZZ712 for ZZ 712.
     if asked and not any(wanted == str(events[i].get("uid")).casefold() for i in found):
         # The flight itself, not the taxi to it; and its own entry before one that names several flights.
-        around = [i for i in found if number and _around_a_flight(events[i])]
+        around = [i for i in found if number and (_around_a_flight(events[i]) or _AROUND_JA_KO.search(names[i]) and not _CODE.match(names[i]))]
         found = [i for i in found if i not in around]
         found = [i for i in found if _codes(events[i]) == asked] or found
         if any(asked < _codes(events[i]) and wanted != names[i].casefold() for i in found):
@@ -445,7 +442,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
         copy.update(said={"quote": safe_text(quote.strip()), "at": stamp, "source": _source_facts(copy)}, status=mark.upper())
     ledger.put("trip", trip_id, {"events": events}, invalidate=invalid)
     result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"],
-              "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it, unless they already said yes to that."}
+              "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it, unless they already asked for that calendar change. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there."}
     if mark == "cancelled":
         result["still_planned"] = still_planned(events, event)
         result["next_step"] += (" Tell the owner what this does to each entry in still_planned that depends on it, and the first deadline.")
