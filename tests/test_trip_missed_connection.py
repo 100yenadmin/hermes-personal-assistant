@@ -185,6 +185,16 @@ def test_an_onward_flight_that_has_left_is_not_called_missed_over_a_few_minutes(
     assert list(changed(tmp_path)) == ["LHR"]
     put(tmp_path, {**ONWARD, "status": "departed"}, at="2026-11-03T00:00:00+00:00")
     assert not changed(tmp_path)  # The owner may well be on it.
+    put(tmp_path, {**few, "status": "scheduled"}, at="2026-11-04T00:00:00+00:00")
+    assert list(changed(tmp_path)) == ["LHR"]  # Not if they haven't even left.
+
+
+def test_a_spare_flight_that_is_cancelled_again_changes_nothing(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST, {**LATE, "number": "8"})
+    plan(tmp_path)
+    put(tmp_path, {**LATE, "number": "8", "status": "cancelled"}, leg("1", "LHR", "FRA", "10T14:30:00", "10T16:10:00"), at=T1)
+    after = plan(tmp_path)
+    assert after["leave_by"]["at"] == "2026-11-10T10:30:00+00:00" and after["inputs"]["facts_signature"][0][0].startswith("ZZ1:")
 
 
 def test_the_warning_ends_when_the_missed_flight_is_recorded_as_cancelled(tmp_path):
@@ -193,7 +203,7 @@ def test_the_warning_ends_when_the_missed_flight_is_recorded_as_cancelled(tmp_pa
     put(tmp_path, LATE, leg("6", "FRA", "SIN", "10T19:00:00", "11T03:00:00"), at=T1)
     plan(tmp_path)
     told = tw.disruption(Ledger(tmp_path), "trip", at=AT)
-    assert told["changed_legs"][0]["connection_at_risk"] and "status cancelled" in told["next_step"]
+    assert told["changed_legs"][0]["missed_flight"]["segment_id"].startswith("ZZ2:") and "record missed_flight, not this leg" in told["next_step"]
     put(tmp_path, {**ONWARD, "status": "cancelled"}, at="2026-11-03T00:00:00+00:00")
     plan(tmp_path)
     assert not any(item.get("connection_at_risk") for item in changed(tmp_path).values())

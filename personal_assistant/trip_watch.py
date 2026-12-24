@@ -339,7 +339,8 @@ def disruption(ledger, trip_id, at=None):
             reason, detail = "delayed", {"delay_minutes": max(0, delay) if delay is not None else None}
         elif shift >= 2700:
             reason, detail = "rescheduled", {"shift_minutes": shift / 60}
-        elif onward and onward["status"] not in {"departed", "landed"} and _misses(segment, onward):  # Also after a new plan, which takes the new times as given.
+        elif onward and _misses(segment, onward) and not (
+                onward["status"] in {"departed", "landed"} and segment["status"] in {"departed", "landed"}):  # Also after a new plan, which takes the new times as given.
             reason, detail = "missed_connection", {}
         else:
             continue
@@ -358,7 +359,7 @@ def disruption(ledger, trip_id, at=None):
             >= _time(onward.get("estimated_departure") or onward["scheduled_departure"])))
         window_end = next_departure
         if connection_at_risk:
-            detail["connection_at_risk"] = True
+            detail.update(connection_at_risk=True, missed_flight={k: onward[k] for k in ("segment_id", "origin", "destination", "scheduled_departure")})
             window_end = live_departures[1] if len(live_departures) > 1 else None
         result["changed_legs"].append({**leg, "reason": reason, **detail})
         for item in events:
@@ -425,8 +426,8 @@ def disruption(ledger, trip_id, at=None):
             "provider pages show. Change nothing until the owner picks one option; then prepare each change as its own "
             "exact action and record each confirmed readback with action_result follow_through.")
         if any(leg.get("connection_at_risk") for leg in result["changed_legs"]):
-            result["next_step"] += (" If the owner already has another flight for a missed one, save it and record the missed one with "
-                                    "status cancelled; until then it is listed as missed.")
+            result["next_step"] += (" missed_flight is the flight the owner can't reach. If they already have another one for it, save that "
+                                    "and record missed_flight, not this leg, with status cancelled; until then the warning stays.")
     if off:
         result["next_step"] += (" The entries in cancelled_entries are off. Name every entry listed here that depends on one of them, "
                                 "and say what can be kept, moved or cancelled. Change nothing until the owner picks.")

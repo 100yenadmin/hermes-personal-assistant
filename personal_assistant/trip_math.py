@@ -24,7 +24,8 @@ def in_plan_order(segments, planned, departs=None):
         for old in ordered:
             if planned and old.get("segment_id") in planned and old.get("status") == "cancelled" and replaces(segment, old):
                 later = _time(segment["scheduled_departure"]) > _time(old["scheduled_departure"])
-                rank[segment["segment_id"]] = planned.index(old["segment_id"]) + (0.5 if later else -0.5)
+                beside = planned.index(old["segment_id"]) + (0.5 if later else -0.5)
+                rank[segment["segment_id"]] = min(beside, rank.get(segment["segment_id"], beside))
     in_plan = [s for s in ordered if s.get("segment_id") in rank]
     by_time = [s for s in in_plan if s.get("status") != "cancelled"]
     in_plan.sort(key=lambda s: rank[s["segment_id"]])
