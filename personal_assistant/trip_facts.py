@@ -55,17 +55,18 @@ def facts(ledger, trip_id):
 
 
 def _same_flight(saved, new):
-    """The stored flight that `new` is a report about, or None. An airline can move a flight to another date; its number doesn't leave twice a day."""
+    """The stored flight that `new` is a report about, or None. An airline can move a flight to another date, but the same number leaves about once a day."""
     leaves, found = _time(new['scheduled_departure']), []
     for old in saved:
-        if (old['carrier'], old['number']) != (new['carrier'], new['number']):
+        # A changed airport changes one end of the route. The next leg under the same number, or the way back, shares neither.
+        if ((old['carrier'], old['number']) != (new['carrier'], new['number'])
+                or old['origin'] != new['origin'] and old['destination'] != new['destination']):
             continue
-        left = _time(old['scheduled_departure'])
-        gap, zone, other_route = abs(leaves - left), ZoneInfo(old['origin_timezone']), any(old[k] != new[k] for k in ('origin', 'destination'))
-        same_day = left.date() == leaves.date() if other_route else left.astimezone(zone).date() == leaves.astimezone(zone).date()
-        if same_day or not other_route and gap < dt.timedelta(hours=12):
-            found.append((other_route, gap, old['segment_id'], old))
-    return min(found, key=lambda item: item[:3])[3] if found else None
+        left, zone = _time(old['scheduled_departure']), ZoneInfo(old['origin_timezone'])
+        gap = abs(leaves - left)
+        if gap < dt.timedelta(hours=18) or left.astimezone(zone).date() == leaves.astimezone(zone).date():
+            found.append((gap * (2 if leaves < left else 1), old['segment_id'], old))  # Airlines rarely move a flight to earlier.
+    return min(found, key=lambda item: item[:2])[2] if found else None
 
 
 def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expected_digest=None):
@@ -93,7 +94,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                    source=source, observed_at=_time(raw.get('observed_at', stamp)).isoformat())
         incoming.append(clean(seg))
     from .trip_watch import _mutate
-    changed_fields = set()
+    changed_fields, not_applied = set(), []
 
     def update(data):
         if expected_digest is not None and data.get('digest') != expected_digest:
@@ -108,12 +109,19 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             if old and _time(seg['observed_at']) < _time(old['observed_at']):
                 continue
             merged = {**(old or {}), **seg}
+            moved = bool(old) and any(abs(_time(seg[k]) - _time(old[k])) >= dt.timedelta(minutes=45) for k in ('scheduled_departure', 'scheduled_arrival'))
             if old and SOURCE_RANK[old['source']] > SOURCE_RANK[source]:
                 merged.update({k: old[k] for k in SCHEDULE})
                 merged['source'] = old['source']
-            for k in ('departure', 'arrival'):  # An estimate belongs to the schedule it was made for.
-                if old and merged['scheduled_' + k] != old['scheduled_' + k] and 'estimated_' + k not in seg:
-                    merged.pop('estimated_' + k, None)
+                if moved:
+                    not_applied.append({'segment_id': old['segment_id'], 'kept_departure': old['scheduled_departure'], 'kept_source': old['source'],
+                                        'reported_departure': seg['scheduled_departure'], 'reported_arrival': seg['scheduled_arrival'], 'reported_source': source})
+                    if old['status'] == 'cancelled' and seg['status'] == 'scheduled':  # News about another time doesn't bring the old one back.
+                        merged['status'] = 'cancelled'
+            elif moved:  # An estimate belongs to the schedule it was made for.
+                for k in ('estimated_departure', 'estimated_arrival'):
+                    if k not in seg:
+                        merged.pop(k, None)
             changed_fields.update(k for k in (*SCHEDULE, *OPTIONAL, 'status') if merged.get(k) != (old or {}).get(k))
             saved[seg['segment_id']] = merged
         if len(saved) > 8:
@@ -125,5 +133,9 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         data.update(schema=1, segments=ordered, digest=digest, revision=data.get('revision', 0) + int(changed),
                     history=(data.get('history', []) + [{'digest': digest, 'source': source, 'observed_at': stamp}])[-20:])
     data = _mutate(ledger, 'pa:trip-facts:' + trip_id, update)
-    return {'trip_id': trip_id, 'digest': data['digest'], 'revision': data['revision'],
-            'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': data['segments']}
+    result = {'trip_id': trip_id, 'digest': data['digest'], 'revision': data['revision'],
+              'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': data['segments']}
+    if not_applied:
+        result.update(not_applied=not_applied, tell_owner='The saved flight keeps its time, because it came from a stronger source than this report. Tell the owner '
+                      'both times. If the new one is right, record it again with source user.')
+    return result

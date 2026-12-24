@@ -37,7 +37,8 @@ def test_a_move_across_midnight_utc_is_a_change_and_is_told(tmp_path):
 
 @pytest.mark.parametrize("departure,arrival", [
     ("2026-11-10T23:10:00+09:00", "2026-11-11T00:45:00+09:00"),  # Later the same day.
-    ("2026-11-10T06:30:00+09:00", "2026-11-10T08:05:00+09:00"),  # More than twelve hours, on the same day.
+    ("2026-11-10T00:30:00+09:00", "2026-11-10T02:05:00+09:00"),  # More than 18 hours, on the same day.
+    ("2026-11-11T08:00:00+09:00", "2026-11-11T09:35:00+09:00"),  # The next morning.
     ("2026-11-11T00:20:00+09:00", "2026-11-11T01:55:00+09:00")])  # Just after local midnight.
 def test_an_evening_flight_moved_late_is_one_flight(tmp_path, departure, arrival):
     put(tmp_path, day(10, "19:00", "20:35"))
@@ -50,6 +51,26 @@ def test_the_same_number_on_the_next_day_stays_a_flight_of_its_own(tmp_path):
     moved = put(tmp_path, day(10, "10:00", "11:35"), at=T1)  # Its UTC date is now that of the second flight.
     assert times(moved) == ["2026-11-10T01:00:00+00:00", "2026-11-10T22:00:00+00:00"]
     assert len({segment["segment_id"] for segment in moved}) == 2
+
+
+@pytest.mark.parametrize("stored,moved,kept", [
+    ("08:00", (10, "21:00"), (11, "08:00")),  # Nearer in hours to the flight of the 11th, but airlines rarely move one to earlier.
+    ("19:00", (11, "08:00"), (11, "19:00")),  # The flight of the 10th leaves the next morning, before that of the 11th.
+    ("19:00", (11, "00:20"), (11, "19:00")),
+    ("19:00", (11, "12:00"), (10, "19:00"))])  # The flight of the 11th, moved to earlier.
+def test_with_two_days_stored_the_right_one_moves(tmp_path, stored, moved, kept):
+    for number in (10, 11):
+        put(tmp_path, day(number, stored, "23:00"))
+    after = put(tmp_path, day(moved[0], moved[1], "23:30"), at=T1)
+    assert times(after) == sorted(tf._time(f"2026-11-{number}T{clock}:00+09:00").isoformat() for number, clock in (moved, kept))
+
+
+def test_both_days_moved_in_one_report(tmp_path):
+    for number in (10, 11):
+        put(tmp_path, day(number, "08:00", "09:35"))
+    both = [day(number, "21:00", "22:35") for number in (10, 11)]
+    after = tf.record_facts(Ledger(tmp_path), "trip", both, "user", observed_at=T1)["segments"]
+    assert times(after) == ["2026-11-10T12:00:00+00:00", "2026-11-11T12:00:00+00:00"]
 
 
 def test_a_new_flight_never_takes_the_id_of_a_moved_one(tmp_path):
@@ -68,6 +89,11 @@ def test_an_old_estimate_does_not_survive_a_new_schedule(tmp_path):
     assert moved["status"] == "scheduled" and not {"estimated_departure", "estimated_arrival"} & set(moved)
 
 
+def test_a_small_correction_keeps_the_estimate(tmp_path):
+    put(tmp_path, day(10, "09:00", "10:35", status="delayed", estimated_departure="2026-11-10T12:00:00+09:00"))
+    assert put(tmp_path, day(10, "09:05", "10:40"), at=T1)[0]["estimated_departure"] == "2026-11-10T03:00:00+00:00"
+
+
 def test_a_new_estimate_for_the_new_schedule_is_kept(tmp_path):
     put(tmp_path, day(10, "07:00", "08:35"))
     moved = put(tmp_path, day(10, "10:00", "11:35", status="delayed", estimated_departure="2026-11-10T10:20:00+09:00"), at=T1)[0]
@@ -80,16 +106,47 @@ def test_the_next_leg_under_the_same_number_is_a_flight_of_its_own(tmp_path):
     assert [(item["origin"], item["destination"]) for item in legs] == [("HND", "CTS"), ("CTS", "AKJ")]
 
 
-def test_a_weaker_source_still_cannot_move_it_and_an_old_report_is_ignored(tmp_path):
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 1, 0), (1, 0, 2)])
+def test_a_flight_with_stops_on_one_utc_date_keeps_every_leg(tmp_path, order):
+    route = [("HND", "CTS", "12:00"), ("CTS", "AKJ", "14:30"), ("AKJ", "HND", "17:00")]
+    for index in order:
+        origin, destination, start = route[index]
+        legs = put(tmp_path, {**day(10, start, "19:00"), "origin": origin, "destination": destination})
+    assert [(item["origin"], item["destination"]) for item in legs] == [part[:2] for part in route]
+    assert len({item["segment_id"] for item in legs}) == 3
+
+
+def test_a_weaker_source_cannot_move_it_but_says_so(tmp_path):
     put(tmp_path, day(10, "07:00", "08:35"), at=T1)
-    seen = put(tmp_path, day(10, "10:00", "11:35", estimated_departure="2026-11-10T10:00:00+09:00"), at=T2, source="observer")
-    assert times(seen) == ["2026-11-09T22:00:00+00:00"] and seen[0]["estimated_departure"] == "2026-11-10T01:00:00+00:00"
-    assert times(put(tmp_path, day(10, "11:00", "12:35"), at=T0)) == ["2026-11-09T22:00:00+00:00"]
+    seen = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "10:00", "11:35", estimated_departure="2026-11-10T10:00:00+09:00")], "inbox", observed_at=T2)
+    assert times(seen["segments"]) == ["2026-11-09T22:00:00+00:00"] and seen["segments"][0]["estimated_departure"] == "2026-11-10T01:00:00+00:00"
+    assert [(item["kept_departure"], item["reported_departure"], item["kept_source"], item["reported_source"]) for item in seen["not_applied"]] == [
+        ("2026-11-09T22:00:00+00:00", "2026-11-10T01:00:00+00:00", "user", "inbox")]
+    assert "both times" in seen["tell_owner"]
+    told = tw.dispatch(Ledger(tmp_path), {"action": "record_facts", "trip_id": "trip", "source": "inbox", "segments": [day(10, "10:00", "11:35")]})
+    assert "both times" in told["tell_owner"]
+    same = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "07:05", "08:40")], "inbox")
+    assert "not_applied" not in same and "tell_owner" not in same
 
 
-def test_another_airport_on_the_same_date_is_still_the_same_flight(tmp_path):
-    put(tmp_path, day(10, "12:00", "13:35"))
-    changed = put(tmp_path, {**day(10, "12:10", "13:45"), "origin": "NRT"}, at=T1)
+def test_an_older_report_is_ignored(tmp_path):
+    put(tmp_path, day(10, "07:00", "08:35"), at=T1)
+    old = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "11:00", "12:35")], "inbox", observed_at=T0)
+    assert times(old["segments"]) == ["2026-11-09T22:00:00+00:00"] and not old["changed"] and "not_applied" not in old
+
+
+def test_a_new_booking_from_a_weaker_source_does_not_bring_a_cancelled_flight_back(tmp_path):
+    put(tmp_path, day(10, "21:00", "22:35", status="cancelled"))
+    after = tf.record_facts(Ledger(tmp_path), "trip", [day(11, "08:00", "09:35")], "inbox", observed_at=T1)
+    assert [(item["scheduled_departure"], item["status"]) for item in after["segments"]] == [("2026-11-10T12:00:00+00:00", "cancelled")] and after["not_applied"]
+    rebooked = put(tmp_path, day(11, "08:00", "09:35"), at=T2)
+    assert [(item["scheduled_departure"], item["status"]) for item in rebooked] == [("2026-11-10T23:00:00+00:00", "scheduled")]
+
+
+@pytest.mark.parametrize("before,after", [("12:00", "12:10"), ("07:00", "10:00")])  # The second also crosses midnight UTC.
+def test_another_airport_in_the_same_city_is_still_the_same_flight(tmp_path, before, after):
+    put(tmp_path, day(10, before, "13:35"))
+    changed = put(tmp_path, {**day(10, after, "13:45"), "origin": "NRT"}, at=T1)
     assert [segment["origin"] for segment in changed] == ["NRT"]
 
 
