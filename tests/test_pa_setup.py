@@ -449,7 +449,7 @@ def test_action_schema_is_shared():
         validate({"operation": operation, "data": {"action": action}}, SCHEMA["parameters"])
 
 
-@pytest.mark.parametrize("mode,value", [("platform", "curator"), ("task", "synthetic"),
+@pytest.mark.parametrize("mode,value", [("platform", "curator"), ("platform", "webhook"), ("task", "synthetic"),
     *[("source", source) for source in ("kanban", "tool", "oneshot", "batch", "webhook", "cron", "curator")],
     ("context", "kanban")])
 def test_unattended_turns_preserve_offer_and_fresh_check(tmp_path, monkeypatch, mode, value, setup_files):
