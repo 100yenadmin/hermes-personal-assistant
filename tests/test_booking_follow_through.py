@@ -604,3 +604,21 @@ def test_unlinked_waiting_row_comes_first_under_a_trip_filter(ledger):
     page = dispatch(ledger.root, {"operation": "next_action", "data": {"trip_id": TRIP}})
     assert page["candidates"][0]["action_id"] == "fixture-unlinked"
     assert "trip_filter" not in page["candidates"][1]
+
+
+@pytest.mark.parametrize("change,told", [
+    ({}, True), ({"due_at": "2099-01-01T10:00:00"}, True), ({"due_at": None}, True),
+    ({"due_at": "2020-01-01T10:00:00+00:00"}, False), ({"status": "dismissed"}, False), ({"reminder_kind": "other"}, False)])
+def test_a_later_look_at_a_reminder_says_that_its_alarm_is_not_proven(tmp_path, change, told):
+    """Asked again, PA called reminders saved although no alarm was ever set: only the first answer had said so."""
+    ledger = Ledger(tmp_path)
+    fields = {"title": "Leave for dinner", "due_at": "2099-01-01T10:00:00Z", "reminder_kind": "booking", "booking_action_id": "b1", **change}
+    ledger.put("action", "b1:reminder:1", {k: v for k, v in fields.items() if k != "status" and v is not None},
+               action_type="commitment", status=change.get("status", "pending"))
+    read = lambda operation, **data: dispatch(tmp_path, {"operation": operation, "data": data})
+    views = [read("context", kind="action", action_id="b1:reminder:1")["action"], read("context", kind="action")["items"][0],
+             *read("next_action")["candidates"]]
+    assert len(views) == (2 if change.get("status") else 3)
+    for view in views:
+        assert ("pulse list" in view.get("alarm", "")) is told
+    assert "alarm" not in ledger.get("action", "b1:reminder:1")["fields"]

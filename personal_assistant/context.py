@@ -83,6 +83,22 @@ def _trip_summary(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+ALARM = ("PA can't see whether this rings. Before you mention it to the owner, look for its action_id in pulse list; "
+         "if it isn't there, or you have no pulse, say that no alarm is set.")
+
+
+def _alarm(row: dict[str, Any]) -> dict[str, Any]:
+    """A booking reminder is only a row; its alarm is a separate pulse. Nothing to say once its time has come."""
+    fields = row.get("fields", {})
+    if fields.get("reminder_kind") != "booking" or row.get("status") != "pending":
+        return {}
+    try:
+        due = dt.datetime.fromisoformat(str(fields.get("due_at")).replace("Z", "+00:00"))
+        return {"alarm": ALARM} if due > dt.datetime.now(dt.timezone.utc) else {}
+    except (TypeError, ValueError):  # No date, or one without an offset: no pulse was ever asked for.
+        return {"alarm": ALARM}
+
+
 def _action_summary(row: dict[str, Any]) -> dict[str, Any]:
     fields = row.get("fields", {})
     title = fields.get("title") or fields.get("summary")
@@ -96,6 +112,7 @@ def _action_summary(row: dict[str, Any]) -> dict[str, Any]:
         "kanban_task_id": fields.get("kanban_task_id"), "updated_at": row.get("updated_at"),
         **({key: fields.get(key) for key in _LOOP_SUMMARY} if fields.get("loop_kind") else {}),
         **{key: fields[key] for key in ("priority", "blocked_by") if key in fields},
+        **_alarm(row),
     }
 
 
@@ -393,7 +410,7 @@ def retrieve(ledger, data: dict[str, Any]) -> dict[str, Any]:
         if not row:
             raise ValueError("action not found; list current actions with operation next_action")
         bounded, cut = _bounded(row)
-        return {"kind": kind, "action": bounded, "truncated": cut}
+        return {"kind": kind, "action": {**bounded, **_alarm(row)}, "truncated": cut}
     if kind == "source":
         source_id = str(data.get("source_id") or data.get("query") or "").strip()
         if not source_id:
