@@ -11,7 +11,8 @@ Google through `gog` first, in its own tool call and only after the owner's yes.
   `invites: true` there. Without the opt-in, prepare the packet and stop; the
   owner grants write access in a terminal (see the Daily Ops skill), never you.
   One exception: a private entry for a booking, on the owner's own calendar and
-  without attendees or notifications, when they said yes to exactly that entry.
+  without attendees or notifications, can be added, changed or removed when they
+  said yes to exactly that.
 - **Rules.** Read the manual's Calendar rules: meeting lengths, buffers, travel
   time for in-person events, booking horizon and protected focus blocks. Keep
   the buffer before and after neighbouring events, and never book over a

@@ -225,6 +225,8 @@ access contexts belong in protected profile state; Secure Access owns materializ
 file cleanup. Denial/revocation stops use of the credential and associated cached
 authentication. Access never implies spending or messaging authority.
 
+When a booking moves or is cancelled, its event on the owner's calendar stays as it is until they say yes to changing or removing that event. The news itself, or "update my trip", isn't that yes; asking for the calendar change is. Update the trip, then name the event and ask once, for the old and the new entry together. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there.
+
 PA holds no Google token. Read and write calendars with the profile's own
 calendar tools; for Daily Ops, accept read scope shaped as `calendar.provider`
 `gog`, optional `calendar.account` such as `accounts.work`, and

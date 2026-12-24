@@ -364,7 +364,7 @@ def _output_dir(root, config):
 
 
 NO_CLOCK = ("{count} of these rows have no live clock, so nothing will ring for them. For each row whose clock says none: do what is already due, but if its turn "
-            "already ran, check first what that did; check a report that says done too. If the row stays open, update it with only its next_at (a new date if that one has passed), then create the wake it returns. If pulse refuses, tell the owner once.")
+            "already ran, check first what that did; check a report that says done too. If the row stays open and why says that its wake was never confirmed, look in pulse list first (this chat's wakes only): an active wake titled Desk and the row's id, due at the row's date, only has to be recorded with wake_receipt and the row's wake_request as revision. In every other case update it with only its next_at (a new date if that one has passed), then create the wake it returns. If pulse refuses, tell the owner once.")
 STILL_STOPPED = ("No new reminder was set; clock says why. If the old one was cancelled and the owner wants it back, park the row and update it with "
                  "the date. If it is paused, or waits for a yes, that is what has to change.")
 SHOWN_CLOCKS = {"none": "NO LIVE CLOCK", "stopped": "CLOCK STOPPED"}

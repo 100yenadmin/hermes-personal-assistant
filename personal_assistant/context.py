@@ -83,6 +83,28 @@ def _trip_summary(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+ALARM = ("PA can't see whether this rings. Before you mention it to the owner, look in pulse list, which shows only this chat's wakes, for an "
+         "active wake whose note names this action_id and this due_at; one for another time stays silent. If only a cancelled, paused or proposed "
+         "one is there, ask before you set it again. If there is none and the booking still stands, pass the wakes of operation context, kind "
+         "action, for this action_id to pulse. It is set only when the answer says armed: true; then tell the owner that this chat had no alarm "
+         "for it until now. Without pulse, say that you can't confirm an alarm, so they shouldn't count on one. In a scheduled run, only name it as a plan.")
+
+
+def _alarm(row: dict[str, Any], *, wakes: bool = False) -> dict[str, Any]:
+    """A booking reminder is only a row; its alarm is a separate pulse. Nothing to say once its time has come."""
+    from .booking_follow_through import reminder_wake
+    fields = row.get("fields", {})
+    if fields.get("reminder_kind") != "booking" or row.get("status") != "pending":
+        return {}
+    try:
+        wake = reminder_wake(row["action_id"], fields["due_at"])
+    except (AttributeError, KeyError, ValueError):  # No date, or one without an offset: nothing can ring.
+        return {"alarm": "This has no usable time, so nothing will ring: tell the owner, and set due_at with its offset."}
+    if not wake:
+        return {}
+    return {"alarm": ALARM, **({"wakes": [wake]} if wakes else {})}
+
+
 def _action_summary(row: dict[str, Any]) -> dict[str, Any]:
     fields = row.get("fields", {})
     title = fields.get("title") or fields.get("summary")
@@ -96,6 +118,7 @@ def _action_summary(row: dict[str, Any]) -> dict[str, Any]:
         "kanban_task_id": fields.get("kanban_task_id"), "updated_at": row.get("updated_at"),
         **({key: fields.get(key) for key in _LOOP_SUMMARY} if fields.get("loop_kind") else {}),
         **{key: fields[key] for key in ("priority", "blocked_by") if key in fields},
+        **_alarm(row),
     }
 
 
@@ -393,7 +416,9 @@ def retrieve(ledger, data: dict[str, Any]) -> dict[str, Any]:
         if not row:
             raise ValueError("action not found; list current actions with operation next_action")
         bounded, cut = _bounded(row)
-        return {"kind": kind, "action": bounded, "truncated": cut}
+        booking = ledger.get("action", str(row["fields"].get("booking_action_id") or "")) or {}
+        stands = booking.get("status") != "cancelled" and not booking.get("fields", {}).get("replaced_by")
+        return {"kind": kind, "action": {**bounded, **_alarm(row, wakes=stands)}, "truncated": cut}
     if kind == "source":
         source_id = str(data.get("source_id") or data.get("query") or "").strip()
         if not source_id:

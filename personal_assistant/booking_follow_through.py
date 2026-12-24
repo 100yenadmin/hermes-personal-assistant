@@ -158,6 +158,11 @@ ARM = ("pass each entry of wakes to pulse. A reminder is set only when the answe
        "armed: true; pass on any delay it mentions, and with owner_asked_ignored say that it may be skipped. If pulse is missing or refuses, say that the reminder is not set.")
 
 
+OLD_EVENT = ("If the old booking is on the owner's calendar, name that event and ask before you change or remove it, unless they already said yes to that "
+             "calendar change; a yes to only the move or the cancellation isn't one. After a move, change that event with their yes and add no second one. "
+             "Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there.")
+
+
 def reminder_wake(reminder_id, due_at):
     """The pulse call that rings a booking reminder, or None if its time has passed."""
     due = dt.datetime.fromisoformat(due_at.replace("Z", "+00:00"))
@@ -285,10 +290,12 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         "loop_id": loop_id, "expense_id": expense_id,
         "replaced": replaces, "cancelled_reminders": cancelled_reminders,
         "next_step": (
-            "Create a private event on one of calendar_ids with these exact fields (no attendees, no notifications), read it back, then record it with action_upsert."
+            "If this booking, or the old one it replaces, is on their calendar and theirs alone to change, add nothing here. Otherwise, if the owner said yes to a calendar entry, or this is "
+            "a flight or hotel time of a trip and one of calendar_ids is their own private calendar, create one private event there with only title, times and place (no booking "
+            "reference, attendees or notifications), read it back, then record it with action_upsert. Otherwise say that it is not on their calendar yet and offer to add it."
             if allowed else
             "No calendar is set for writing here. If the owner said yes to a calendar entry and you have a calendar tool, put one private event on "
-            "their own calendar, never a shared or work one, with no attendees and no notifications; if this booking is already there, change that event. Read it back. "
+            "their own calendar, never a shared or work one, with no attendees and no notifications, and read it back; if this booking is already there, add nothing and ask before you change that event, unless they already said yes to that change. "
             "Otherwise say that it is not on their calendar yet and offer to add it, or the calendar file if you have no such tool. If they want the file, send it with a "
             "line MEDIA:<ics_path>; only where files can't be sent, such as a terminal, give the path instead. It holds the booking reference: "
             "never offer or send it in a group."
@@ -297,9 +304,9 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
     if item is None:
         result["next_step"] = ""
     if replaces is not None:
-        result["next_step"] = ("If the old booking is on their calendar, change or remove that event. " + result["next_step"]).strip()
+        result["next_step"] = (OLD_EVENT + " " + result["next_step"]).strip()
     if wakes:
-        result["next_step"] += " Nothing reminds the owner yet: " + ARM
+        result["next_step"] = ("Nothing reminds the owner yet: " + ARM + " " + result["next_step"]).strip()
     if tracked:
         result["next_step"] = (result["next_step"] + " The reply is now tracked and chased on the usual ladder.").strip()
     return result

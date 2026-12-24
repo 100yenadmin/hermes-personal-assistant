@@ -269,7 +269,7 @@ def test_calendar_scope_is_explicit_and_config_failure_is_safe(ledger, monkeypat
     assert result["calendar_write_allowed"] is allowed
     assert result["calendar_ids"] == (["primary"] if allowed else [])
     if allowed:
-        assert result["next_step"] == "Create a private event on one of calendar_ids with these exact fields (no attendees, no notifications), read it back, then record it with action_upsert."
+        assert result["next_step"].startswith("If this booking, or the old one it replaces, is on their calendar and theirs alone to change, add nothing here. Otherwise, if the owner said yes")
 
 
 def test_reminder_wakes_before_trip_starts(ledger):
@@ -604,3 +604,34 @@ def test_unlinked_waiting_row_comes_first_under_a_trip_filter(ledger):
     page = dispatch(ledger.root, {"operation": "next_action", "data": {"trip_id": TRIP}})
     assert page["candidates"][0]["action_id"] == "fixture-unlinked"
     assert "trip_filter" not in page["candidates"][1]
+
+
+@pytest.mark.parametrize("change,told", [
+    ({}, "pulse list"), ({"due_at": "2099-01-01T10:00:00"}, "no usable time"), ({"due_at": None}, "no usable time"),
+    ({"due_at": "2020-01-01T10:00:00+00:00"}, None), ({"status": "dismissed"}, None), ({"reminder_kind": "other"}, None)])
+def test_a_later_look_at_a_reminder_says_that_its_alarm_is_not_proven(tmp_path, change, told):
+    """Asked again, PA called reminders saved although no alarm was ever set: only the first answer had said so."""
+    ledger = Ledger(tmp_path)
+    fields = {"title": "Leave for dinner", "due_at": "2099-01-01T10:00:00Z", "reminder_kind": "booking", "booking_action_id": "b1", **change}
+    ledger.put("action", "b1:reminder:1", {k: v for k, v in fields.items() if k != "status" and v is not None},
+               action_type="commitment", status=change.get("status", "pending"))
+    read = lambda operation, **data: dispatch(tmp_path, {"operation": operation, "data": data})
+    views = [read("context", kind="action", action_id="b1:reminder:1")["action"], read("context", kind="action")["items"][0],
+             *read("next_action")["candidates"]]
+    assert len(views) == (2 if change.get("status") else 3)
+    for view in views:
+        assert (told in view["alarm"]) if told else "alarm" not in view
+    # The missing alarm can be set from the row itself, with the same request as right after the booking.
+    assert [w["trigger"]["at"] for w in views[0].get("wakes", [])] == (["2099-01-01T10:00:00Z"] if told == "pulse list" else [])
+    assert all("b1:reminder:1" in w["note"] and w["owner_asked"] is True for w in views[0].get("wakes", []))
+    assert not {"alarm", "wakes"} & set(ledger.get("action", "b1:reminder:1")["fields"])
+
+
+@pytest.mark.parametrize("booking,status,handed", [({}, "verified", 1), ({"replaced_by": "b2"}, "verified", 0), ({}, "cancelled", 0)])
+def test_a_booking_that_is_off_hands_out_no_alarm(tmp_path, booking, status, handed):
+    ledger = Ledger(tmp_path)
+    ledger.put("action", "b1", {"title": "Dinner", **booking}, action_type="commitment", status=status)
+    ledger.put("action", "b1:reminder:1", {"title": "Leave", "due_at": "2099-01-01T10:00:00Z", "reminder_kind": "booking", "booking_action_id": "b1"},
+               action_type="commitment", status="pending")
+    row = dispatch(tmp_path, {"operation": "context", "data": {"kind": "action", "action_id": "b1:reminder:1"}})["action"]
+    assert len(row.get("wakes", [])) == handed and "pulse list" in row["alarm"]
