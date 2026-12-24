@@ -21,7 +21,7 @@ PA asks before it changes an event on the owner's calendar, a reminder without a
 
 **Hermes v1.1.0 (#458).** Every change is now tested on Hermes v1.1.0 (`064c0c9d`) and on v1.0.8: the install with the security scan on, the desk hooks, and the whole test suite in that Hermes's own environment, where a skipped test counts as a failure. Two test chats on v1.1.0 went right (#459).
 
-**In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8, the guided setup, five flight and weather alerts, and a booking reminder whose alarm had been forgotten all worked: PA set the missing alarm, it rang once, and the one for the old time stayed silent (#466).
+**In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8, the guided setup up to the first trip offer, all five flight and weather alert tests, and a booking reminder whose alarm had been forgotten all worked with made-up data: PA set the missing alarm, it rang once, and the one for the old time stayed silent (#466).
 
 **Tests (repository only; #457).** The scorers of the made-up tests no longer misjudge two wordings. Two rules that were often wrong are gone; a reader checks those cases.
 
@@ -31,13 +31,13 @@ PA asks before it changes an event on the owner's calendar, a reminder without a
 - PA can't see by itself whether a booking reminder rings. It has to look at `pulse list`, which shows only the wakes of the current chat, so an alarm from another chat, or one that was set by hand with an older version, can be set a second time.
 - A flight moved by 18 hours or more to another day is still saved as a second flight, and the old one stays on, with its leave time, until it is recorded as cancelled. A trip that already holds a moved flight twice keeps both.
 - An entry for two flights that has a time, at the same start as the flight's own entry, is still marked together with it.
-- **Going back to 0.37 or 0.38** works with the same data, but the gateway has to be restarted right after it, or trip calls fail. Saving or cancelling a moved flight there can store it twice. 0.37 also doesn't know saved cancellations, and importing the calendar again there can remove them.
+- **Going back to 0.37 or 0.38** works with the same data, but the gateway has to be restarted right after it, or trip calls can fail. Saving a moved flight there again can store it twice, and cancelling it there can leave one copy on, with its leave time. 0.37 also doesn't know saved cancellations, and importing the calendar again there can remove them.
 - The desk's "will it ring" check needs a HeartBeat that can answer it. HeartBeat v0.7.0 and older can't, and rows with a reminder then say `unchecked`.
 - The calendar rule is an instruction to the assistant. No code watches the calendar tool.
 - The same booking recorded twice gives two alarms.
 - The limits of 0.38 still hold: HeartBeat's quiet hours, `/new`, no lock behind the yes for mail and invitations, and reminders after a time zone switch (#433).
 - Six Hermes modules that PA imports aren't on Hermes's public list. `hermes plugins validate` warns about them (#460).
-- Not proven: a real airline mail, a real Telegram chat on this version, and the desk hooks in a running gateway.
+- Not proven: a real airline mail, and, on this version, a real Telegram chat and the desk hooks in a running gateway.
 
 Python files change, so the gateway needs a restart.
 
