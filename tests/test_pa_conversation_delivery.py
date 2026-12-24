@@ -38,7 +38,7 @@ def discover_hermes_host() -> HermesHost | None:
         if not (source / "gateway" / "hooks.py").is_file():
             raise RuntimeError(f"configured Hermes host root is not a source checkout: {source}")
         raw_python = os.environ.get("HERMES_TEST_HERMES_PYTHON")
-        python = Path(raw_python).expanduser().resolve() if raw_python else Path(sys.executable).resolve()
+        python = Path(raw_python).expanduser().absolute() if raw_python else Path(sys.executable)  # Resolving a virtual environment's link loses its packages.
         if not python.is_file():
             raise RuntimeError(f"configured Hermes host Python is unavailable: {python}")
         return HermesHost(source, python)
@@ -49,7 +49,7 @@ def discover_hermes_host() -> HermesHost | None:
     source = Path(hermes_cli.__file__).resolve().parents[1]
     if not (source / "gateway" / "hooks.py").is_file():
         return None
-    return HermesHost(source, Path(sys.executable).resolve())
+    return HermesHost(source, Path(sys.executable))
 
 
 HERMES_HOST = discover_hermes_host()

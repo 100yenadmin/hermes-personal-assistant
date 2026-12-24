@@ -60,7 +60,8 @@ def test_due_matches_cron_and_preserves_databases(profile, linked, monkeypatch):
     if linked:
         native = pytest.importorskip("hermes_cli.kanban_db_connect")
         with native.connect_closing(board) as conn:
-            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+            mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            assert mode in {"wal", "delete"}  # Hermes avoids WAL with an older SQLite.
             conn.execute("INSERT INTO tasks (id, title, status, created_at) VALUES (?, ?, ?, ?)",
                          ("fixture-task", "Synthetic linked commitment", "done", 0))
             conn.commit()
@@ -114,7 +115,7 @@ def test_due_matches_cron_and_preserves_databases(profile, linked, monkeypatch):
     added = paths - original_paths
     assert added <= {db.with_name(db.name + suffix) for db in databases for suffix in ("-wal", "-shm")}
     assert all(path.stat().st_size == 0 for path in added if path.name.endswith("-wal"))
-    if linked:
+    if linked and mode == "wal":
         assert {board.with_suffix(".db-wal"), board.with_suffix(".db-shm")} <= added
     assert {db: db.read_bytes() for db in databases} == original_bytes
     assert read_only.list("action") == before_actions
