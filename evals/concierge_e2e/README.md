@@ -29,6 +29,11 @@ owner-memory note and that the agent's replies honour the corrected preference a
 Claim class: `local_e2e_proof` (loopback Bot API; not real Telegram or providers).
 P2 proves no provider actions, live profile behavior, CI or customer readiness.
 
+P4 (`test_reminder.py`) is the scripted alarm proof: a booking reminder is moved and its new alarm forgotten. A later
+look finds only the old one in the real `pulse list`, sets the missing one with PA's request, and HeartBeat rings it once,
+while the old one stays silent. It takes about three and a half minutes. Run on 25 December 2026 with HeartBeat 2.0 v0.7.0
+on Hermes v1.1.0 and v1.0.8, as were P1 and P3; their environments need Hermes's `telegram` extra and `dev` group.
+
 P3 is the scripted watcher proof in `test_watch.py`, pinned to Hermes v0.23.1
 and HeartBeat 2.0 v0.4.16. It runs the real HB2
 scheduled command probe against the gateway's copy of PA, using its exact
