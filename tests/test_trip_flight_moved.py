@@ -123,6 +123,7 @@ def test_a_weaker_source_cannot_move_it_but_says_so(tmp_path):
     assert [(item["kept_departure"], item["reported_departure"], item["kept_source"], item["reported_source"]) for item in seen["not_applied"]] == [
         ("2026-11-09T22:00:00+00:00", "2026-11-10T01:00:00+00:00", "user", "inbox")]
     assert "both times" in seen["tell_owner"]
+    assert seen["segments"][0]["status"] == "scheduled"
     told = tw.dispatch(Ledger(tmp_path), {"action": "record_facts", "trip_id": "trip", "source": "inbox", "segments": [day(10, "10:00", "11:35")]})
     assert "both times" in told["tell_owner"]
     same = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "07:05", "08:40")], "inbox")
