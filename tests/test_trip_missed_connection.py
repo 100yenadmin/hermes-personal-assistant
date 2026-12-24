@@ -76,10 +76,15 @@ def test_only_a_leg_that_cannot_come_later_is_put_first():
     # A day trip: out in the morning, a train in between, home from another city in the evening.
     assert order(leg("5", "FRA", "SIN", "10T06:00:00", "10T07:00:00"), leg("6", "LHR", "FRA", "10T18:00:00", "10T19:40:00"))[0] == "5"
     assert order(leg("5", "FRA", "SIN", "10T06:00:00", "10T19:00:00"), leg("6", "SIN", "FRA", "10T18:00:00", "10T23:00:00")) == ["5"]
+    # Someone else's flight at the same time.
+    assert order(leg("5", "FRA", "SIN", "10T06:00:00", "10T19:00:00"), leg("6", "LHR", "SYD", "10T18:00:00", "11T18:00:00"))[0] == "5"
 
 
 def test_a_journey_put_in_order_is_seen_once_while_it_runs():
     late = leg("1", "LHR", "FRA", "10T15:00:00", "10T16:40:00", status="scheduled")
     segments = [{**ONWARD, "status": "scheduled"}, late, {**LAST, "status": "scheduled"}]
+    called_off = leg("7", "FRA", "LHR", "10T14:00:00", "10T15:40:00", status="cancelled")  # Between the two by time, but part of neither.
     running = list(trip_math._in_progress_journeys(segments, tf._time("2026-11-10T15:30:00+00:00")))
     assert [[s["number"] for s in journey] for journey in running] == [["1", "2", "3"]]
+    running = list(trip_math._in_progress_journeys([*segments[:2], called_off], tf._time("2026-11-10T15:30:00+00:00")))
+    assert [[s["number"] for s in journey] for journey in running] == [["1", "2"]]
