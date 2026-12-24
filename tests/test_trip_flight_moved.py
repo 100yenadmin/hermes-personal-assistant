@@ -141,7 +141,7 @@ def test_a_late_cancellation_of_the_old_time_does_not_cancel_the_new_flight(tmp_
     put(tmp_path, day(10, "19:00", "20:35"), at=T1)
     mail = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "14:00", "15:35", status="cancelled")], "inbox", observed_at=T2)
     assert [(item["scheduled_departure"], item["status"]) for item in mail["segments"]] == [("2026-11-10T10:00:00+00:00", "scheduled")]
-    assert mail["not_applied"][0]["reported_status"] == "cancelled" and "reported status" in mail["tell_owner"]
+    assert (mail["not_applied"][0]["reason"], mail["not_applied"][0]["reported_status"]) == ("old_time", "cancelled")
     same = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "19:00", "20:35", status="cancelled")], "inbox", observed_at=T2)
     assert same["segments"][0]["status"] == "cancelled"  # News about this very flight counts.
 
@@ -197,6 +197,67 @@ def test_two_moves_in_one_report_change_two_flights(tmp_path):
     tf.record_facts(root, "one", [day(10, "19:00", "20:35")], "user", observed_at=T0)
     new = tf.record_facts(root, "one", [day(10, "21:00", "22:35"), day(11, "08:00", "09:35")], "user", observed_at=T1)["segments"]
     assert times(new) == ["2026-11-10T12:00:00+00:00", "2026-11-10T23:00:00+00:00"]  # One moved, one is new.
+
+
+OLD, NEW = day(10, "12:00", "13:35"), day(10, "15:00", "16:35")
+OFF = {**OLD, "status": "cancelled"}
+
+
+def report(root, rows, at=T1, source="inbox"):
+    result = tf.record_facts(Ledger(root), "trip", rows, source, observed_at=at)
+    return result, [(row["scheduled_departure"][11:16], row["status"]) for row in result["segments"]]
+
+
+@pytest.mark.parametrize("rows", [[OFF, NEW], [NEW, OFF]])
+@pytest.mark.parametrize("known", ["nothing", "old", "moved"])
+def test_a_mail_that_cancels_the_old_time_and_gives_the_new_one_is_a_move(tmp_path, rows, known):
+    if known != "nothing":
+        put(tmp_path, OLD, source="inbox")
+    if known == "moved":
+        put(tmp_path, NEW, at=T1, source="inbox")
+    result, flights = report(tmp_path, rows, at=T2)
+    assert flights == [("06:00", "scheduled")] and "not_applied" not in result
+    assert report(tmp_path, [OFF], at="2026-11-04T00:00:00+00:00")[1] == [("06:00", "scheduled")]
+
+
+@pytest.mark.parametrize("rows", [[OFF, NEW], [NEW, OFF]])
+def test_the_same_mail_does_not_move_a_time_from_the_owner_but_says_so(tmp_path, rows):
+    put(tmp_path, OLD)
+    result, flights = report(tmp_path, rows)
+    assert flights == [("03:00", "scheduled")]
+    assert [(row["reason"], row["reported_departure"][11:16]) for row in result["not_applied"]] == [("stronger_source", "06:00")]
+
+
+@pytest.mark.parametrize("source", ["inbox", "user"])
+def test_a_cancellation_of_the_old_time_is_told_and_can_be_made_to_count(tmp_path, source):
+    put(tmp_path, OLD, source=source)
+    put(tmp_path, NEW, at=T1, source=source)
+    result, flights = report(tmp_path, [OFF], at=T2, source=source)
+    assert flights == [("06:00", "scheduled")] and result["not_applied"][0]["reason"] == "old_time"
+    assert "record that with its current time" in result["tell_owner"] and "stronger source" not in result["tell_owner"]
+    result, flights = report(tmp_path, [{**NEW, "status": "cancelled"}], at="2026-11-04T00:00:00+00:00", source=source)
+    assert flights == [("06:00", "cancelled")] and "not_applied" not in result
+    assert "not_applied" not in report(tmp_path, [OFF], at="2026-11-05T00:00:00+00:00", source=source)[0]  # Nothing new then.
+
+
+def test_every_earlier_time_is_remembered_and_stays_inside(tmp_path):
+    for at, start in ((T0, "10:00"), (T1, "13:00"), (T2, "16:00")):
+        put(tmp_path, day(10, start, "18:00"), at=at, source="inbox")
+    result, flights = report(tmp_path, [day(10, "10:00", "11:35", status="cancelled")], at="2026-11-04T00:00:00+00:00")
+    assert flights == [("07:00", "scheduled")]
+    assert not any("moved_from" in row for row in result["segments"] + tf.facts(Ledger(tmp_path), "trip")["segments"])
+
+
+def test_both_days_cancelled_and_kept_as_saved(tmp_path):
+    root = Ledger(tmp_path)
+    tf.record_facts(root, "trip", [day(10, "19:00", "20:35"), day(11, "10:00", "11:35")], "inbox", observed_at=T0)
+    assert report(tmp_path, [day(10, "19:00", "20:35", status="cancelled"), day(11, "10:00", "11:35")])[1] == [("10:00", "cancelled"), ("01:00", "scheduled")]
+
+
+def test_an_unchanged_flight_named_after_a_new_one_stays_unchanged(tmp_path):
+    first = put(tmp_path, day(10, "19:00", "20:35"), source="inbox")[0]
+    result, flights = report(tmp_path, [day(11, "08:00", "09:35"), day(10, "19:00", "20:35")])
+    assert flights == [("10:00", "scheduled"), ("23:00", "scheduled")] and result["segments"][0]["segment_id"] == first["segment_id"]
 
 
 def test_a_row_repeated_in_one_report_is_one_flight(tmp_path):
