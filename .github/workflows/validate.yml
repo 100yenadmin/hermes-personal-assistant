@@ -212,10 +212,19 @@ jobs:
           test -f "$HERMES_HOME/plugins/personal-assistant/plugin.yaml"
 
   install-scan-v1:
-    name: install-scan (Hermes v1.0.8)
+    name: install-scan (Hermes ${{ matrix.hermes }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - hermes: v1.0.8
+            sha: a6a705983d77be85fa50121eb5f7768f4f6c321d
+          - hermes: v1.1.0
+            sha: 064c0c9df2d1df27a813b5978bcd11fd757dcb2d
     env:
-      HERMES_SHA: a6a705983d77be85fa50121eb5f7768f4f6c321d
+      HERMES_TAG: ${{ matrix.hermes }}
+      HERMES_SHA: ${{ matrix.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -228,8 +237,8 @@ jobs:
           git init -q "$RUNNER_TEMP/hermes-agent"
           git -C "$RUNNER_TEMP/hermes-agent" remote add origin https://github.com/NousResearch/hermes-agent.git
           # An unstamped checkout derives the Hermes release version from its Git tag.
-          git -C "$RUNNER_TEMP/hermes-agent" fetch --depth=1 origin "refs/tags/v1.0.8:refs/tags/v1.0.8"
-          test "$(git -C "$RUNNER_TEMP/hermes-agent" rev-parse --verify "refs/tags/v1.0.8^{commit}")" = "$HERMES_SHA"
+          git -C "$RUNNER_TEMP/hermes-agent" fetch --depth=1 origin "refs/tags/$HERMES_TAG:refs/tags/$HERMES_TAG"
+          test "$(git -C "$RUNNER_TEMP/hermes-agent" rev-parse --verify "refs/tags/$HERMES_TAG^{commit}")" = "$HERMES_SHA"
           git -C "$RUNNER_TEMP/hermes-agent" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/hermes-agent" rev-parse HEAD)" = "$HERMES_SHA"
       # Use the editable lockfile install with the same extra as the deployed runtime.
@@ -280,6 +289,13 @@ jobs:
           cp -R "$RUNNER_TEMP/scan-user/.hermes/plugins/personal-assistant" "$HERMES_HOME/plugins/"
           # -P keeps this checkout off the import path, so Hermes loads the installed plugin.
           "$RUNNER_TEMP/hermes-v1-venv/bin/python" -P tools/check_hermes_hooks.py
+      # package-tests has no Hermes, so tests that need one are skipped there. Here nothing of it is stubbed.
+      - name: Run the whole test suite in this Hermes's Python
+        run: |
+          uv pip install --python "$RUNNER_TEMP/hermes-v1-venv/bin/python" -r requirements.txt pytest pyyaml
+          export HOME="$RUNNER_TEMP/suite-user" HERMES_HOME="$RUNNER_TEMP/suite-user/.hermes"
+          mkdir -p "$HERMES_HOME"
+          "$RUNNER_TEMP/hermes-v1-venv/bin/python" -m pytest tests -q -rs
 
   validate:
     name: validate
