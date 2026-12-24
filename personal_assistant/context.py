@@ -403,8 +403,8 @@ def _texts(value, path=""):
 
 def _search(ledger, query, limit, offset):
     """Records with any of the words, the ones with the most of them first."""
-    words = list(dict.fromkeys(re.findall(r"\w+", query.casefold())))
-    words = [word for word in words if len(word) > 2 or word.isdigit()] or words
+    words = [word for word in dict.fromkeys(part.strip(".,;:!?\"'()") for part in query.casefold().split()) if word]
+    words = [word for word in words if len(word) > 2] or words
     hits = []
 
     def add(summary, fields):
