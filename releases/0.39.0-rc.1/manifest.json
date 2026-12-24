@@ -7,7 +7,7 @@
   "status": "release-selection",
   "published": false,
   "source_commit": "resolved at build from the exact release PR main merge commit",
-  "reviewed_implementation_commit": "043997c9a360d6980918199a157f98c83e93f40c",
+  "reviewed_implementation_commit": "2852c89b012789fa37ee114df4dff35f3b1a2813",
   "source_identity_location": "external manifest source_sha and packaged .travel-agent-skills-release.json source_commit",
   "artifact": {
     "name": "travel-agent-skills-0.39.0-rc.1.tgz",
