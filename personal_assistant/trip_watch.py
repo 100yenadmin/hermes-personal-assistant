@@ -339,7 +339,7 @@ def disruption(ledger, trip_id, at=None):
             reason, detail = "delayed", {"delay_minutes": max(0, delay) if delay is not None else None}
         elif shift >= 2700:
             reason, detail = "rescheduled", {"shift_minutes": shift / 60}
-        elif onward and _misses(segment, onward):  # Also after a new plan, which takes the new times as given.
+        elif onward and onward["status"] not in {"departed", "landed"} and _misses(segment, onward):  # Also after a new plan, which takes the new times as given.
             reason, detail = "missed_connection", {}
         else:
             continue

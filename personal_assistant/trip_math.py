@@ -16,12 +16,11 @@ def _time(value):
 def in_plan_order(segments, planned, departs=None):
     """Flights by departure, but those of a saved plan (`planned`: its ids, in order) keep their order when an airline moves one past the next.
 
-    A flight that replaces a cancelled one of the plan stands beside it. If the live flights connect in the order of their times, that order is right."""
+    A flight that replaces a cancelled one of the plan stands beside it, also when it is in the plan itself. If the live flights connect in the order of their times, that order is right."""
     ordered, rank = sorted(segments, key=departs or (lambda s: _time(s["scheduled_departure"]))), {}
     for segment in ordered:
         if segment.get("segment_id") in planned:
             rank[segment["segment_id"]] = planned.index(segment["segment_id"])
-            continue
         for old in ordered:
             if planned and old.get("segment_id") in planned and old.get("status") == "cancelled" and replaces(segment, old):
                 later = _time(segment["scheduled_departure"]) > _time(old["scheduled_departure"])

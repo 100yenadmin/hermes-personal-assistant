@@ -153,14 +153,38 @@ def test_a_cancelled_first_leg_without_a_replacement_is_a_missed_connection(tmp_
     assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
 
 
-@pytest.mark.parametrize("landing,missed", [("20T11:40:00", False), ("20T15:00:00", True)])
+@pytest.mark.parametrize("landing,missed", [("20T11:40:00", False), ("20T22:00:00", True)])
 def test_a_cancelled_leg_on_the_way_home_outside_the_plan(tmp_path, landing, missed):
     home = leg("4", "SIN", "FRA", "20T01:00:00", "20T10:00:00"), leg("5", "FRA", "LHR", "20T12:00:00", "20T13:40:00")
     put(tmp_path, FIRST, ONWARD, *home)
     plan(tmp_path)
     late = landing > "20T12"
-    put(tmp_path, {**home[0], "status": "cancelled"}, leg("9", "SIN", "FRA", "20T06:00:00" if late else "20T02:40:00", landing), at=T1)
+    put(tmp_path, {**home[0], "status": "cancelled"}, leg("9", "SIN", "FRA", "20T13:00:00" if late else "20T02:40:00", landing), at=T1)
     assert any(item.get("connection_at_risk") for item in tw.disruption(Ledger(tmp_path), "trip", at=AT)["changed_legs"]) is missed
+
+
+def test_a_replacement_planned_before_the_old_flight_is_marked_cancelled(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, {**LATE, "number": "8"}, at=T1)
+    plan(tmp_path)
+    put(tmp_path, {**FIRST, "status": "cancelled"}, at="2026-11-03T00:00:00+00:00")
+    result = {item["segment_id"].split(":")[0]: item.get("connection_at_risk", False) for item in tw.disruption(Ledger(tmp_path), "trip", at=AT)["changed_legs"]}
+    assert result == {"ZZ1": False, "ZZ8": True}
+    after = plan(tmp_path)
+    assert after["leave_by"]["at"] == "2026-11-10T11:00:00+00:00"
+    assert [row[0].split(":")[0] for row in after["inputs"]["facts_signature"]] == ["ZZ1", "ZZ8", "ZZ2", "ZZ3"]
+
+
+def test_an_onward_flight_that_has_left_is_not_called_missed_over_a_few_minutes(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    few = {**FIRST, "status": "landed", "estimated_arrival": "2026-11-10T13:05:00+00:00", "scheduled_arrival": "2026-11-10T12:50:00+00:00"}
+    put(tmp_path, few, at=T1)
+    plan(tmp_path)
+    assert list(changed(tmp_path)) == ["LHR"]
+    put(tmp_path, {**ONWARD, "status": "departed"}, at="2026-11-03T00:00:00+00:00")
+    assert not changed(tmp_path)  # The owner may well be on it.
 
 
 def test_the_warning_ends_when_the_missed_flight_is_recorded_as_cancelled(tmp_path):
