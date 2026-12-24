@@ -451,11 +451,10 @@ def test_action_schema_is_shared():
 
 @pytest.mark.parametrize("mode,value", [("platform", "curator"), ("task", "synthetic"),
     *[("source", source) for source in ("kanban", "tool", "oneshot", "batch", "webhook", "cron", "curator")],
-    ("attended_set", "kanban")])
+    ("context", "kanban")])
 def test_unattended_turns_preserve_offer_and_fresh_check(tmp_path, monkeypatch, mode, value, setup_files):
     monkeypatch.delenv("HERMES_KANBAN_TASK", raising=False)
     monkeypatch.delenv("HERMES_SESSION_SOURCE", raising=False)
-    monkeypatch.setitem(sys.modules, "agent.session_source", None)
     monkeypatch.setitem(sys.modules, "gateway.session_context", None)
     kwargs = {"platform": "cli", "user_message": "Work task", "is_first_turn": True, "session_id": "new"}
     if mode == "platform":
@@ -463,11 +462,6 @@ def test_unattended_turns_preserve_offer_and_fresh_check(tmp_path, monkeypatch, 
     elif mode == "task":
         monkeypatch.setenv("HERMES_KANBAN_TASK", value)
     else:
-        if mode == "attended_set":
-            module = ModuleType("agent.session_source")
-            module.ATTENDED_SOURCES = {"cli"}
-            module.session_source_for = lambda platform: value
-            monkeypatch.setitem(sys.modules, "agent.session_source", module)
         context = ModuleType("gateway.session_context")
         context.get_session_env = lambda name, default="": value if name == "HERMES_SESSION_SOURCE" else default
         monkeypatch.setitem(sys.modules, "gateway.session_context", context)
@@ -486,7 +480,6 @@ def test_unattended_turns_preserve_offer_and_fresh_check(tmp_path, monkeypatch, 
 
 @pytest.mark.parametrize("session_context", [False, True])
 def test_single_query_turns_are_unattended(tmp_path, monkeypatch, session_context):
-    monkeypatch.setitem(sys.modules, "agent.session_source", None)
     monkeypatch.setitem(sys.modules, "gateway.session_context", None)
     monkeypatch.setenv("HERMES_SESSION_SOURCE", "tui")
     if session_context:
@@ -501,22 +494,17 @@ def test_single_query_turns_are_unattended(tmp_path, monkeypatch, session_contex
         constructor.assert_not_called()
 
 
-def test_host_session_source_resolver_receives_platform(tmp_path, monkeypatch):
-    monkeypatch.delenv("HERMES_KANBAN_TASK", raising=False)
-    monkeypatch.delenv("HERMES_SESSION_SOURCE", raising=False)
-    monkeypatch.delenv("HERMES_SINGLE_QUERY_SESSION", raising=False)
+def test_the_session_source_wins_over_the_platform(tmp_path, monkeypatch):
+    for name in ("HERMES_KANBAN_TASK", "HERMES_SINGLE_QUERY_SESSION"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setitem(sys.modules, "gateway.session_context", None)
-    module = ModuleType("agent.session_source")
-    module.ATTENDED_SOURCES = {"cli"}
-    with patch.object(module, "session_source_for", create=True, return_value="oneshot") as resolver:
-        monkeypatch.setitem(sys.modules, "agent.session_source", module)
-        hook = make_pre_llm_call(tmp_path, lambda k, d: d)
-        with patch("personal_assistant.onboarding_hook.Ledger") as constructor:
-            assert hook(platform="cli", user_message="Synthetic task", is_first_turn=True) is None
-            resolver.assert_called_once_with("cli")
-            constructor.assert_not_called()
-        resolver.return_value = "cli"
-        assert hook(platform="cli", user_message="Hello", is_first_turn=True)
+    hook = make_pre_llm_call(tmp_path, lambda k, d: d)
+    monkeypatch.setenv("HERMES_SESSION_SOURCE", "oneshot")
+    with patch("personal_assistant.onboarding_hook.Ledger") as constructor:
+        assert hook(platform="cli", user_message="Synthetic task", is_first_turn=True) is None
+        constructor.assert_not_called()
+    monkeypatch.setenv("HERMES_SESSION_SOURCE", "cli")
+    assert hook(platform="cli", user_message="Hello", is_first_turn=True)
 
 
 @pytest.mark.parametrize("platform", ["telegram", "discord", "mattermost"])
@@ -524,10 +512,6 @@ def test_messaging_turns_without_session_source_are_human(tmp_path, monkeypatch,
     # Gateways bind no HERMES_SESSION_SOURCE; Hermes resolves the platform name, which is not a UI source.
     for name in ("HERMES_KANBAN_TASK", "HERMES_SESSION_SOURCE", "HERMES_SINGLE_QUERY_SESSION"):
         monkeypatch.delenv(name, raising=False)
-    module = ModuleType("agent.session_source")
-    module.ATTENDED_SOURCES = {"tui", "desktop", "cli", "acp"}
-    module.session_source_for = lambda value: value or "cli"
-    monkeypatch.setitem(sys.modules, "agent.session_source", module)
     monkeypatch.setitem(sys.modules, "gateway.session_context", None)
     ledger = Ledger(tmp_path)
     hook = make_pre_llm_call(tmp_path, lambda k, d: d)

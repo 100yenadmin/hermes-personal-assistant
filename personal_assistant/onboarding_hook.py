@@ -85,12 +85,7 @@ def _unattended(platform=None):
         return True
     # Messaging gateways bind no session source, so only a known machine source is unattended;
     # ATTENDED_SOURCES lists local UIs only and would exclude every Telegram/Discord turn.
-    try:
-        from agent.session_source import session_source_for
-        resolved = session_source_for(platform)
-    except ImportError:
-        resolved = source or platform or "cli"
-    return resolved in UNATTENDED_SOURCES
+    return (source or platform or "cli") in UNATTENDED_SOURCES
 
 
 def make_pre_llm_call(root, get_config, *, chief_of_staff=False):
