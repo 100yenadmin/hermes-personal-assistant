@@ -291,13 +291,9 @@ def _misses(first, onward, minutes=0):
         onward.get("estimated_departure") or onward["scheduled_departure"]) + dt.timedelta(minutes=minutes)
 
 
-def _allowance(onward):
-    """A flight that has left may have left late with the owner on it. With its real departure time known there is nothing to allow for."""
-    return 45 if onward["status"] in {"departed", "landed"} and not onward.get("estimated_departure") else 0
-
-
 def _missed(first, onward):
-    return _misses(first, onward, _allowance(onward))
+    """A flight that has left may have left late with the owner on it. With its real departure time known there is nothing to allow for."""
+    return _misses(first, onward, 45 if onward["status"] in {"departed", "landed"} and not onward.get("estimated_departure") else 0)
 
 
 def disruption(ledger, trip_id, at=None):
@@ -367,7 +363,7 @@ def disruption(ledger, trip_id, at=None):
             and _time(onward["scheduled_departure"]) - _time(arrival) <= dt.timedelta(hours=24)
             and not any(trip_math.replaces(s, segment) and not _misses(s, onward) for s in segments)
             or reason in {"delayed", "rescheduled", "missed_connection"} and _time(segment.get("estimated_arrival") or arrival)
-            >= _time(onward.get("estimated_departure") or onward["scheduled_departure"]) + dt.timedelta(minutes=_allowance(onward))))
+            >= _time(onward.get("estimated_departure") or onward["scheduled_departure"])))
         window_end = next_departure
         if connection_at_risk:
             detail.update(connection_at_risk=True, missed_flight={k: onward[k] for k in ("segment_id", "origin", "destination", "scheduled_departure")})

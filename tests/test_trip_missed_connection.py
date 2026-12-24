@@ -312,23 +312,23 @@ def test_the_warning_is_still_there_the_next_morning_but_not_for_good(tmp_path):
     assert told("2026-11-11T07:00:00+00:00") == ["LHR"] and told("2026-11-11T17:00:00+00:00") == []
 
 
-def test_a_moved_leg_gets_the_same_allowance_as_a_late_one(tmp_path):
-    put(tmp_path, FIRST, ONWARD, LAST)
-    plan(tmp_path)
-    gone = {**ONWARD, "status": "departed"}
-    for arrival, missed in (("10T13:35:00", None), ("10T13:50:00", True)):
-        put(tmp_path, leg("1", "LHR", "FRA", "10T11:55:00", arrival), gone, at="2026-11-10T13:20:00+00:00")
-        assert changed(tmp_path)["LHR"].get("connection_at_risk") is missed
-
-
 @pytest.mark.parametrize("first", [{**FIRST, "estimated_arrival": "2026-11-10T13:30:00+00:00"}, leg("1", "LHR", "FRA", "10T11:50:00", "10T13:30:00")])
-def test_a_missed_flight_whose_real_departure_is_known_stays_missed(tmp_path, first):
+def test_a_flight_that_left_without_the_owner_stays_missed(tmp_path, first):
     put(tmp_path, FIRST, ONWARD, LAST)
     plan(tmp_path)
     put(tmp_path, first, at=T1)
-    assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
+    for left in ({}, {"estimated_departure": "2026-11-10T13:05:00+00:00"}):
+        put(tmp_path, {**ONWARD, "status": "departed", **left}, at="2026-11-03T00:00:00+00:00")
+        assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
+
+
+def test_after_a_new_plan_only_an_unknown_departure_gets_the_allowance(tmp_path):
+    put(tmp_path, leg("1", "LHR", "FRA", "10T11:50:00", "10T13:30:00"), ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, {**ONWARD, "status": "departed"}, at=T1)
+    assert changed(tmp_path) == {}
     put(tmp_path, {**ONWARD, "status": "departed", "estimated_departure": "2026-11-10T13:05:00+00:00"}, at="2026-11-03T00:00:00+00:00")
-    assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
+    assert changed(tmp_path)["LHR"]["reason"] == "missed_connection"
 
 
 def test_a_plan_made_in_the_air_keeps_the_onward_flight_that_would_have_landed_first(tmp_path):
