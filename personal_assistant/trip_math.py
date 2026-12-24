@@ -19,6 +19,11 @@ def _next_journey(all_segments, current):
     A flight back to the journey's origin, or one more than 24 h later, starts a later journey."""
     ordered = sorted(all_segments, key=lambda s: _time(s["scheduled_departure"]))
     upcoming = [s for s in ordered if _time(s["scheduled_departure"]) >= current] or ordered
+    # A leg moved past its onward flight still comes first. One that leaves after that flight has landed is another trip, such as the way home.
+    feeder = next((s for s in upcoming[1:] if s["destination"] == upcoming[0]["origin"] and s["origin"] != upcoming[0]["destination"]
+                   and s.get("status") != "cancelled" and _time(s["scheduled_departure"]) < _time(upcoming[0]["scheduled_arrival"])), None)
+    if feeder:
+        upcoming = [feeder, *(s for s in upcoming if s is not feeder)]
     journey = upcoming[:1]
     for s in upcoming[1:]:
         if (_time(s["scheduled_departure"]) - _time(journey[-1]["scheduled_arrival"]) > dt.timedelta(hours=24)
@@ -42,7 +47,7 @@ def _in_progress_journeys(segments, current, *, first_watched=None):
     while remaining:
         scheduled_start = _time(remaining[0]["scheduled_departure"])
         journey = _next_journey(remaining, scheduled_start)
-        remaining = remaining[len(journey):]
+        remaining = [s for s in remaining if s not in journey]
         # Keep the cutoff from the full itinerary, even for a watch that began during a layover.
         if remaining and current >= _time(remaining[0]["scheduled_departure"]):
             continue

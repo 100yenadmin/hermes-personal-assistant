@@ -306,6 +306,9 @@ def disruption(ledger, trip_id, at=None):
     baseline = {entry[0]: times for entry, times in zip(signature or [], schedule or [])
                 if isinstance(entry, list) and len(entry) == 4 and isinstance(times, list) and len(times) == 2}
     baseline_routes = {entry[0]: entry[2:] for entry in signature if isinstance(entry, list) and len(entry) == 4}
+    # In the planned order, so that a leg moved past its onward flight still finds it.
+    segments.sort(key=lambda s: _time(baseline[s["segment_id"]][0]) if baseline_routes.get(s["segment_id"]) == [s["origin"], s["destination"]]
+                  and s["segment_id"] in baseline else _time(s["scheduled_departure"]))
     for index, segment in enumerate(segments):
         departure = _time(segment["scheduled_departure"])
         if (segment["status"] == "landed"
