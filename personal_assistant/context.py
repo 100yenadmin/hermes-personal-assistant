@@ -394,7 +394,8 @@ def _texts(value, path=""):
         yield path, value
     elif isinstance(value, dict):
         for key, item in value.items():
-            yield from _texts(item, str(key))
+            if not str(key).endswith(("_digest", "_ref", "_revision", "_action_id")):
+                yield from _texts(item, str(key))
     elif isinstance(value, list):
         for item in value:
             yield from _texts(item, path)
@@ -427,7 +428,10 @@ def _search(ledger, query, limit, offset):
             if fields.get("state") == "active":
                 add({"record": "profile", "identity": row["action_id"], "kind": row["action_type"]}, fields)
         elif row["action_type"] not in EVIDENCE_TYPES | _INTERNAL_TYPES | {"expense"}:
-            add({"record": "action", **{key: value for key, value in _action_summary(row).items() if value is not None}}, fields)
+            summary = {key: value for key, value in _action_summary(row).items() if value is not None}
+            if "title" not in summary and isinstance(fields.get("material_summary"), dict):  # A booking says there what it is.
+                summary["details"] = _bounded(fields["material_summary"])[0]
+            add({"record": "action", **summary}, {"action_id": row["action_id"], **fields})
     hits.sort(key=lambda hit: -hit[0])
     result = {"kind": "search", "query": query, **_page([item for _, item in hits], limit, offset)}
     if not hits:

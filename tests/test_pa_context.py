@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 import sqlite3
 import sys
 import tempfile
@@ -43,7 +44,9 @@ class ContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             ledger = Ledger(root)
             import_trip(ledger, "trip-1", ICS)
-            ledger.put("action", "b1", {"booked_item": {"title": "Dinner at Casa Lume"}, "reference": "TB-1"}, action_type="transaction", status="confirmed")
+            with ledger.connect() as conn:  # Transactions have their own way in; the search only reads the stored row.
+                conn.execute("insert into actions values(?,?,?,?,?,?,?,?)", ("b1", None, "transaction", "Tablely", "reconciled", json.dumps({
+                    "material_summary": {"venue": "Dinner at Casa Lume", "reference": "TB-1"}, "summary_digest": "feed1e"}), "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"))
             ledger.put("action", "b2", {"title": "Dinner with Dana"}, action_type="commitment", status="pending")
             ledger.put("action", "pa:trip-facts:x", {"note": "dinner"}, action_type="trip_facts", status="active")
             ledger.put("action", "pa:expense:x", {"title": "dinner"}, action_type="expense", status="recorded")
@@ -55,8 +58,9 @@ class ContextTests(unittest.TestCase):
             first = result["items"][0]  # The record with the most of the words.
             self.assertEqual((first["record"], first["identity"], first["kind"]), ("profile", wish["action_id"], "preference"))
             self.assertEqual({item.get("action_id") for item in result["items"][1:]}, {"b1", "b2"})
-            self.assertIn("title: Dinner at Casa Lume", [text for item in result["items"] for text in item["found"]])
-            self.assertEqual(retrieve(ledger, {"query": "tb-1", "kind": ""})["items"][0]["action_id"], "b1")
+            booking = retrieve(ledger, {"query": "tb-1", "kind": ""})["items"][0]
+            self.assertEqual((booking["action_id"], booking["details"]["venue"], booking["found"]), ("b1", "Dinner at Casa Lume", ["reference: TB-1"]))
+            self.assertEqual(retrieve(ledger, {"query": "feed1e"})["total"], 0)
             self.assertEqual(retrieve(ledger, {"query": "dinner", "limit": 1})["next_offset"], 1)
             nothing = retrieve(ledger, {"query": "umbrella"})
             self.assertEqual((nothing["items"], "weren't searched" in nothing["next_step"]), ([], True))
