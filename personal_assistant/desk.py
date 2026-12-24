@@ -408,7 +408,7 @@ def _quote(report):
             f"reported {report.get('kind')}: \"{flat(report.get('text'))}\"{proof}\n")
 
 
-def _open_markdown(rows, reports=None):
+def _open_markdown(rows, reports, written):
     reports = reports or {}
     groups = defaultdict(list)
     unplaced = 0
@@ -424,7 +424,10 @@ def _open_markdown(rows, reports=None):
             groups[rung].append(row)
         else:
             unplaced += 1
-    result = bytearray(b"# Desk\n")
+    result = bytearray(f"# Desk\nWritten {written:%Y-%m-%d %H:%M %z}.".encode())
+    if any("clock" in row for row in rows):  # The page isn't written again when a reminder is lost.
+        result.extend(b" Reminders were checked then; pa_desk list checks them now.")
+    result.extend(b"\n")
     remaining = unplaced + sum(map(len, groups.values()))
     note_suffix = "" if unplaced else " at the 40 KB cap"
     for group in ("Reported done, check it", *range(6), "needs_triage"):
@@ -472,7 +475,7 @@ def _render(root, output, rows, reports=None):
         added = [_line(row) for row in closed if row["action_id"] not in known]
         if added:
             _atomic_write(path, (prior + "".join(added)).encode())
-    _atomic_write(output / "DESK.md", _open_markdown(rows, reports))
+    _atomic_write(output / "DESK.md", _open_markdown(rows, reports, local_time(now(), owner_zone(Ledger(root, read_only=True)))))
 
 
 def _shown_reports(root, config):
