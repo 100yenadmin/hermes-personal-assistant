@@ -37,6 +37,7 @@ def test_a_move_across_midnight_utc_is_a_change_and_is_told(tmp_path):
 
 @pytest.mark.parametrize("departure,arrival", [
     ("2026-11-10T23:10:00+09:00", "2026-11-11T00:45:00+09:00"),  # Later the same day.
+    ("2026-11-10T06:30:00+09:00", "2026-11-10T08:05:00+09:00"),  # More than twelve hours, on the same day.
     ("2026-11-11T00:20:00+09:00", "2026-11-11T01:55:00+09:00")])  # Just after local midnight.
 def test_an_evening_flight_moved_late_is_one_flight(tmp_path, departure, arrival):
     put(tmp_path, day(10, "19:00", "20:35"))
@@ -65,6 +66,18 @@ def test_an_old_estimate_does_not_survive_a_new_schedule(tmp_path):
     put(tmp_path, day(10, "07:00", "08:35", status="delayed", estimated_departure="2026-11-10T07:40:00+09:00", estimated_arrival="2026-11-10T09:15:00+09:00"))
     moved = put(tmp_path, day(10, "10:00", "11:35"), at=T1)[0]
     assert moved["status"] == "scheduled" and not {"estimated_departure", "estimated_arrival"} & set(moved)
+
+
+def test_a_new_estimate_for_the_new_schedule_is_kept(tmp_path):
+    put(tmp_path, day(10, "07:00", "08:35"))
+    moved = put(tmp_path, day(10, "10:00", "11:35", status="delayed", estimated_departure="2026-11-10T10:20:00+09:00"), at=T1)[0]
+    assert moved["estimated_departure"] == "2026-11-10T01:20:00+00:00"
+
+
+def test_the_next_leg_under_the_same_number_is_a_flight_of_its_own(tmp_path):
+    put(tmp_path, day(10, "07:00", "08:35"))
+    legs = put(tmp_path, {**day(10, "10:00", "11:00"), "origin": "CTS", "destination": "AKJ"})  # Three hours later, on the next UTC date.
+    assert [(item["origin"], item["destination"]) for item in legs] == [("HND", "CTS"), ("CTS", "AKJ")]
 
 
 def test_a_weaker_source_still_cannot_move_it_and_an_old_report_is_ignored(tmp_path):
