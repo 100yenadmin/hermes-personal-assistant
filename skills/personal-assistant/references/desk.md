@@ -77,13 +77,14 @@ HeartBeat is off; `why` says which. Leave it and don't set another by yourself; 
 promise still matters, ask the owner. If the owner wants a cancelled one back, `park`
 the row and `update` it with the date. `none` means that nothing will ring: the wake was
 dropped, ended or never set, or it rang and the row is still open. Fix such a row in the
-same turn. If the date passed unnoticed, first do what the row asks, and check a report
-that says done. If `why` says that its wake was never confirmed, look in `pulse list`
-for the row's ID and record that wake with `wake_receipt`. Otherwise `update` it with
-only `action_id` and `next_at`: the same one, or a new time if that has passed. Then
-create the wake it returns. If `pulse` refuses, tell the owner once and go on; asking
-again changes nothing. `unchecked` means that HeartBeat gave no answer: never tell the
-owner that this promise is covered.
+same turn. If its turn already ran, check first what it did: close the row only if
+`done_when` is met, and don't repeat what is done. If the date passed unnoticed, first
+do what the row asks, and check a report that says done. If `why` says that its wake was
+never confirmed, look in `pulse list` for the row's ID and record that wake with
+`wake_receipt`. Otherwise `update` it with only `action_id` and `next_at`: the same one,
+or a new time if that has passed. Then create the wake it returns. If `pulse` refuses,
+tell the owner once and go on; asking again changes nothing. `unchecked` means that
+HeartBeat gave no answer: never tell the owner that this promise is covered.
 `DESK.md` marks `none` as `NO LIVE CLOCK` and `stopped` as `CLOCK STOPPED`.
 
 Each write refreshes `DESK.md` under the profile in `desk.output_dir`

@@ -72,6 +72,12 @@ FAR = "2026-12-28T10:00:00+00:00"  # 15 days ahead.
     (LATER, {"status": "cancelled", "reason": "command"}, "stopped", "the owner cancelled it"),
     (JUST, {"status": "done"}, "none", "rang, and the row is still open"),
     (PAST, {"status": "done", "reason": "completed"}, "none", "rang, and the row is still open"),
+    (PAST, {"status": "done", "reason": "message_held"}, "none", "hasn't been told yet; check what it did"),
+    (PAST, {"status": "done", "reason": "unreported"}, "none", "without an answer; check what it did"),
+    (LATER, {"status": "cancelled", "reason": "owner_interrupted"}, "stopped", "the owner stopped its turn"),
+    (LATER, {"status": "active", "due": LATER, "reason": "session_paused"}, "rings", "session_paused"),
+    (LATER, {"status": "active", "due": LATER, "reason": "paused_all"}, "stopped", "HeartBeat is paused"),
+    (PAST, {"status": "active", "due": None, "reason": "stale_turn"}, "none", "its turn was lost"),
     (LATER, {"status": "orphaned", "reason": "new_session"}, "none", "old chat (new_session)"),
     (LATER, {"status": "expired"}, "none", "expired"),
     (LATER, {"status": "failed", "reason": "unanswered"}, "none", "failed (unanswered)"),
@@ -226,6 +232,26 @@ def test_a_damaged_answer_hides_no_other_row(call, heartbeat):
     promise(call, "w1"), promise(call, "w2")
     heartbeat.known.update(w1={"status": "active", "due": "soon"}, w2={"status": "active", "due": LATER})
     assert sorted(row["clock"]["state"] for row in call("list")["rows"]) == ["rings", "unchecked"]
+
+
+def test_an_update_that_sets_no_reminder_says_so(call, heartbeat):
+    identity = promise(call)
+    heartbeat.known["w1"] = {"status": "cancelled", "reason": "agent"}
+    same = call("update", action_id=identity, next_at=LATER)
+    assert "wake" not in same and same["clock"]["state"] == "stopped" and "No new reminder was set" in same["next_step"]
+    assert call("park", action_id=identity, next_at=LATER, reason="Same day")["next_step"] == same["next_step"]
+    assert "clock" not in call("update", action_id=identity, title="The plan")
+    assert call("park", action_id=identity, state="optional", reason="The owner wants it back")["ok"]
+    assert "clock" not in (again := call("update", action_id=identity, next_at=LATER)) and again["wake"]["create"]
+    heartbeat.known["w1"] = {"status": "active", "due": LATER}
+    other = promise(call)
+    assert "next_step" not in (fine := call("update", action_id=other, next_at=LATER)) and fine["clock"]["state"] == "rings"
+
+
+def test_park_with_the_same_date_replaces_a_lost_reminder_too(call, heartbeat):
+    identity = promise(call)
+    heartbeat.known["w1"] = {"status": "failed", "reason": "unanswered"}
+    assert call("park", action_id=identity, next_at=LATER, reason="Same day")["wake"]["cancel"] is None
 
 
 def test_a_reminder_the_owner_cancelled_comes_back_through_park(call, heartbeat):

@@ -342,7 +342,7 @@ def _edit(ledger, operation, data, at, reports=None, answer=None):
     if date and (date != prior.get("chase_at") or _row_state(row) == "parked"):
         fields["parked"] = None
         return identity, fields, None, _wake(ledger, identity, date, prior.get("wake"))
-    if operation == "update" and date:
+    if date:
         gone = clocks([{**row, "state": "open"}], answer, owner_zone(ledger)).get(identity, {}).get("state") == "none"
         if gone and prior.get("wake"):
             fields["last_wake"] = prior["wake"]  # Nothing left to cancel, but an orphaned wake can be brought back.
@@ -363,8 +363,10 @@ def _output_dir(root, config):
         raise DeskError("output_dir", "expected a writable directory under the profile") from None
 
 
-NO_CLOCK = ("{count} of these rows have no live clock, so nothing will ring for them. For each row whose clock says none: do what is already due and check "
-            "a report that says done. If the row stays open, update it with only its next_at (a new date if that one has passed), then create the wake it returns. If pulse refuses, tell the owner once.")
+NO_CLOCK = ("{count} of these rows have no live clock, so nothing will ring for them. For each row whose clock says none: do what is already due, but if its turn "
+            "already ran, check first what that did; check a report that says done too. If the row stays open, update it with only its next_at (a new date if that one has passed), then create the wake it returns. If pulse refuses, tell the owner once.")
+STILL_STOPPED = ("No new reminder was set; clock says why. If the old one was cancelled and the owner wants it back, park the row and update it with "
+                 "the date. If it is paused, or waits for a yes, that is what has to change.")
 SHOWN_CLOCKS = {"none": "NO LIVE CLOCK", "stopped": "CLOCK STOPPED"}
 
 
@@ -540,11 +542,18 @@ def dispatch(profile_root, args, *, config=None):
                 fields["wake"] = None
                 fields["wake_request"] = wake.get("create", {}).get("revision")
             before = ledger.get("action", identity)
+            unarmed = op in ("update", "park") and "next_at" in data and wake is None
+            zone = owner_zone(ledger) if unarmed else None  # Read before the write: an error after it would hide that it happened.
             row = ledger.put("action", identity, loop_fields(fields), action_type="commitment", status=status)
             # An update that changes nothing but the wake is a repair, so a report that came in still waits for its check.
             words = lambda item: {key: value for key, value in item["fields"].items() if key not in ("wake", "wake_request", "last_wake")}
             answers = op == "park" or op == "update" and (_row_state(before) != "open" or words(before) != words(row))
             result = {"ok": True, **row, **({"wake": wake} if wake is not None else {})}
+            if unarmed:  # No new reminder is handed out, so say what the old one does.
+                clock = clocks([{**row, "state": _row_state(row)}], answer, zone).get(identity)
+                result.update({"clock": clock} if clock else {})
+                if clock and clock["state"] == "stopped":
+                    result["next_step"] = STILL_STOPPED
             try:
                 if answers:  # Also while reports are hidden, or an old one would return with the setting.
                     mark_handled(ledger.root, [identity])
