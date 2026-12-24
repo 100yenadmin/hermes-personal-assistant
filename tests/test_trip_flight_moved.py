@@ -329,6 +329,13 @@ def test_the_first_time_is_known_after_many_moves(tmp_path):
     assert after == [("21:00", "scheduled")] and result["not_applied"][0]["reason"] == "old_time"
 
 
+def test_the_first_time_is_known_after_a_change_of_airport(tmp_path):
+    put(tmp_path, OLD, source="inbox")
+    put(tmp_path, {**NEW, "origin": "NRT"}, at=T1, source="inbox")
+    result, after = report(tmp_path, [OFF])
+    assert after == [("06:00", "scheduled")] and result["not_applied"][0]["reason"] == "old_time"
+
+
 def test_small_moves_that_add_up_are_remembered(tmp_path):
     for at, start in ((T0, "12:00"), (T1, "12:30"), (T2, "13:00")):
         put(tmp_path, day(10, start, "14:35"), at=at, source="inbox")

@@ -67,13 +67,16 @@ def _apart(one, other, route=True):
     return abs(_time(one['scheduled_departure']) - _time(other['scheduled_departure']))
 
 
+def _same_route(old, new):
+    """The same number between nearly the same airports. A changed airport changes one end of the route. The next leg under the same number, or the way back, shares neither."""
+    return (old['carrier'], old['number']) == (new['carrier'], new['number']) and (old['origin'] == new['origin'] or old['destination'] == new['destination'])
+
+
 def _same_flight(saved, new):
     """The stored flight that `new` is a report about, or None. An airline can move a flight to another date, but the same number leaves about once a day."""
     leaves, found = _time(new['scheduled_departure']), []
     for old in saved:
-        # A changed airport changes one end of the route. The next leg under the same number, or the way back, shares neither.
-        if ((old['carrier'], old['number']) != (new['carrier'], new['number'])
-                or old['origin'] != new['origin'] and old['destination'] != new['destination']):
+        if not _same_route(old, new):
             continue
         left, zone = _time(old['scheduled_departure']), ZoneInfo(old['origin_timezone'])
         gap = abs(leaves - left)
@@ -84,8 +87,8 @@ def _same_flight(saved, new):
 
 def _names_old_time(segment, seg):
     """Whether `seg` is about this flight, at a time it was moved away from."""
-    at, gap = _time(seg['scheduled_departure']), _apart(segment, seg)
-    return gap is not None and gap >= NEAR and any(abs(_time(old) - at) < NEAR for old in segment.get('moved_from', []))
+    at = _time(seg['scheduled_departure'])
+    return _same_route(segment, seg) and _apart(segment, seg, route=False) >= NEAR and any(abs(_time(old) - at) < NEAR for old in segment.get('moved_from', []))
 
 
 def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expected_digest=None):
