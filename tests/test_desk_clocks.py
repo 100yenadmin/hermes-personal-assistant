@@ -96,6 +96,7 @@ def test_each_answer_has_one_meaning(call, heartbeat, next_at, known, state, why
     clock = result["rows"][0]["clock"]
     assert clock["state"] == state and (why is None and "why" not in clock or why and why in clock["why"])
     assert ("next_step" in result) is (state == "none")
+    assert state != "none" or "look in pulse list first" in result["next_step"]
     assert clock.get("due") == (known["due"] if state == "rings" else None)
     assert ("wake" in call("update", action_id=identity, next_at=next_at)) is (state == "none")
 
