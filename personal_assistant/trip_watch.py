@@ -340,7 +340,7 @@ def disruption(ledger, trip_id, at=None):
         live_departures = [_time(s.get("estimated_departure") or s["scheduled_departure"]) for s in live_segments]
         next_departure = live_departures[0] if live_departures else None
         # Another flight on the cancelled route is its replacement, not the flight after it.
-        spare = [s for s in live_segments if reason == "cancelled" and (s["origin"], s["destination"]) == (segment["origin"], segment["destination"])]
+        spare = [s for s in segments if reason == "cancelled" and trip_math.replaces(s, segment)]
         following = [s for s in live_segments if s not in spare]
         onward = following[0] if following else None
         landing = min((_time(s.get("estimated_arrival") or s["scheduled_arrival"]) for s in spare), default=None)

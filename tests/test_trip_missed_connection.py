@@ -74,16 +74,39 @@ def test_a_plan_made_while_the_first_leg_is_in_the_air_keeps_the_whole_trip(tmp_
     assert [row[2] for row in flying["inputs"]["facts_signature"]] == ["LHR", "FRA", "SIN"]
 
 
-@pytest.mark.parametrize("landing,missed", [("10T11:40:00", False), ("10T13:20:00", True), ("10T16:40:00", True)])
+@pytest.mark.parametrize("landing,missed", [("10T08:40:00", False), ("10T11:40:00", False), ("10T13:20:00", True), ("10T16:40:00", True)])
 @pytest.mark.parametrize("again", [False, True])
 def test_a_cancelled_first_leg_with_a_replacement_is_missed_only_if_that_lands_too_late(tmp_path, landing, missed, again):
     put(tmp_path, FIRST, ONWARD, LAST)
     plan(tmp_path)
-    start = "10T15:00:00" if landing > "10T14" else "10T10:00:00"
+    start = "10T15:00:00" if landing > "10T14" else "10T10:00:00" if landing > "10T09" else "10T07:00:00"  # The last one leaves before the cancelled flight.
     put(tmp_path, {**FIRST, "status": "cancelled"}, leg("8", "LHR", "FRA", start, landing), at=T1)
     if again:
         plan(tmp_path)
     assert changed(tmp_path)["LHR"].get("connection_at_risk", False) is missed
+
+
+@pytest.mark.parametrize("last", [(), (LAST,)])
+@pytest.mark.parametrize("between", [False, True])
+def test_the_whole_trip_stays_planned_when_the_missed_flight_is_rebooked(tmp_path, last, between):
+    put(tmp_path, FIRST, ONWARD, *last)
+    plan(tmp_path)
+    put(tmp_path, LATE, at=T1)
+    if between:
+        plan(tmp_path)
+    put(tmp_path, {**ONWARD, "status": "cancelled"}, leg("6", "FRA", "SIN", "10T19:00:00", "11T03:00:00"), at="2026-11-03T00:00:00+00:00")
+    after = plan(tmp_path)
+    assert after["leave_by"]["at"] == "2026-11-10T11:00:00+00:00"
+    assert [row[0].split(":")[0] for row in after["inputs"]["facts_signature"]] == ["ZZ1", "ZZ2", "ZZ6", *["ZZ3" for _ in last]]
+
+
+def test_a_moved_leg_that_is_then_cancelled_is_still_a_missed_connection(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, LATE, at=T1)
+    plan(tmp_path)
+    put(tmp_path, {**LATE, "status": "cancelled"}, at="2026-11-03T00:00:00+00:00")
+    assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
 
 
 def test_a_cancelled_first_leg_without_a_replacement_is_a_missed_connection(tmp_path):

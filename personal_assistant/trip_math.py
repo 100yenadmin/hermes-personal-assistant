@@ -16,21 +16,30 @@ def _time(value):
 def in_plan_order(segments, planned, departs=None):
     """Flights by departure, but those of a saved plan (`planned`: its ids, in order) keep their order when an airline moves one past the next.
 
-    A flight that replaces a cancelled one of the plan takes its place. If the flights connect in the order of their times, that order is right."""
+    A flight that replaces a cancelled one of the plan stands beside it. If the live flights connect in the order of their times, that order is right."""
     ordered, rank = sorted(segments, key=departs or (lambda s: _time(s["scheduled_departure"]))), {}
     for segment in ordered:
         if segment.get("segment_id") in planned:
             rank[segment["segment_id"]] = planned.index(segment["segment_id"])
             continue
         for old in ordered:
-            if (planned and old.get("segment_id") in planned and old.get("status") == "cancelled" and all(old[k] == segment[k] for k in ("origin", "destination"))
-                    and abs(_time(segment["scheduled_departure"]) - _time(old["scheduled_departure"])) < dt.timedelta(hours=24)):
-                rank[segment["segment_id"]] = planned.index(old["segment_id"]) + 0.5
-    live = [s for s in ordered if s.get("segment_id") in rank and s.get("status") != "cancelled"]
-    if all(before["destination"] == after["origin"] for before, after in zip(live, live[1:])):
-        return ordered
-    known = iter(sorted((s for s in ordered if s.get("segment_id") in rank), key=lambda s: rank[s["segment_id"]]))
+            if planned and old.get("segment_id") in planned and old.get("status") == "cancelled" and replaces(segment, old):
+                later = _time(segment["scheduled_departure"]) > _time(old["scheduled_departure"])
+                rank[segment["segment_id"]] = planned.index(old["segment_id"]) + (0.5 if later else -0.5)
+    in_plan = [s for s in ordered if s.get("segment_id") in rank]
+    by_time = [s for s in in_plan if s.get("status") != "cancelled"]
+    in_plan.sort(key=lambda s: rank[s["segment_id"]])
+    if all(before["destination"] == after["origin"] for before, after in zip(by_time, by_time[1:])):
+        live = iter(by_time)  # Cancelled flights keep their place: they have no time any more.
+        in_plan = [s if s.get("status") == "cancelled" else next(live) for s in in_plan]
+    known = iter(in_plan)
     return [next(known) if s.get("segment_id") in rank else s for s in ordered]
+
+
+def replaces(new, old):
+    """Whether `new` can stand in for the cancelled flight `old`: the same route within a day."""
+    return (new is not old and new.get("status") != "cancelled" and all(new[k] == old[k] for k in ("origin", "destination"))
+            and abs(_time(new["scheduled_departure"]) - _time(old["scheduled_departure"])) < dt.timedelta(hours=24))
 
 
 def _next_journey(all_segments, current, planned=()):
