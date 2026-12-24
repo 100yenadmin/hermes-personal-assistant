@@ -196,6 +196,22 @@ def test_a_missed_connection_is_still_told_after_the_missed_flight_has_left(tmp_
     assert [item["missed_flight"]["segment_id"][:3] for item in result if item.get("connection_at_risk")] == ["ZZ2"]
 
 
+@pytest.mark.parametrize("change", [{"status": "delayed", "estimated_departure": "2026-11-10T13:00:00+00:00", "estimated_arrival": "2026-11-10T14:40:00+00:00"},
+                                    {"scheduled_departure": "2026-11-10T11:30:00+00:00", "scheduled_arrival": "2026-11-10T13:10:00+00:00"}])
+def test_the_flight_the_owner_switched_to_is_never_the_missed_one(tmp_path, change):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, {**FIRST, **change}, leg("8", "LHR", "FRA", "10T10:30:00", "10T12:10:00"), at=T1)
+    for _ in range(2):
+        told = tw.disruption(Ledger(tmp_path), "trip", at=AT)
+        assert [item["missed_flight"]["segment_id"][:3] for item in told["changed_legs"] if item.get("connection_at_risk")] == ["ZZ2"]
+        assert "If they replaced this leg instead, record this leg as cancelled" in told["next_step"]
+        plan(tmp_path)
+    put(tmp_path, {**FIRST, **change, "status": "cancelled"}, at="2026-11-03T00:00:00+00:00")
+    assert not any(item.get("connection_at_risk") for item in changed(tmp_path).values())
+    assert plan(tmp_path)["leave_by"]["at"] == "2026-11-10T06:30:00+00:00"
+
+
 def test_a_spare_flight_that_is_cancelled_again_changes_nothing(tmp_path):
     put(tmp_path, FIRST, ONWARD, LAST, {**LATE, "number": "8"})
     plan(tmp_path)

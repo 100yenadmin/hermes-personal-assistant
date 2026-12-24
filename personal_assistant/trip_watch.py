@@ -331,7 +331,9 @@ def disruption(ledger, trip_id, at=None):
         planned_arrival = _time(old[1] if old else arrival)
         landing_day = _time(segment.get("estimated_arrival") or arrival).astimezone(zone).date()
         departures = [departure, *([_time(old[0])] if old else []), _time(segment.get("estimated_departure") or segment["scheduled_departure"])]
-        live_segments = [s for s in segments[index + 1:] if s["status"] != "cancelled"]
+        # Another flight on the route of a live leg is a choice instead of it, not the one it connects to.
+        live_segments = [s for s in segments[index + 1:] if s["status"] != "cancelled" and (
+            segment["status"] == "cancelled" or (s["origin"], s["destination"]) != (segment["origin"], segment["destination"]))]
         onward = live_segments[0] if live_segments else None
         if segment["status"] in {"cancelled", "diverted"}:
             reason, detail = segment["status"], {}
@@ -426,7 +428,8 @@ def disruption(ledger, trip_id, at=None):
             "exact action and record each confirmed readback with action_result follow_through.")
         if any(leg.get("connection_at_risk") for leg in result["changed_legs"]):
             result["next_step"] += (" missed_flight is the flight the owner can't reach. If they already have another one for it, save that "
-                                    "and record missed_flight, not this leg, with status cancelled; until then the warning stays.")
+                                    "and record missed_flight, not this leg, with status cancelled. If they replaced this leg instead, record "
+                                    "this leg as cancelled. Until then the warning stays.")
     if off:
         result["next_step"] += (" The entries in cancelled_entries are off. Name every entry listed here that depends on one of them, "
                                 "and say what can be kept, moved or cancelled. Change nothing until the owner picks.")
