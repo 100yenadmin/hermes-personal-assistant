@@ -100,15 +100,24 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         if expected_digest is not None and data.get('digest') != expected_digest:
             raise ValueError('flight facts digest changed')
         saved = {s['segment_id']: s for s in data.get('segments', [])}
+        before, told = dict(saved), {}
         for seg in incoming:
-            old = _same_flight(saved.values(), seg)
+            # Two flights in one report are two flights: match each with what was saved before, unless a row is only repeated.
+            old = _same_flight(before.values(), seg) or next((saved[name] for name, row in told.items() if all(row[k] == seg[k] for k in ('carrier', 'number', 'origin', 'scheduled_departure'))), None)
+            if old:
+                before.pop(old['segment_id'], None)
             if old:
                 seg = {**seg, 'segment_id': old['segment_id']}  # Plans and notices know the flight by its first id.
             elif seg['segment_id'] in saved:  # Held by a flight that was moved away from this date.
                 seg = {**seg, 'segment_id': next(name for n in range(2, 10) if (name := f"{seg['segment_id']}:{n}") not in saved)}
+            told[seg['segment_id']] = seg
             if old and _time(seg['observed_at']) < _time(old['observed_at']):
                 continue
             merged = {**(old or {}), **seg}
+            away = lambda time: abs(_time(seg['scheduled_departure']) - _time(time)) >= dt.timedelta(minutes=45)
+            if (old and SOURCE_RANK[old['source']] <= SOURCE_RANK[source] and seg['status'] == 'cancelled' and 'moved_from' in old
+                    and away(old['scheduled_departure']) and not away(old['moved_from'])):
+                continue  # The airline cancels the old time after it gave the new one.
             moved = bool(old) and any(abs(_time(seg[k]) - _time(old[k])) >= dt.timedelta(minutes=45) for k in ('scheduled_departure', 'scheduled_arrival'))
             if old and SOURCE_RANK[old['source']] > SOURCE_RANK[source]:
                 merged.update({k: old[k] for k in SCHEDULE})
@@ -117,9 +126,11 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                     not_applied.append({'segment_id': old['segment_id'], 'kept_departure': old['scheduled_departure'], 'kept_source': old['source'],
                                         'reported_departure': seg['scheduled_departure'], 'reported_arrival': seg['scheduled_arrival'],
                                         'reported_status': seg['status'], 'reported_source': source})
-                    if 'cancelled' in (old['status'], seg['status']):  # News about another time neither cancels this one nor brings it back.
+                    if away(old['scheduled_departure']) and 'cancelled' in (old['status'], seg['status']):  # News about another time neither cancels this one nor brings it back.
                         merged['status'] = old['status']
             elif moved:  # An estimate belongs to the schedule it was made for.
+                if away(old['scheduled_departure']):
+                    merged['moved_from'] = old['scheduled_departure']
                 for k in ('estimated_departure', 'estimated_arrival'):
                     if k not in seg:
                         merged.pop(k, None)
@@ -128,7 +139,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         if len(saved) > 8:
             raise ValueError('at most 8 flight segments')
         ordered = sorted(saved.values(), key=lambda s: s['scheduled_departure'])
-        material = [{k: v for k, v in s.items() if k not in {'observed_at', 'source'}} for s in ordered]
+        material = [{k: v for k, v in s.items() if k not in {'observed_at', 'source', 'moved_from'}} for s in ordered]
         digest = hashlib.sha256(json.dumps(clean(material), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         changed = digest != data.get('digest')
         data.update(schema=1, segments=ordered, digest=digest, revision=data.get('revision', 0) + int(changed),
