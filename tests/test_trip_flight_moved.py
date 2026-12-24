@@ -310,6 +310,32 @@ def test_a_new_time_that_is_too_old_does_not_swallow_a_cancellation(tmp_path):
     assert report(tmp_path, [{**OFF, "observed_at": T2}, {**NEW, "observed_at": T0}])[1] == [("03:00", "cancelled")]
 
 
+def test_old_news_beside_the_new_time_changes_nothing(tmp_path):
+    put(tmp_path, OLD, at=T1, source="inbox")
+    assert report(tmp_path, [{**OLD, "observed_at": T0}, {**NEW, "observed_at": T2}])[1] == [("06:00", "scheduled")]
+
+
+def test_a_cancellation_a_few_minutes_off_still_counts_beside_the_next_day(tmp_path):
+    tf.record_facts(Ledger(tmp_path), "trip", [day(10, "19:00", "20:35"), day(11, "10:00", "11:35")], "inbox", observed_at=T0)
+    assert report(tmp_path, [day(10, "19:05", "20:35", status="cancelled"), day(11, "10:00", "11:35")])[1] == [("10:05", "cancelled"), ("01:00", "scheduled")]
+
+
+def test_the_first_time_is_known_after_many_moves(tmp_path):
+    for at, row in ((T0, day(10, "10:00", "11:35")), (T1, day(10, "20:00", "21:35")), (T2, day(11, "06:00", "07:35"))):
+        put(tmp_path, row, at=at, source="inbox")
+    off = day(10, "10:00", "11:35", status="cancelled")
+    assert "not_applied" not in report(tmp_path, [off], at=T1)[0]  # Read late, written before the last move.
+    result, after = report(tmp_path, [off], at="2026-11-04T00:00:00+00:00")
+    assert after == [("21:00", "scheduled")] and result["not_applied"][0]["reason"] == "old_time"
+
+
+def test_small_moves_that_add_up_are_remembered(tmp_path):
+    for at, start in ((T0, "12:00"), (T1, "12:30"), (T2, "13:00")):
+        put(tmp_path, day(10, start, "14:35"), at=at, source="inbox")
+    result, after = report(tmp_path, [OFF], at="2026-11-04T00:00:00+00:00")
+    assert after == [("04:00", "scheduled")] and result["not_applied"][0]["reason"] == "old_time"
+
+
 def test_an_unchanged_flight_named_after_a_new_one_stays_unchanged(tmp_path):
     first = put(tmp_path, day(10, "19:00", "20:35"), source="inbox")[0]
     result, flights = report(tmp_path, [day(11, "08:00", "09:35"), day(10, "19:00", "20:35")])
