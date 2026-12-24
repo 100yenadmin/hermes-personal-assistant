@@ -34,6 +34,10 @@ look finds only the old one in the real `pulse list`, sets the missing one with 
 while the old one stays silent. It takes about three and a half minutes. Run on 25 December 2026 with HeartBeat 2.0 v0.7.0
 on Hermes v1.1.0 and v1.0.8, as were P1 and P3; their environments need Hermes's `telegram` extra and `dev` group.
 
+P5 (`test_desk.py`) is the scripted desk proof with `desk_hooks: shadow`: a promise in words only is logged and nothing reaches
+the model, a recorded promise's wake rings and closes its row, and a row without a wake shows `NO LIVE CLOCK`. Same versions;
+with HeartBeat 2.0 at f3a15fd, which has `wake_status`, the armed row says `rings` instead of `unchecked`.
+
 P3 is the scripted watcher proof in `test_watch.py`, pinned to Hermes v0.23.1
 and HeartBeat 2.0 v0.4.16. It runs the real HB2
 scheduled command probe against the gateway's copy of PA, using its exact
