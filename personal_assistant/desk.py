@@ -425,7 +425,10 @@ def _open_markdown(rows, reports, written):
         else:
             unplaced += 1
     result = bytearray(f"# Desk\nWritten {written:%Y-%m-%d %H:%M %z}.".encode())
-    if any("clock" in row for row in rows):  # The page isn't written again when a reminder is lost.
+    states = [row["clock"]["state"] for row in rows if "clock" in row]
+    if unanswered := states.count("unchecked"):
+        result.extend(f" HeartBeat gave no answer about {unanswered} reminder(s), so nobody knows whether they will ring.".encode())
+    elif states:  # The page isn't written again when a reminder is lost.
         result.extend(b" Reminders were checked then; pa_desk list checks them now.")
     result.extend(b"\n")
     remaining = unplaced + sum(map(len, groups.values()))

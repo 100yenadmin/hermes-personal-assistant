@@ -86,8 +86,8 @@ or a new time if that has passed. Then create the wake it returns. If `pulse` re
 tell the owner once and go on; asking again changes nothing. `unchecked` means that
 HeartBeat gave no answer: never tell the owner that this promise is covered.
 `DESK.md` marks `none` as `NO LIVE CLOCK` and `stopped` as `CLOCK STOPPED`, as of the
-time at its top. A reminder lost after that isn't marked, so before you say that a
-promise is covered, use `list`.
+time at its top. A reminder lost after that, or one that HeartBeat gave no answer
+about, isn't marked, so before you say that a promise is covered, use `list`.
 
 Each write refreshes `DESK.md` under the profile in `desk.output_dir`
 (default `exports/desk`).

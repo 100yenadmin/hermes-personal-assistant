@@ -168,6 +168,9 @@ def test_the_page_says_when_its_reminders_were_checked(call, heartbeat, tmp_path
     heartbeat.known["w1"] = {"status": "active", "due": LATER}
     promise(call)
     assert page(tmp_path).startswith("# Desk\nWritten 2026-12-13 11:00 +0000. Reminders were checked then; pa_desk list checks them now.\n\n## ")
+    del heartbeat.handler.wake_status  # A HeartBeat that is too old to answer.
+    desk.render_locked(tmp_path, {})
+    assert "Reminders were checked" not in page(tmp_path) and "HeartBeat gave no answer about 1 reminder(s)" in page(tmp_path)
     heartbeat.entry = None  # Without HeartBeat there is nothing to say about reminders.
     desk.render_locked(tmp_path, {})
     assert page(tmp_path).startswith("# Desk\nWritten 2026-12-13 11:00 +0000.\n\n## ")
