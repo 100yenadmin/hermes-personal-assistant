@@ -283,8 +283,10 @@ def test_one_day_cancelled_and_the_other_moved_in_one_mail(tmp_path, saved, rows
     assert report(tmp_path, [make(number, start, status=status) for number, start, status in rows])[1] == after
 
 
-def test_a_cancelled_flight_and_its_replacement_with_another_number_are_two(tmp_path):
-    put(tmp_path, OLD, source="inbox")
+@pytest.mark.parametrize("known", [True, False])
+def test_a_cancelled_flight_and_its_replacement_with_another_number_are_two(tmp_path, known):
+    if known:
+        put(tmp_path, OLD, source="inbox")
     assert report(tmp_path, [OFF, {**NEW, "number": "777"}])[1] == [("03:00", "cancelled"), ("06:00", "scheduled")]
 
 
