@@ -261,6 +261,22 @@ def test_both_days_cancelled_and_kept_as_saved(tmp_path):
     assert report(tmp_path, [day(10, "19:00", "20:35", status="cancelled"), day(11, "10:00", "11:35")])[1] == [("10:00", "cancelled"), ("01:00", "scheduled")]
 
 
+@pytest.mark.parametrize("known", [None, OLD])
+def test_a_booking_and_its_cancellation_in_one_report_end_cancelled(tmp_path, known):
+    if known:
+        put(tmp_path, known, source="inbox")
+    assert report(tmp_path, [NEW, {**NEW, "status": "cancelled"}])[1] == [("06:00", "cancelled")]
+
+
+@pytest.mark.parametrize("saved,rows,after", [
+    (((10, "19:00"), (11, "10:00")), ((10, "19:00", "cancelled"), (11, "10:05", "scheduled")), [("10:00", "cancelled"), ("01:05", "scheduled")]),
+    (((10, "12:00"), (11, "12:00")), ((11, "12:00", "cancelled"), (10, "22:00", "scheduled")), [("13:00", "scheduled"), ("03:00", "cancelled")])])
+def test_one_day_cancelled_and_the_other_moved_in_one_mail(tmp_path, saved, rows, after):
+    make = lambda number, start, **more: day(number, start, "23:30", **more)
+    tf.record_facts(Ledger(tmp_path), "trip", [make(*row) for row in saved], "inbox", observed_at=T0)
+    assert report(tmp_path, [make(number, start, status=status) for number, start, status in rows])[1] == after
+
+
 def test_an_unchanged_flight_named_after_a_new_one_stays_unchanged(tmp_path):
     first = put(tmp_path, day(10, "19:00", "20:35"), source="inbox")[0]
     result, flights = report(tmp_path, [day(11, "08:00", "09:35"), day(10, "19:00", "20:35")])

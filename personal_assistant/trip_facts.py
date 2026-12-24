@@ -129,8 +129,12 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         before, told = dict(saved), {}
         exact = lambda seg: any(_apart(s, seg) == dt.timedelta(0) for s in data.get('segments', []))
         rows, gone = [], {}
-        for seg in incoming:  # "12:00 is cancelled, you leave at 15:00" is a move, unless both are saved as flights of their own.
-            new = next((s for s in incoming if seg['status'] == 'cancelled' != s['status'] and _same_flight([seg], s) and not (exact(seg) and exact(s))), None)
+
+        def moves(off, on):  # "12:00 is cancelled, you leave at 15:00", unless each of the two is about a saved flight of its own.
+            return (off['status'] == 'cancelled' != on['status'] and _same_flight([off], on) and _apart(off, on, route=False) >= NEAR
+                    and (not exact(off) or _apart(_same_flight(saved.values(), on), off, route=False) == dt.timedelta(0)))
+        for seg in incoming:
+            new = next((s for s in incoming if moves(seg, s)), None)
             if new:
                 gone.setdefault(id(new), []).append(seg['scheduled_departure'])
             else:
