@@ -26,10 +26,10 @@ PA asks before it changes an event on the owner's calendar, a reminder without a
 **Known limits**
 
 - A plan made while the owner is already between two flights, or several changes in one mail, can still confuse the order of flights (#438).
-- PA can't see by itself whether a booking reminder rings. It has to look at `pulse list`, which shows only the wakes of the current chat, so an alarm from another chat can be set a second time.
+- PA can't see by itself whether a booking reminder rings. It has to look at `pulse list`, which shows only the wakes of the current chat, so an alarm from another chat, or one that was set by hand with an older version, can be set a second time.
 - A flight moved by 18 hours or more to another day is still saved as a second flight, and the old one stays on, with its leave time, until it is recorded as cancelled. A trip that already holds a moved flight twice keeps both.
 - An entry for two flights that has a time, at the same start as the flight's own entry, is still marked together with it.
-- **Going back to 0.37 or 0.38** works with the same data, but saving a moved flight again there can store it twice. 0.37 also doesn't know saved cancellations, and importing the calendar again there can remove them.
+- **Going back to 0.37 or 0.38** works with the same data, but the gateway has to be restarted right after it, or trip calls fail. Saving or cancelling a moved flight there can store it twice. 0.37 also doesn't know saved cancellations, and importing the calendar again there can remove them.
 - The desk's "will it ring" check needs a HeartBeat that can answer it. HeartBeat v0.7.0 and older can't, and rows with a reminder then say `unchecked`.
 - The calendar rule is an instruction to the assistant. No code watches the calendar tool.
 - The same booking recorded twice gives two alarms.
