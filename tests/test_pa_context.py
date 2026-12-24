@@ -63,7 +63,19 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(retrieve(ledger, {"query": "feed1e"})["total"], 0)
             self.assertEqual(retrieve(ledger, {"query": "dinner", "limit": 1})["next_offset"], 1)
             nothing = retrieve(ledger, {"query": "umbrella"})
-            self.assertEqual((nothing["items"], "weren't searched" in nothing["next_step"]), ([], True))
+            self.assertEqual((nothing["items"], "Expenses" in nothing["next_step"]), ([], True))
+            with self.assertRaises(ValueError):
+                retrieve(ledger, {"query": ["dinner"]})
+            remember(ledger, {"kind": "sop", "title": "Visa renewal", "trigger": "Passport expires", "steps": ["Book the consulate slot"], "tools": [],
+                              "done_when": "Visa is in", "escalation": "Ask the owner"})
+            sop = retrieve(ledger, {"query": "consulate"})["items"][0]
+            self.assertEqual((sop["kind"], sop["state"], sop["title"]), ("sop", "draft", "Visa renewal"))
+            profile_dispatch(ledger, {"action": "mark_filed", "identities": [wish["action_id"]], "filed_text": "- Quiet places for dinner, vegetarian"})
+            filed = retrieve(ledger, {"query": "vegetarian"})["items"][0]
+            self.assertEqual((filed["state"], filed["text"]), ("filed", "Quiet places for dinner, vegetarian"))
+            for kind in ("notification", "observe_state"):
+                ledger.put("action", "pa:x:" + kind, {"title": "Parcel", "notification_state": "delivered"}, action_type=kind, status="done")
+            self.assertEqual(retrieve(ledger, {"query": "parcel delivered"})["total"], 0)
             entry = ledger.get("trip", "trip-1")["fields"]["events"][0]
             found = retrieve(ledger, {"query": entry["summary"]})["items"][0]
             self.assertEqual((found["record"], found["summary"], found["start"]), ("trip_entry", entry["summary"], entry["start"]))

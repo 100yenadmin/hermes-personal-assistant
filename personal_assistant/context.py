@@ -17,8 +17,8 @@ MAX_STRING_CHARS = 2000
 MAX_GUIDE_CHARS = 4000
 _COMMITMENT_TYPES = {"commitment", "transaction", "refund", "return"}
 _KANBAN_DONE = {"done", "archived"}
-_INTERNAL_TYPES = {"setup", "trip_watch", "trip_facts", "trip_held_turn", "observe_watch", "observe_control", "observe_settings", "routine_health",
-                   "export", "browser_session"}  # PA's own bookkeeping, some of it with raw copies of a trip.
+_INTERNAL_TYPES = {"setup", "trip_watch", "trip_facts", "trip_held_turn", "observe_watch", "observe_control", "observe_settings", "observe_state",
+                   "routine_health", "notification", "automation_reference", "export", "browser_session"}  # PA's own bookkeeping, some of it with raw copies of a trip.
 LOOP_KINDS = {"ask_owner", "delegated", "our_promise", "waiting_on_them", "task"}
 NEXT_ACTORS = {"owner", "us", "them"}
 CHASE_LADDER = (("day2", 2), ("day5", 5), ("day10", 10), ("escalate", 11))
@@ -394,7 +394,7 @@ def _texts(value, path=""):
         yield path, value
     elif isinstance(value, dict):
         for key, item in value.items():
-            if not str(key).endswith(("_digest", "_ref", "_revision", "_action_id")):
+            if not str(key).endswith(("_digest", "_ref", "_revision", "_action_id")) and key != "filed_text":  # The last one can hold old words.
                 yield from _texts(item, str(key))
     elif isinstance(value, list):
         for item in value:
@@ -425,24 +425,27 @@ def _search(ledger, query, limit, offset):
     for row in ledger.list("action"):
         fields = row["fields"]
         if row["action_type"] in _PROFILE_TYPES:
-            if fields.get("state") == "active":
-                add({"record": "profile", "identity": row["action_id"], "kind": row["action_type"]}, fields)
+            if fields.get("state") != "retired":
+                about = {key: fields[key] for key in ("state", "name", "title", "text", "sensitive") if fields.get(key)}
+                add({"record": "profile", "identity": row["action_id"], "kind": row["action_type"], **about}, fields)
         elif row["action_type"] not in EVIDENCE_TYPES | _INTERNAL_TYPES | {"expense"}:
             summary = {key: value for key, value in _action_summary(row).items() if value is not None}
             if "title" not in summary and isinstance(fields.get("material_summary"), dict):  # A booking says there what it is.
-                summary["details"] = _bounded(fields["material_summary"])[0]
+                summary["details"] = {str(key): str(value)[:160] for key, value in list(fields["material_summary"].items())[:12]}
             add({"record": "action", **summary}, {"action_id": row["action_id"], **fields})
     hits = sorted(reversed(hits), key=lambda hit: -hit[0])  # The newest first among equals.
     result = {"kind": "search", "query": query, **_page([item for _, item in hits], limit, offset)}
     if not hits:
-        result["next_step"] = "PA's records don't have these words. Mail, calendar and past chats weren't searched."
+        result["next_step"] = ("No trip, row or saved wish has these words. Expenses, time records and setup answers weren't searched, "
+                               "nor were mail, calendar and past chats.")
     return result
 
 
 def retrieve(ledger, data: dict[str, Any]) -> dict[str, Any]:
     kind = str(data.get("kind") or "").strip().lower()
-    if not kind and str(data.get("query") or "").strip() and not any(data.get(name + "_id") for name in ("trip", "action", "source")):
-        return _search(ledger, str(data["query"]).strip(), *_paging(data))
+    query = data.get("query")
+    if not kind and isinstance(query, str) and query.strip() and not any(data.get(name + "_id") for name in ("trip", "action", "source")):
+        return _search(ledger, query.strip(), *_paging(data))
     if not kind and not (data.get("trip_id") and "query" in data):
         inferred = [name for name in ("trip", "action", "source") if data.get(name + "_id")]
         if len(inferred) == 1:
