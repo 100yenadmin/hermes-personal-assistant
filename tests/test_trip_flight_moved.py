@@ -261,6 +261,12 @@ def test_both_days_cancelled_and_kept_as_saved(tmp_path):
     assert report(tmp_path, [day(10, "19:00", "20:35", status="cancelled"), day(11, "10:00", "11:35")])[1] == [("10:00", "cancelled"), ("01:00", "scheduled")]
 
 
+def test_a_small_move_read_twice_stays_on(tmp_path):
+    put(tmp_path, OLD, source="inbox")
+    for at in (T1, T2):
+        assert report(tmp_path, [OFF, day(10, "12:30", "14:05")], at=at)[1] == [("03:30", "scheduled")]
+
+
 @pytest.mark.parametrize("known", [None, OLD])
 def test_a_booking_and_its_cancellation_in_one_report_end_cancelled(tmp_path, known):
     if known:

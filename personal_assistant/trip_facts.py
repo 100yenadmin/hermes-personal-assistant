@@ -132,7 +132,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         for off, on in ((off, on) for off in incoming for on in incoming if off['status'] == 'cancelled' != on['status']):
             # "12:00 is cancelled, you leave at 15:00" is a move, unless each of the two is about a saved flight of its own.
             known = _same_flight(saved.values(), on)
-            if (not _same_flight([off], on) or _apart(off, on, route=False) < NEAR
+            if (not _same_flight([off], on) or _apart(off, on, route=False) == dt.timedelta(0)
                     or exact(off) and _apart(known, off, route=False) != dt.timedelta(0)):
                 continue
             old_news = known and _time(on['observed_at']) < _time(known['observed_at'])
