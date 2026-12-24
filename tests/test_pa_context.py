@@ -76,6 +76,10 @@ class ContextTests(unittest.TestCase):
             for kind in ("notification", "observe_state"):
                 ledger.put("action", "pa:x:" + kind, {"title": "Parcel", "notification_state": "delivered"}, action_type=kind, status="done")
             self.assertEqual(retrieve(ledger, {"query": "parcel delivered"})["total"], 0)
+            with ledger.connect() as conn:  # The order goes by time, not by the kind of record.
+                conn.execute("update trips set created_at='2030-01-01T00:00:00+00:00'")
+            ledger.put("action", "old-meet", {"title": "Meet the plumber"}, action_type="commitment", status="pending")
+            self.assertEqual([item["record"] for item in retrieve(ledger, {"query": "meet"})["items"]], ["trip_entry", "action"])
             entry = ledger.get("trip", "trip-1")["fields"]["events"][0]
             found = retrieve(ledger, {"query": entry["summary"]})["items"][0]
             self.assertEqual((found["record"], found["summary"], found["start"]), ("trip_entry", entry["summary"], entry["start"]))

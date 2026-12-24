@@ -394,7 +394,7 @@ def _texts(value, path=""):
         yield path, value
     elif isinstance(value, dict):
         for key, item in value.items():
-            if not str(key).endswith(("_digest", "_ref", "_revision", "_action_id")) and key != "filed_text":  # The last one can hold old words.
+            if not str(key).endswith(("_digest", "_ref", "_revision", "_action_id")) and key not in {"filed_text", "supersedes"}:  # Those two can hold old words.
                 yield from _texts(item, str(key))
     elif isinstance(value, list):
         for item in value:
@@ -407,34 +407,34 @@ def _search(ledger, query, limit, offset):
     words = [word for word in words if len(word) > 2] or words
     hits = []
 
-    def add(summary, fields):
+    def add(summary, fields, made):
         texts = [(name, " ".join(text.split())) for name, text in _texts(fields)]
         found = {word: next(((name, text) for name, text in texts if word in text.casefold()), None) for word in words}
         if any(found.values()):
             places = dict.fromkeys(f"{name}: {text[max(0, text.casefold().find(word) - 60):][:160]}"
                                    for word, place in found.items() if place for name, text in [place])
-            hits.append((sum(place is not None for place in found.values()), {**summary, "found": list(places)[:3]}))
+            hits.append((sum(place is not None for place in found.values()), str(made or ""), {**summary, "found": list(places)[:3]}))
 
     for row in ledger.list("trip"):
         fields = row.get("fields", {})
         summary = {"trip_id": row["trip_id"], "title": row.get("title"), "status": row.get("status")}
-        add({"record": "trip", **summary}, {"title": row.get("title"), **{key: value for key, value in fields.items() if key != "events"}})
+        add({"record": "trip", **summary}, {"title": row.get("title"), **{key: value for key, value in fields.items() if key != "events"}}, row.get("created_at"))
         for event in fields.get("events", []):
             entry = {key: event.get(key) for key in ("summary", "start", "status")}
-            add({"record": "trip_entry", "trip_id": row["trip_id"], **entry}, {key: event.get(key) for key in ("summary", "location", "description")})
+            add({"record": "trip_entry", "trip_id": row["trip_id"], **entry}, {key: event.get(key) for key in ("summary", "location", "description")}, row.get("created_at"))
     for row in ledger.list("action"):
         fields = row["fields"]
         if row["action_type"] in _PROFILE_TYPES:
             if fields.get("state") != "retired":
                 about = {key: fields[key] for key in ("state", "name", "title", "text", "sensitive") if fields.get(key)}
-                add({"record": "profile", "identity": row["action_id"], "kind": row["action_type"], **about}, fields)
+                add({"record": "profile", "identity": row["action_id"], "kind": row["action_type"], **about}, fields, row.get("created_at"))
         elif row["action_type"] not in EVIDENCE_TYPES | _INTERNAL_TYPES | {"expense"}:
             summary = {key: value for key, value in _action_summary(row).items() if value is not None}
             if "title" not in summary and isinstance(fields.get("material_summary"), dict):  # A booking says there what it is.
                 summary["details"] = {str(key): str(value)[:160] for key, value in list(fields["material_summary"].items())[:12]}
-            add({"record": "action", **summary}, {"action_id": row["action_id"], **fields})
-    hits = sorted(reversed(hits), key=lambda hit: -hit[0])  # The newest first among equals.
-    result = {"kind": "search", "query": query, **_page([item for _, item in hits], limit, offset)}
+            add({"record": "action", **summary}, {"action_id": row["action_id"], **fields}, row.get("created_at"))
+    hits.sort(key=lambda hit: hit[:2], reverse=True)
+    result = {"kind": "search", "query": query, **_page([item for *_, item in hits], limit, offset)}
     if not hits:
         result["next_step"] = ("No trip, row or saved wish has these words. Expenses, time records and setup answers weren't searched, "
                                "nor were mail, calendar and past chats.")
