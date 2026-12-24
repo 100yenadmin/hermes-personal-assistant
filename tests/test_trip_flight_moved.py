@@ -240,6 +240,13 @@ def test_a_cancellation_of_the_old_time_is_told_and_can_be_made_to_count(tmp_pat
     assert "not_applied" not in report(tmp_path, [OFF], at="2026-11-05T00:00:00+00:00", source=source)[0]  # Nothing new then.
 
 
+def test_an_old_or_repeated_cancellation_is_told_at_most_once(tmp_path):
+    put(tmp_path, OLD, source="inbox")
+    put(tmp_path, NEW, at=T2, source="inbox")
+    assert "not_applied" not in report(tmp_path, [OFF], at=T1)[0]  # Read late, written before the move.
+    assert len(report(tmp_path, [OFF, OFF], at="2026-11-04T00:00:00+00:00")[0]["not_applied"]) == 1
+
+
 def test_every_earlier_time_is_remembered_and_stays_inside(tmp_path):
     for at, start in ((T0, "10:00"), (T1, "13:00"), (T2, "16:00")):
         put(tmp_path, day(10, start, "18:00"), at=at, source="inbox")
