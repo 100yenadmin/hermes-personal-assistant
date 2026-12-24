@@ -113,11 +113,11 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             if old and SOURCE_RANK[old['source']] > SOURCE_RANK[source]:
                 merged.update({k: old[k] for k in SCHEDULE})
                 merged['source'] = old['source']
-                if moved:
+                if any(abs(_time(seg[k]) - _time(old[k])) > dt.timedelta(minutes=5) for k in ('scheduled_departure', 'scheduled_arrival')):
                     not_applied.append({'segment_id': old['segment_id'], 'kept_departure': old['scheduled_departure'], 'kept_source': old['source'],
                                         'reported_departure': seg['scheduled_departure'], 'reported_arrival': seg['scheduled_arrival'],
                                         'reported_status': seg['status'], 'reported_source': source})
-                    if 'cancelled' in (old['status'], seg['status']):  # News about another time neither cancels this one nor brings it back.
+                    if moved and 'cancelled' in (old['status'], seg['status']):  # News about another time neither cancels this one nor brings it back.
                         merged['status'] = old['status']
             elif moved:  # An estimate belongs to the schedule it was made for.
                 for k in ('estimated_departure', 'estimated_arrival'):
@@ -137,6 +137,6 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
     result = {'trip_id': trip_id, 'digest': data['digest'], 'revision': data['revision'],
               'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': data['segments']}
     if not_applied:
-        result.update(not_applied=not_applied, tell_owner='The saved flight keeps its time, because it came from a stronger source than this report. Tell the owner '
+        result.update(not_applied=not_applied, tell_owner='The saved flight keeps its scheduled time, because it came from a stronger source than this report. Tell the owner '
                       'both times and the reported status. If the report is right, record it again with source user.')
     return result

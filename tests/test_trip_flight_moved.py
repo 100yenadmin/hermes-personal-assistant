@@ -126,6 +126,10 @@ def test_a_weaker_source_cannot_move_it_but_says_so(tmp_path):
     assert seen["segments"][0]["status"] == "scheduled"
     told = tw.dispatch(Ledger(tmp_path), {"action": "record_facts", "trip_id": "trip", "source": "inbox", "segments": [day(10, "10:00", "11:35")]})
     assert "both times" in told["tell_owner"]
+    small = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "06:40", "08:15")], "inbox")
+    assert small["not_applied"][0]["reported_departure"] == "2026-11-09T21:40:00+00:00"  # Twenty minutes can cost a flight.
+    called_off = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "06:40", "08:15", status="cancelled")], "inbox")
+    assert called_off["segments"][0]["status"] == "cancelled"  # So close, it can only be this flight.
     same = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "07:05", "08:40")], "inbox")
     assert "not_applied" not in same and "tell_owner" not in same
 

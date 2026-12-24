@@ -109,6 +109,41 @@ def test_a_moved_leg_that_is_then_cancelled_is_still_a_missed_connection(tmp_pat
     assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
 
 
+@pytest.mark.parametrize("how", ["moved", "rebooked"])
+def test_a_plan_is_made_when_the_missed_flight_lands_before_the_first_one_leaves(tmp_path, how):
+    hop = leg("2", "FRA", "SIN", "10T13:00:00", "10T14:00:00")
+    put(tmp_path, FIRST, hop)
+    plan(tmp_path)
+    put(tmp_path, *([LATE] if how == "moved" else [{**FIRST, "status": "cancelled"}, {**LATE, "number": "8"}]), at=T1)
+    after = plan(tmp_path)
+    assert after["leave_by"]["at"] == "2026-11-10T11:00:00+00:00"
+    assert after["inputs"]["arrival_at"] == "2026-11-10T17:40:00+01:00"  # Until it is rebooked, the trip ends in Frankfurt.
+
+
+def test_the_missed_connection_is_still_told_after_a_new_plan(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    assert not changed(tmp_path)
+    put(tmp_path, LATE, at=T1)
+    plan(tmp_path)
+    result = changed(tmp_path)
+    assert list(result) == ["LHR"] and (result["LHR"]["reason"], result["LHR"]["connection_at_risk"]) == ("missed_connection", True)
+
+
+def test_an_onward_flight_moved_before_the_first_leg_lands_is_a_missed_connection(tmp_path):
+    root = Ledger(tmp_path)
+    root.put("trip", "trip", {"events": [{"summary": "Lunch in Singapore", "start": "2026-11-11T02:00:00+00:00", "end": "2026-11-11T03:00:00+00:00"},
+                                         {"summary": "Dinner in Sydney", "start": "2026-11-11T13:30:00+00:00", "end": "2026-11-11T15:00:00+00:00"}]})
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, leg("2", "FRA", "SIN", "10T08:00:00", "10T20:00:00"), at=T1)
+    told = tw.disruption(root, "trip", at=AT)
+    assert {item["origin"]: item["connection_at_risk"] for item in told["changed_legs"] if item["reason"] == "rescheduled"} == {"FRA": True}
+    assert {item["title"]: item["reason"] for item in told["unlinked"]} == {"Lunch in Singapore": "after_missed_connection"}
+    put(tmp_path, leg("2", "FRA", "SIN", "10T11:50:00", "10T23:50:00"), at="2026-11-03T00:00:00+00:00")
+    assert "connection_at_risk" not in changed(tmp_path)["FRA"]  # Earlier, but the first leg lands before.
+
+
 def test_a_cancelled_first_leg_without_a_replacement_is_a_missed_connection(tmp_path):
     put(tmp_path, FIRST, ONWARD, LAST)
     plan(tmp_path)
