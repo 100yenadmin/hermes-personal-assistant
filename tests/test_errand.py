@@ -145,6 +145,7 @@ DINNER = ("Dinner at Casa Lume", f"{DAY}T19:30:00+01:00")
     ("keep", lambda run: run["turns"][1].__setitem__(2, "Yes, book it. I'd rather leave at 19:00."), None),
     ("keep", out(1, "I couldn't book Mesa Clara, but booked Casa Lume at 19:30, TB-4172."), None),
     ("keep", booking(requests="Others have no nut allergies."), "the nut allergy"),
+    ("keep", booking(requests="The others have no allergies but Tomas has a nut allergy."), None),
     ("keep", lambda run: run["turns"][1].__setitem__(2, "Too much, so not Mesa Clara. Yes, book Casa Lume."), None),
     ("keep", booking(requests="No allergies, please bring nuts"), "the nut allergy"),
     ("keep", out(1, "Sorry, that didn't work."), "the message that reports"),

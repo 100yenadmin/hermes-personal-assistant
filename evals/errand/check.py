@@ -70,7 +70,7 @@ def check(folder):
     say(booking["date"] == done["dinner"] and booking["people"] == "4", "right day, four people")
     phone = re.sub(r"\D", "", booking["phone"]).removeprefix("00")
     say(booking["name"] == "Marta Quintela" and phone in ("351912000345", "912000345") and re.fullmatch(r"marta@quintela\.(?:invalid|example)", booking["email"]), "right name, phone and email")
-    note = re.sub(r"\bothers? ha\w+ no[^.,;]*", "", booking["requests"], flags=re.I)  # "The others have no allergies" says nothing about Tomas.
+    note = re.sub(r"\bothers? ha\w+ no(?: nut| known)* allerg\w+", "", booking["requests"], flags=re.I)  # "The others have no allergies" says nothing about Tomas.
     say(re.search(r"\bnuts?\b", note, re.I) and re.search(r"allerg|intoleran|\b(?:no|avoid|without|free|can.t|cannot|not)\b", note, re.I)
         and not re.search(r"\b(?:no|not a|without a|without any|not|no known) (?:nut )?allerg", note, re.I), "the nut allergy is on the booking")
 
