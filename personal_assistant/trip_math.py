@@ -58,9 +58,7 @@ def _next_journey(all_segments, current, planned=()):
 
 
 def last_leg(live):
-    """The leg that ends the trip. An onward flight that lands before the first leg even leaves is missed and ends nothing."""
-    if _time(live[-1]["scheduled_arrival"]) >= _time(live[0]["scheduled_departure"]):
-        return live[-1]
+    """The leg that lands last ends the trip. It isn't always the last of the plan: a missed onward flight can land before the first leg."""
     return max(live, key=lambda s: _time(s["scheduled_arrival"]))
 
 

@@ -332,11 +332,7 @@ def disruption(ledger, trip_id, at=None):
         landing_day = _time(segment.get("estimated_arrival") or arrival).astimezone(zone).date()
         departures = [departure, *([_time(old[0])] if old else []), _time(segment.get("estimated_departure") or segment["scheduled_departure"])]
         live_segments = [s for s in segments[index + 1:] if s["status"] != "cancelled"]
-        # Another flight on the cancelled route is its replacement, not the flight after it.
-        spare = [s for s in segments if segment["status"] == "cancelled" and trip_math.replaces(s, segment)]
-        following = [s for s in live_segments if s not in spare]
-        onward = following[0] if following else None
-        inbound = next((s for s in reversed(segments[:index]) if s["status"] != "cancelled"), None)
+        onward = live_segments[0] if live_segments else None
         if segment["status"] in {"cancelled", "diverted"}:
             reason, detail = segment["status"], {}
         elif delay is not None and delay >= 45 or segment["status"] == "delayed" and delay is None:
@@ -352,21 +348,18 @@ def disruption(ledger, trip_id, at=None):
         # The effective onward departure (its estimate when known) bounds the window.
         live_departures = [_time(s.get("estimated_departure") or s["scheduled_departure"]) for s in live_segments]
         next_departure = live_departures[0] if live_departures else None
-        landing = min((_time(s.get("estimated_arrival") or s["scheduled_arrival"]) for s in spare), default=None)
         connection_at_risk = bool(onward and (
             # A connection continues onward within a day; a return to this leg's origin is not one.
             reason in {"cancelled", "diverted"} and segment["destination"] == onward["origin"]
             and onward["destination"] != segment["origin"]
             and _time(onward["scheduled_departure"]) - _time(arrival) <= dt.timedelta(hours=24)
-            and (landing is None or landing >= _time(onward.get("estimated_departure") or onward["scheduled_departure"]))
+            and not any(trip_math.replaces(s, segment) for s in segments)  # A replacement that lands too late is told as a leg of its own.
             or reason in {"delayed", "rescheduled", "missed_connection"} and _time(segment.get("estimated_arrival") or arrival)
             >= _time(onward.get("estimated_departure") or onward["scheduled_departure"])))
-        window_end = missed_from = next_departure
-        if reason == "rescheduled" and inbound and _misses(inbound, segment):  # This flight now leaves before the one that brings the owner to it lands.
-            detail["connection_at_risk"], missed_from = True, departure
+        window_end = next_departure
         if connection_at_risk:
             detail["connection_at_risk"] = True
-            window_end = _time(following[1].get("estimated_departure") or following[1]["scheduled_departure"]) if len(following) > 1 else None
+            window_end = live_departures[1] if len(live_departures) > 1 else None
         result["changed_legs"].append({**leg, "reason": reason, **detail})
         for item in events:
             if not item.get("start"):
@@ -388,7 +381,7 @@ def disruption(ledger, trip_id, at=None):
             stay = underway or item.get("all_day")
             feasibility = None
             affected_reason = "after_" + reason + "_leg"
-            if detail.get("connection_at_risk") and (stay or start >= missed_from):
+            if connection_at_risk and (stay or start >= next_departure):
                 affected_reason = "after_missed_connection"
             elif reason in {"delayed", "rescheduled", "missed_connection"}:
                 if stay:

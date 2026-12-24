@@ -63,7 +63,8 @@ def test_the_last_leg_moved_past_the_way_home_is_at_risk(tmp_path):
     put(tmp_path, out, home)
     plan(tmp_path)
     put(tmp_path, leg("1", "LHR", "FRA", "10T18:30:00", "10T20:10:00"), at=T1)
-    assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
+    result = changed(tmp_path)
+    assert list(result) == ["LHR"] and result["LHR"]["connection_at_risk"] is True
 
 
 def test_a_plan_made_while_the_first_leg_is_in_the_air_keeps_the_whole_trip(tmp_path):
@@ -138,10 +139,11 @@ def test_an_onward_flight_moved_before_the_first_leg_lands_is_a_missed_connectio
     plan(tmp_path)
     put(tmp_path, leg("2", "FRA", "SIN", "10T08:00:00", "10T20:00:00"), at=T1)
     told = tw.disruption(root, "trip", at=AT)
-    assert {item["origin"]: item["connection_at_risk"] for item in told["changed_legs"] if item["reason"] == "rescheduled"} == {"FRA": True}
+    assert [(item["origin"], item["reason"], item.get("connection_at_risk", False)) for item in told["changed_legs"]] == [
+        ("LHR", "missed_connection", True), ("FRA", "rescheduled", False)]
     assert {item["title"]: item["reason"] for item in told["unlinked"]} == {"Lunch in Singapore": "after_missed_connection"}
     put(tmp_path, leg("2", "FRA", "SIN", "10T11:50:00", "10T23:50:00"), at="2026-11-03T00:00:00+00:00")
-    assert "connection_at_risk" not in changed(tmp_path)["FRA"]  # Earlier, but the first leg lands before.
+    assert list(changed(tmp_path)) == ["FRA"]  # Earlier, but the first leg lands before.
 
 
 def test_a_cancelled_first_leg_without_a_replacement_is_a_missed_connection(tmp_path):
