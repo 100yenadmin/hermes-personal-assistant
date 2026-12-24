@@ -84,8 +84,8 @@ def _same_flight(saved, new):
 
 def _names_old_time(segment, seg):
     """Whether `seg` is about this flight, at a time it was moved away from."""
-    at = _time(seg['scheduled_departure'])
-    return bool(_same_flight([segment], seg)) and _apart(segment, seg, route=False) >= NEAR and any(abs(_time(old) - at) < NEAR for old in segment.get('moved_from', []))
+    at, gap = _time(seg['scheduled_departure']), _apart(segment, seg)
+    return gap is not None and gap >= NEAR and any(abs(_time(old) - at) < NEAR for old in segment.get('moved_from', []))
 
 
 def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expected_digest=None):
@@ -128,16 +128,13 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         saved = {s['segment_id']: s for s in data.get('segments', [])}
         before, told = dict(saved), {}
         exact = lambda seg: any(_apart(s, seg) == dt.timedelta(0) for s in data.get('segments', []))
-        rows, gone = list(incoming), {}
-        for off, on in ((off, on) for off in incoming for on in incoming if off['status'] == 'cancelled' != on['status']):
-            # "12:00 is cancelled, you leave at 15:00" is a move, unless each of the two is about a saved flight of its own.
-            known = _same_flight(saved.values(), on)
-            if (not _same_flight([off], on) or _apart(off, on, route=False) == dt.timedelta(0)
-                    or exact(off) and (not known or _apart(known, off, route=False) != dt.timedelta(0))):
-                continue
-            old_news = known and _time(on['observed_at']) < _time(known['observed_at'])
-            rows = [row for row in rows if row is not (on if old_news else off)]
-            if not old_news:
+        about = lambda seg: _same_flight(before.values(), seg)
+        news = [seg for seg in incoming if not (known := about(seg)) or _time(seg['observed_at']) >= _time(known['observed_at'])]
+        rows, gone = list(news), {}
+        for off, on in ((off, on) for off in news for on in news if off['status'] == 'cancelled' != on['status']):
+            # "12:00 is cancelled, you leave at 15:00" is a move, unless the two are about different saved flights.
+            if _same_flight([off], on) and _apart(off, on, route=False) > dt.timedelta(0) and about(off) in (None, about(on)):
+                rows = [row for row in rows if row is not off]
                 gone.setdefault(id(on), []).append(off['scheduled_departure'])
         for seg in sorted(rows, key=lambda seg: not exact(seg)):  # A row that names a saved time is about that flight.
             late = next((s for s in saved.values() if _names_old_time(s, seg)), None) if seg['status'] == 'cancelled' and not exact(seg) else None
@@ -147,7 +144,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                 continue
             dropped = gone.get(id(seg), [])
             # Two flights in one report are two flights: match each with what was saved before, unless a row is only repeated.
-            old = next((saved[name] for name, row in told.items() if (gap := _apart(row, seg)) is not None and gap < NEAR), None) or _same_flight(before.values(), seg)
+            old = next((saved[name] for name, row in told.items() if (gap := _apart(row, seg)) is not None and gap < NEAR), None) or about(seg)
             if old:
                 before.pop(old['segment_id'], None)
                 seg = {**seg, 'segment_id': old['segment_id']}  # Plans and notices know the flight by its first id.
