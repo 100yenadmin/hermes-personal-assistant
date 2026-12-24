@@ -83,8 +83,8 @@ def _trip_summary(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-ALARM = ("PA can't see whether this rings. Before you mention it to the owner, look for its action_id in pulse list; "
-         "if it isn't there, or you have no pulse, say that no alarm is set.")
+ALARM = ("PA can't see whether this rings. Before you mention it to the owner, look in pulse list for an active wake whose note "
+         "names this action_id. If you find none, or have no pulse, say that you can't confirm an alarm: the list shows only this chat's wakes.")
 
 
 def _alarm(row: dict[str, Any]) -> dict[str, Any]:
