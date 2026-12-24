@@ -54,6 +54,20 @@ def facts(ledger, trip_id):
     return {**data, 'segments': segments}
 
 
+def _same_flight(saved, new):
+    """The stored flight that `new` is a report about, or None. An airline can move a flight to another date; its number doesn't leave twice a day."""
+    leaves, found = _time(new['scheduled_departure']), []
+    for old in saved:
+        if (old['carrier'], old['number']) != (new['carrier'], new['number']):
+            continue
+        left = _time(old['scheduled_departure'])
+        gap, zone, other_route = abs(leaves - left), ZoneInfo(old['origin_timezone']), any(old[k] != new[k] for k in ('origin', 'destination'))
+        same_day = left.date() == leaves.date() if other_route else left.astimezone(zone).date() == leaves.astimezone(zone).date()
+        if same_day or not other_route and gap < dt.timedelta(hours=12):
+            found.append((other_route, gap, old['segment_id'], old))
+    return min(found, key=lambda item: item[:3])[3] if found else None
+
+
 def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expected_digest=None):
     if source not in SOURCES or not isinstance(segments, list) or not 1 <= len(segments) <= 8:
         raise ValueError('invalid flight source or segments (1-8 required)')
@@ -86,13 +100,20 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             raise ValueError('flight facts digest changed')
         saved = {s['segment_id']: s for s in data.get('segments', [])}
         for seg in incoming:
-            old = saved.get(seg['segment_id'])
+            old = _same_flight(saved.values(), seg)
+            if old:
+                seg = {**seg, 'segment_id': old['segment_id']}  # Plans and notices know the flight by its first id.
+            elif seg['segment_id'] in saved:  # Held by a flight that was moved away from this date.
+                seg = {**seg, 'segment_id': next(name for n in range(2, 10) if (name := f"{seg['segment_id']}:{n}") not in saved)}
             if old and _time(seg['observed_at']) < _time(old['observed_at']):
                 continue
             merged = {**(old or {}), **seg}
             if old and SOURCE_RANK[old['source']] > SOURCE_RANK[source]:
                 merged.update({k: old[k] for k in SCHEDULE})
                 merged['source'] = old['source']
+            for k in ('departure', 'arrival'):  # An estimate belongs to the schedule it was made for.
+                if old and merged['scheduled_' + k] != old['scheduled_' + k] and 'estimated_' + k not in seg:
+                    merged.pop('estimated_' + k, None)
             changed_fields.update(k for k in (*SCHEDULE, *OPTIONAL, 'status') if merged.get(k) != (old or {}).get(k))
             saved[seg['segment_id']] = merged
         if len(saved) > 8:
