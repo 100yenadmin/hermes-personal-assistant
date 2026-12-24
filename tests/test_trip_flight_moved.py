@@ -288,6 +288,12 @@ def test_a_cancelled_flight_and_its_replacement_with_another_number_are_two(tmp_
     assert report(tmp_path, [OFF, {**NEW, "number": "777"}])[1] == [("03:00", "cancelled"), ("06:00", "scheduled")]
 
 
+def test_a_cancellation_next_to_a_flight_between_other_airports_counts(tmp_path):
+    put(tmp_path, OLD, source="inbox")
+    rows = [{**OFF, "destination": "AKJ"}, {**NEW, "origin": "NRT", "destination": "AKJ"}]
+    assert report(tmp_path, rows)[1] == [("03:00", "cancelled"), ("06:00", "scheduled")]
+
+
 def test_a_repeated_row_leaves_the_other_day_alone(tmp_path):
     tf.record_facts(Ledger(tmp_path), "trip", [day(10, "19:00", "20:35"), day(11, "19:00", "20:35")], "inbox", observed_at=T0)
     assert report(tmp_path, [day(11, "08:00", "09:35")] * 2)[1] == [("23:00", "scheduled"), ("10:00", "scheduled")]
