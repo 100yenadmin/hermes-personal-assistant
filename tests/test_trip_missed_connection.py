@@ -321,6 +321,16 @@ def test_a_moved_leg_gets_the_same_allowance_as_a_late_one(tmp_path):
         assert changed(tmp_path)["LHR"].get("connection_at_risk") is missed
 
 
+@pytest.mark.parametrize("first", [{**FIRST, "estimated_arrival": "2026-11-10T13:30:00+00:00"}, leg("1", "LHR", "FRA", "10T11:50:00", "10T13:30:00")])
+def test_a_missed_flight_whose_real_departure_is_known_stays_missed(tmp_path, first):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, first, at=T1)
+    assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
+    put(tmp_path, {**ONWARD, "status": "departed", "estimated_departure": "2026-11-10T13:05:00+00:00"}, at="2026-11-03T00:00:00+00:00")
+    assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
+
+
 def test_a_plan_made_in_the_air_keeps_the_onward_flight_that_would_have_landed_first(tmp_path):
     put(tmp_path, FIRST, leg("2", "FRA", "SIN", "10T12:00:00", "10T14:00:00"))
     plan(tmp_path)

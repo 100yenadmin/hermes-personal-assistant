@@ -286,13 +286,14 @@ def _entry_time(value, zone):
 
 
 def _misses(first, onward, minutes=0):
-    """Whether `first` brings the owner to `onward` too late. One that has left may have left late with the owner on it, so allow `minutes`."""
+    """Whether `first` brings the owner to `onward` too late, by more than `minutes`."""
     return first["destination"] == onward["origin"] and _time(first.get("estimated_arrival") or first["scheduled_arrival"]) >= _time(
         onward.get("estimated_departure") or onward["scheduled_departure"]) + dt.timedelta(minutes=minutes)
 
 
 def _allowance(onward):
-    return 45 if onward["status"] in {"departed", "landed"} else 0
+    """A flight that has left may have left late with the owner on it. With its real departure time known there is nothing to allow for."""
+    return 45 if onward["status"] in {"departed", "landed"} and not onward.get("estimated_departure") else 0
 
 
 def _missed(first, onward):
