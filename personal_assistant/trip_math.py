@@ -49,7 +49,7 @@ def _in_progress_journeys(segments, current, *, first_watched=None):
         journey = _next_journey(remaining, scheduled_start)
         remaining = [s for s in remaining if s not in journey]
         # Keep the cutoff from the full itinerary, even for a watch that began during a layover.
-        if remaining and current >= _time(remaining[0]["scheduled_departure"]):
+        if remaining and current >= _time(remaining[0]["scheduled_departure"]) >= _time(journey[0]["scheduled_departure"]):
             continue
         if floor is not None:
             # A same-origin replacement can leave earlier than the cancelled leg it replaces.
