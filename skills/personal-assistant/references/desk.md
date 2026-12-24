@@ -80,8 +80,8 @@ dropped, ended or never set, or it rang and the row is still open. Fix such a ro
 same turn. If its turn already ran, check first what it did: close the row only if
 `done_when` is met, and don't repeat what is done. If the date passed unnoticed, first
 do what the row asks, and check a report that says done. If `why` says that its wake was
-never confirmed, look in `pulse list` for the row's ID and record that wake with
-`wake_receipt`. Otherwise `update` it with only `action_id` and `next_at`: the same one,
+never confirmed, look in `pulse list` for the row's ID and, if that wake is due at the row's date,
+record it with `wake_receipt` and the row's `wake_request` as `revision`. Otherwise `update` it with only `action_id` and `next_at`: the same one,
 or a new time if that has passed. Then create the wake it returns. If `pulse` refuses,
 tell the owner once and go on; asking again changes nothing. `unchecked` means that
 HeartBeat gave no answer: never tell the owner that this promise is covered.

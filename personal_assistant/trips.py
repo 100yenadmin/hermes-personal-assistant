@@ -157,8 +157,7 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
             invalidated[identity] = changed
         parsed.append(item)
     if not complete:
-        old.update({e["source_record_id"]: e for e in parsed})
-        parsed = list(old.values())
+        parsed = list({**old, **{e["source_record_id"]: e for e in parsed}}.values())
     else:
         # A missing item is a source gap, not cancellation authorization.
         for identity in old.keys() - seen:
@@ -174,6 +173,13 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
         fields["guide"] = safe_text(guide)
     if subscriptions is not None:
         fields["subscriptions"] = [safe_url(url) for url in subscriptions if safe_url(url)]
+    # A cancelled entry can come back under a new id. Told once: when that copy is new, or on again.
+    taken_off = [event for event in parsed if _cancelled(event) and event.get("said")]
+    for event in parsed if taken_off else []:
+        before = old.get(event.get("source_record_id"), {})
+        if event.get("source_record_id") in seen and not event.get("said") and _still_on(event) and (not before or _cancelled(before)) \
+                and _same_entry(taken_off, event) and (event["summary"], event["start"]) not in {(item["entry"], item["start"]) for item in ended}:
+            ended.append({"entry": event["summary"], "start": event["start"], "owner_said": "CANCELLED", "now": event["status"]})
     ledger.put("trip", trip_id, fields, title=title, status="active", invalidate=invalidated)
     return {"trip_id": trip_id, "events": len(parsed), "timed": sum(not e["all_day"] for e in parsed), "all_day": sum(e["all_day"] for e in parsed), "source_gaps": sum(bool(e.get("source_missing")) for e in parsed),
             **({"owner_marks_ended": ended, "owner_marks_note": "The new source replaces what the owner had said about these entries; tell them what it says now."} if ended else {})}
@@ -212,9 +218,11 @@ def session_note(ledger):
             continue
         try:
             first, last = _trip_days(row)
-            off = sorted((str(event.get("start"))[:10], str(event.get("end") or event.get("start"))[:10], " ".join(str(event.get("summary") or "entry").split())[:40])
-                         for event in row["fields"].get("events") or [] if isinstance(event, dict) and _cancelled(event))
-            off = [f"{name} ({day})" for day, ends, name in off if ends >= str(today - dt.timedelta(days=1))]
+            events = [event for event in row["fields"].get("events") or [] if isinstance(event, dict)]
+            off = [event for event in events if _cancelled(event) and str(event.get("end") or event.get("start"))[:10] >= str(today - dt.timedelta(days=1))]
+            off = sorted(((str(event.get("start"))[:10], " ".join(str(event.get("summary") or "entry").split())[:40], event) for event in off), key=lambda item: item[:2])
+            off = [f"{name} ({day}{', but another entry has it on' if n < 3 and any(_still_on(other) for other in _same_entry(events, event)) else ''})"
+                   for n, (day, name, event) in enumerate(off)]
         except Exception:
             continue  # One odd record never hides the other trips.
         if last:
@@ -288,6 +296,7 @@ _FLIGHT = re.compile(r"(?i:\b(?:flights?|fly|flying|flug|vuelo|vol|air|airlines?
                      r"|(?<![A-Za-z0-9])(?:[A-Z]{2,3}|[A-Z]\d|\d[A-Z])\s*\d{1,4}(?![A-Za-z0-9])|\b[A-Z]{3}\s*(?:-|–|>|to)\s*[A-Z]{3}\b")
 _CODE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2,3}|[A-Z]\d|\d[A-Z])\s*(\d{1,4})(?![A-Za-z0-9])")
 _AROUND_A_FLIGHT = re.compile(r"\b(?:check.?in|taxi|cab|transfer|shuttle|parking|lounge|pick.?up|drop.?off|hotel)\b", re.I)
+_AROUND_JA_KO = re.compile("チェックイン|タクシー|送迎|ホテル|ラウンジ|체크인|택시|픽업|셔틀|호텔|라운지")
 
 
 def _around_a_flight(event):
@@ -359,6 +368,14 @@ def _copies(events, event):
     return [other for other in events if other is event or is_flight(event) and not _repeats(event) and same(other)]
 
 
+def _same_entry(events, event):
+    """Its copies: another entry for the same flight, or one with the same name and start."""
+    flights = _copies(events, event)
+    name = lambda other: " ".join(str(other.get("summary") or "").split()).casefold()
+    return [other for other in events if other is not event and (any(other is copy for copy in flights) or name(event) and
+            (name(other), other.get("start")) == (name(event), event.get("start")) and not _repeats(other) and not _repeats(event))]
+
+
 def called_off(ledger, trip_id, departure):
     """For a watch planned without flight facts: its flight is cancelled on the saved trip, and no other flight leaves then.
 
@@ -389,14 +406,38 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     names = [" ".join(str(event.get("summary") or "").split()) for event in events]
     # Whole words only: ZZ 71 is not ZZ 712.
     words = re.compile(rf"(?<![A-Za-z0-9]){re.escape(wanted)}(?![A-Za-z0-9])")
+    asked = _codes({"summary": str(entry or "").upper()})
+    number = re.fullmatch(r"(?:flight )?(?:[a-z]{2}|[a-z]\d|\d[a-z]) ?\d{1,4}", wanted)  # Only the flight, not "taxi for ZZ712".
+    around = []
     found = [i for i, event in enumerate(events) if wanted and wanted in {str(event.get("uid")).casefold(), names[i].casefold()}] \
-        or [i for i, name in enumerate(names) if wanted and words.search(name.casefold())]
+        or [i for i, name in enumerate(names) if wanted and (words.search(name.casefold()) or number and asked <= _codes(events[i]))]  # ZZ712 for ZZ 712.
+    if asked and not any(wanted == str(events[i].get("uid")).casefold() for i in found):
+        # The flight itself, not the taxi to it; and its own entry before one that names several flights.
+        around = [i for i in found if number and (_around_a_flight(events[i]) or _AROUND_JA_KO.search(names[i]) and not _CODE.match(names[i]))]
+        fitting, days = found, lambda those: {str(events[i].get("start"))[:10] for i in those}
+        found = [i for i in found if i not in around]
+        found = [i for i in found if _codes(events[i]) == asked] or found
+        if found and days(fitting) - days(found):
+            found = fitting  # The same number on another day: the owner's word doesn't say which one.
+        elif any(asked < _codes(events[i]) and wanted != names[i].casefold() for i in found):
+            several = next(i for i in found if asked < _codes(events[i]))
+            raise ValueError(f"this entry names several flights, and a mark counts for all of them: {names[several][:80]} (uid {events[several].get('uid')}). "
+                             f"Use its uid if the owner said that all of them are {mark}, or if it is one flight after all (two airlines' numbers, a gate, a date). For one of them, leave the entry and save that flight's status with "
+                             "trip_watch_plan action=record_facts; tell the owner that the entry still shows both")
     if any(_repeats(events[i]) for i in found) and len({events[i].get("uid") for i in found}) == 1:
         raise ValueError("this entry repeats, and a mark would take every date off; change that date in the calendar it came from")
     copies = _copies(events, events[found[0]]) if found else []
+    if not found and number and asked:
+        from .trip_facts import facts
+        keys = ("carrier", "number", "origin", "destination", "origin_timezone", "destination_timezone", "scheduled_departure", "scheduled_arrival")
+        stored = [{key: segment.get(key) for key in keys} for segment in facts(ledger, trip_id).get("segments") or []
+                  if (segment.get("carrier"), str(segment.get("number")).lstrip("0")) in {(airline, str(number)) for airline, number in asked}]
+        if stored:
+            raise ValueError("no entry of the trip names this flight, but it is stored as a flight: save its status with trip_watch_plan "
+                             "action=record_facts, source user, and the values of the right one: " + json.dumps(stored[:3]))
     if not found or any(events[i] not in copies for i in found):
         raise ValueError(("no entry fits" if not found else "more than one entry fits") + "; use one uid: "
-                         + "; ".join(f"{names[i][:60]} ({event.get('start')}, uid {event.get('uid')})" for i, event in list(enumerate(events))[:8]))
+                         + "; ".join(f"{names[i][:60]} ({event.get('start')}, uid {event.get('uid')})" for i, event in sorted(enumerate(events), key=lambda pair: pair[0] not in (found or around))[:8]))
     event, stamp, invalid = events[found[0]], now(), {}
     for copy in copies:
         if str(copy.get("status")).upper() != mark.upper() and copy.get("source_record_id"):
@@ -404,7 +445,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
         copy.update(said={"quote": safe_text(quote.strip()), "at": stamp, "source": _source_facts(copy)}, status=mark.upper())
     ledger.put("trip", trip_id, {"events": events}, invalidate=invalid)
     result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"],
-              "next_step": "Only the saved trip changed; nothing was changed with a provider."}
+              "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it, unless they already asked for that calendar change. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there."}
     if mark == "cancelled":
         result["still_planned"] = still_planned(events, event)
         result["next_step"] += (" Tell the owner what this does to each entry in still_planned that depends on it, and the first deadline.")

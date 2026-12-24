@@ -42,7 +42,7 @@ def _clock(identity, fields, answer, zone, at):
         if date - at >= HORIZON:
             return {"state": "later", "why": "HeartBeat takes a wake at most 14 days ahead; set it when the date is closer"}
         if fields.get("wake_request"):
-            return {"state": "none", "why": f"its wake was never confirmed; if pulse list shows Desk {identity}, record that one"}
+            return {"state": "none", "why": f"its wake was never confirmed; if pulse list shows Desk {identity}, due at the row's date, record that one"}
         return {"state": "none", "why": "no wake was set"}
     if not isinstance(wake, str) or wake not in answer:
         return {"state": "unchecked", "why": "HeartBeat gave no answer"}
