@@ -153,6 +153,28 @@ def test_a_cancelled_first_leg_without_a_replacement_is_a_missed_connection(tmp_
     assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
 
 
+@pytest.mark.parametrize("landing,missed", [("20T11:40:00", False), ("20T15:00:00", True)])
+def test_a_cancelled_leg_on_the_way_home_outside_the_plan(tmp_path, landing, missed):
+    home = leg("4", "SIN", "FRA", "20T01:00:00", "20T10:00:00"), leg("5", "FRA", "LHR", "20T12:00:00", "20T13:40:00")
+    put(tmp_path, FIRST, ONWARD, *home)
+    plan(tmp_path)
+    late = landing > "20T12"
+    put(tmp_path, {**home[0], "status": "cancelled"}, leg("9", "SIN", "FRA", "20T06:00:00" if late else "20T02:40:00", landing), at=T1)
+    assert any(item.get("connection_at_risk") for item in tw.disruption(Ledger(tmp_path), "trip", at=AT)["changed_legs"]) is missed
+
+
+def test_the_warning_ends_when_the_missed_flight_is_recorded_as_cancelled(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, LATE, leg("6", "FRA", "SIN", "10T19:00:00", "11T03:00:00"), at=T1)
+    plan(tmp_path)
+    told = tw.disruption(Ledger(tmp_path), "trip", at=AT)
+    assert told["changed_legs"][0]["connection_at_risk"] and "status cancelled" in told["next_step"]
+    put(tmp_path, {**ONWARD, "status": "cancelled"}, at="2026-11-03T00:00:00+00:00")
+    plan(tmp_path)
+    assert not any(item.get("connection_at_risk") for item in changed(tmp_path).values())
+
+
 def test_what_hangs_on_the_missed_flight_is_listed_up_to_the_next_one(tmp_path):
     root = Ledger(tmp_path)
     root.put("trip", "trip", {"events": [{"summary": title, "start": f"2026-11-{start}+00:00", "end": f"2026-11-{end}+00:00"} for title, start, end in (

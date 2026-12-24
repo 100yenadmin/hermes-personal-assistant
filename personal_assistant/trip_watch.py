@@ -353,7 +353,7 @@ def disruption(ledger, trip_id, at=None):
             reason in {"cancelled", "diverted"} and segment["destination"] == onward["origin"]
             and onward["destination"] != segment["origin"]
             and _time(onward["scheduled_departure"]) - _time(arrival) <= dt.timedelta(hours=24)
-            and not any(trip_math.replaces(s, segment) for s in segments)  # A replacement that lands too late is told as a leg of its own.
+            and not any(trip_math.replaces(s, segment) and not _misses(s, onward) for s in segments)
             or reason in {"delayed", "rescheduled", "missed_connection"} and _time(segment.get("estimated_arrival") or arrival)
             >= _time(onward.get("estimated_departure") or onward["scheduled_departure"])))
         window_end = next_departure
@@ -424,6 +424,9 @@ def disruption(ledger, trip_id, at=None):
             "affected booking (keep, move or cancel, with its cancellation deadline) and the cost and time difference the "
             "provider pages show. Change nothing until the owner picks one option; then prepare each change as its own "
             "exact action and record each confirmed readback with action_result follow_through.")
+        if any(leg.get("connection_at_risk") for leg in result["changed_legs"]):
+            result["next_step"] += (" If the owner already has another flight for a missed one, save it and record the missed one with "
+                                    "status cancelled; until then it is listed as missed.")
     if off:
         result["next_step"] += (" The entries in cancelled_entries are off. Name every entry listed here that depends on one of them, "
                                 "and say what can be kept, moved or cancelled. Change nothing until the owner picks.")
