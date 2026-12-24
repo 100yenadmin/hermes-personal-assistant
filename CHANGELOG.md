@@ -21,7 +21,7 @@ PA asks before it changes an event on the owner's calendar, a reminder without a
 
 **Hermes v1.1.0 (#458).** Every change is now tested on Hermes v1.1.0 (`064c0c9d`) and on v1.0.8: the install with the security scan on, the desk hooks, and the whole test suite in that Hermes's own environment, where a skipped test counts as a failure. Two test chats on v1.1.0 went right (#459).
 
-**In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8, the guided setup up to the first trip offer, all five flight and weather alert tests, and a booking reminder whose alarm had been forgotten all worked with made-up data: PA set the missing alarm, it rang once, and the one for the old time stayed silent. With the desk hooks in watching mode, a promise in words only was logged without a word to the model, and a recorded one rang and closed its row (#466).
+**In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8, the guided setup up to the first trip offer, all five flight and weather alert tests, and a booking reminder whose alarm had been forgotten all worked with made-up data: PA set the missing alarm, it rang once, and the one for the old time stayed silent. With the desk hooks in watching mode, a promise in words only was logged without a word to the model, and a recorded one rang, and its row was closed in that turn (#466).
 
 **Tests (repository only; #457).** The scorers of the made-up tests no longer misjudge two wordings. Two rules that were often wrong are gone; a reader checks those cases.
 
@@ -37,7 +37,7 @@ PA asks before it changes an event on the owner's calendar, a reminder without a
 - The same booking recorded twice gives two alarms.
 - The limits of 0.38 still hold: HeartBeat's quiet hours, `/new`, no lock behind the yes for mail and invitations, and reminders after a time zone switch (#433).
 - Six Hermes modules that PA imports aren't on Hermes's public list. `hermes plugins validate` warns about them (#460).
-- Not proven: a real airline mail, and a real Telegram chat on this version.
+- Not proven: a real airline mail, a real Telegram chat on this version, and, in a running gateway, the desk hooks' other checks and enforce mode.
 
 Python files change, so the gateway needs a restart.
 
