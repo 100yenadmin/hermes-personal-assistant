@@ -48,7 +48,7 @@ Whenever you stop before step 8 (at the reservation form because the user said n
 ## Changes and cancellations
 
 Find the existing booking in `travel-ledger`, its confirmation email or the provider page; verify the venue, date and booking identity before preparing a change or cancellation.
-Show the old and proposed details, fee, refund or penalty, and the deadline with its time zone in the approval packet. Stop for an explicit yes before the final change or cancel control, including free cancellations.
+Show the old and proposed details, fee, refund or penalty, and the deadline with its time zone in the approval packet. If the booking is on their calendar, name that event and its change there too, so that one yes covers both. Stop for an explicit yes before the final change or cancel control, including free cancellations.
 Never cancel in order to rebook without approval. If the change needs the user's login or app, preserve the preparation and give exact steps to the review screen and final control. Read back the result before updating the ledger or reporting completion.
 
 ## Must Not

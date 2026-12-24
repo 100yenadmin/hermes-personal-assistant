@@ -137,7 +137,7 @@ def test_no_trip_booking_can_be_cancelled(ledger):
     prepare(ledger, action_id=NEW, trip_id=None)
     result = replace(ledger, {"replaces": ACTION})
     assert result["replaced"] == ACTION
-    assert result["next_step"] == OLD_EVENT and "ask before you change or remove it" in OLD_EVENT and "Never touch an event with guests" in OLD_EVENT
+    assert result["next_step"] == OLD_EVENT and "ask before you change or remove it" in OLD_EVENT and "unless they already said yes to that calendar change" in OLD_EVENT and "Leave an event with guests" in OLD_EVENT
     assert ledger.get("trip", TRIP)["fields"]["events"] == [OTHER]
 
 

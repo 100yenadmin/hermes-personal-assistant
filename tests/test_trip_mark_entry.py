@@ -613,7 +613,7 @@ def test_one_of_two_flights_in_an_entry_does_not_take_the_other_off(ledger):
     both = entry("both", "Fly AAA-CCC (ZZ 712, ZZ 45)", day, all_day=True)
     ledger.put("trip", "lake", {"events": [both]})
     for word in ("ZZ 45", "zz712"):
-        with pytest.raises(ValueError, match=r"names several flights.*ZZ 712, ZZ 45\) \(uid both\).*all of them are cancelled.*record_facts"):
+        with pytest.raises(ValueError, match=r"names several flights.*ZZ 712, ZZ 45\) \(uid both\).*all of them are cancelled, or if it is one flight after all.*record_facts"):
             mark(ledger, word)
     assert ledger.get("trip", "lake")["fields"]["events"][0]["status"] == "CONFIRMED" and stored(ledger, "lake")["segments"][0]["status"] == "scheduled"
     ledger.put("trip", "lake", {"events": [both, entry("own", "Flight ZZ 712", f"{day}T18:00:00+00:00")]})
@@ -629,16 +629,16 @@ def test_a_cancelled_entry_that_comes_back_under_a_new_id_is_told_once(ledger, u
     back = again()
     assert [(item["entry"], item["owner_said"], item["now"]) for item in back["owner_marks_ended"]] == [
         (next(e["summary"] for e in ledger.get("trip", "lake")["fields"]["events"] if e["uid"] == "new-id"), "CANCELLED", "CONFIRMED")]
-    assert "CANCELLED" not in session_note(ledger)  # The note says what the leave times go by.
+    assert ", but another entry has it on)" in session_note(ledger)  # Neither side is lost.
     assert "owner_marks_ended" not in again()
     mark(ledger, "new-id")
-    assert "CANCELLED" in session_note(ledger) and "owner_marks_ended" not in again()
+    assert "CANCELLED" in session_note(ledger) and "another entry" not in session_note(ledger) and "owner_marks_ended" not in again()
 
 
-def test_the_note_does_not_call_a_flight_cancelled_that_another_entry_has_on(ledger):
+def test_the_note_says_when_another_entry_has_a_cancelled_flight_on(ledger):
     start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
     ledger.put("trip", "lake", {"events": [entry("fly", "Flight ZZ 712", start), entry("pa-booking:a1", "ZZ712 AAA-BBB", start, status="CANCELLED")]})
-    assert "CANCELLED" not in session_note(ledger)
+    assert session_note(ledger).endswith(f"CANCELLED: ZZ712 AAA-BBB ({start[:10]}, but another entry has it on)")
 
 
 def test_a_flight_that_only_the_facts_hold_is_pointed_to(ledger):
@@ -663,3 +663,36 @@ def test_a_cancelled_flight_never_takes_only_its_taxi_off(ledger):
         with pytest.raises(ValueError, match="no entry fits"):
             mark(ledger, word)
     assert mark(ledger, "Taxi for ZZ 712")["entry"] == "Taxi for ZZ 712" and mark(ledger, "Bar 12")["entry"] == "Drinks at Bar 12"
+
+
+@pytest.mark.parametrize("word", ["taxi for ZZ712", "check-in ZZ712", "dinner after ZZ712", "seat upgrade on ZZ712", "ZZ712 2030-12-30"])
+@pytest.mark.parametrize("on", ["cancelled", "confirmed"])
+def test_something_around_a_flight_never_marks_the_flight(ledger, word, on):
+    before = flight(ledger)
+    with pytest.raises(ValueError, match="no entry fits"):
+        mark(ledger, word, mark=on)
+    assert flight(ledger) == before
+
+
+@pytest.mark.parametrize("name,word", [("Shuttle bus 12", "Bus 12"), ("Day 2: airport transfer", "Day 2"), ("Hotel Papillon Room AB 12", "Room AB 12")])
+def test_other_entries_with_a_number_are_still_found(ledger, name, word):
+    ledger.put("trip", "lake", {"events": [entry("e", name, f"{DAY}T15:00:00+00:00")]})
+    assert mark(ledger, word)["entry"] == name
+
+
+@pytest.mark.parametrize("taxi", ["Transfer to ZZ 712", "タクシー ZZ712便", "공항 택시 ZZ712"])
+def test_an_entry_around_the_flight_is_listed_first_not_marked(ledger, taxi):
+    many = [entry(f"e{n}", f"Museum {n}", f"{DAY}T0{n % 10}:00:00+00:00") for n in range(9)]
+    ledger.put("trip", "lake", {"events": [*many, entry("t", taxi, f"{DAY}T15:00:00+00:00")]})
+    with pytest.raises(ValueError, match=f"no entry fits; use one uid: {taxi} .*uid t"):
+        mark(ledger, "ZZ712")
+
+
+def test_a_timed_entry_for_two_flights_is_no_copy_of_the_first(ledger):
+    from personal_assistant.trip_facts import facts as stored
+    facts(ledger)
+    start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
+    ledger.put("trip", "lake", {"events": [entry("own", "Flight ZZ 712", start), entry("both", "Fly AAA-CCC (ZZ 712, ZZ 45)", start), entry("code", "ZZ 712 / YY 4120", start)]})
+    mark(ledger, "ZZ712")
+    assert {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]} == {"own": "CANCELLED", "both": "CONFIRMED", "code": "CANCELLED"}
+    assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
