@@ -64,6 +64,14 @@ def test_the_last_leg_moved_past_the_way_home_is_at_risk(tmp_path):
     assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
 
 
+def test_a_plan_made_while_the_first_leg_is_in_the_air_keeps_the_whole_trip(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, LATE, at=T1)
+    flying = tw.plan(Ledger(tmp_path), "trip", at="2026-11-10T15:30:00+00:00", hb2_timezone="UTC")
+    assert [row[2] for row in flying["inputs"]["facts_signature"]] == ["LHR", "FRA", "SIN"]
+
+
 def order(*segments, planned=("ZZ1", "ZZ2", "ZZ3"), at="2026-11-10T00:00:00+00:00"):
     stored = [{"status": "scheduled", **s, "segment_id": "ZZ" + s["number"]} for s in segments]
     return [s["number"] for s in trip_math._next_journey(stored, tf._time(at), list(planned))]
@@ -88,7 +96,8 @@ def test_a_flight_that_replaces_a_cancelled_one_takes_its_place():
     off = {**FIRST, "status": "cancelled"}
     assert order(off, ONWARD, {**LATE, "number": "8"}, LAST) == ["1", "8", "2", "3"]
     assert order(off, ONWARD, leg("8", "LHR", "FRA", "10T07:00:00", "10T08:40:00"), LAST) == ["8", "1", "2", "3"]
-    assert order(FIRST, ONWARD, {**LATE, "number": "8"}, LAST)[0] == "1"  # Nothing is cancelled.
+    assert order(FIRST, ONWARD, {**LATE, "number": "8"}, LAST) == ["1", "2", "8", "3"]  # Nothing is cancelled.
+    assert order(off, ONWARD, leg("8", "LHR", "SIN", "10T15:00:00", "11T03:00:00"), LAST) == ["1", "2", "8", "3"]  # Another route.
     assert order(off, ONWARD, leg("8", "LHR", "FRA", "12T15:00:00", "12T16:40:00"), LAST)[:2] == ["1", "2"]  # Two days later.
 
 
