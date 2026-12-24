@@ -6,10 +6,12 @@ from .context import local_time
 HORIZON = timedelta(days=14)  # HeartBeat refuses an agent's own wake from here on.
 ENDED = {"done": "its wake rang, and the row is still open", "expired": "its wake expired", "failed": "its wake failed",
          "orphaned": "its wake ended with the old chat", "cancelled": "its wake was cancelled"}
+DONE = {"message_held": "its turn did the work, but the owner hasn't been told yet; HeartBeat tells them after their next message",
+        "unreported": "its turn ended without an answer, so nobody knows whether it was done"}
 OFF = "HeartBeat is off in its chat"
 STOPPED = {  # Someone ended or paused it on purpose, so a new wake needs a word from the owner.
     ("paused", "command"): "the owner paused it", ("cancelled", "command"): "the owner cancelled it",
-    ("cancelled", "agent"): "an assistant cancelled it, perhaps because the owner asked", ("cancelled", "owner_replied"): "it ended because the owner wrote",
+    ("cancelled", "agent"): "an assistant cancelled it, perhaps because the owner asked", ("cancelled", "owner_replied"): "it ended because the owner wrote, whatever they wrote",
     ("paused", "session_off"): OFF, ("cancelled", "session_off"): OFF, ("paused", "setting_off"): "HeartBeat is switched off"}
 
 
@@ -47,6 +49,10 @@ def _clock(identity, fields, answer, zone, at):
     if found is None:
         return {"state": "none", "why": "HeartBeat doesn't know its wake"}
     status, reason = found.get("status"), " ".join(str(found.get("reason") or "").split())[:80]
+    if (status, reason) == ("active", "paused_all"):
+        return {"state": "stopped", "why": "HeartBeat is paused"}
+    if (status, reason) == ("active", "stale_turn"):
+        return {"state": "none", "why": "its turn was lost"}
     if status == "active":
         due = found.get("due")
         if found.get("running"):
@@ -60,6 +66,8 @@ def _clock(identity, fields, answer, zone, at):
         return {"state": "stopped", "why": "it waits for the owner's yes"}
     if status == "paused":
         return {"state": "stopped", "why": f"paused{f' ({reason})' if reason else ''}; pulse resume brings it back"}
+    if status == "done" and reason in DONE:
+        return {"state": "none", "why": DONE[reason]}
     if status in ENDED:
         return {"state": "none", "why": ENDED[status] + (f" ({reason})" if reason and status != "done" else "")}
     return {"state": "unchecked", "why": "HeartBeat's answer can't be read"}

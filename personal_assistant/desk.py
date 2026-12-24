@@ -365,6 +365,7 @@ def _output_dir(root, config):
 
 NO_CLOCK = ("{count} of these rows have no live clock, so nothing will ring for them. For each row whose clock says none: do what is already due and check "
             "a report that says done. If the row stays open, update it with only its next_at (a new date if that one has passed), then create the wake it returns. If pulse refuses, tell the owner once.")
+STILL_STOPPED = "No reminder was set, because the old one was stopped on purpose; clock says why. If the owner wants it back, park the row and update it with the date."
 SHOWN_CLOCKS = {"none": "NO LIVE CLOCK", "stopped": "CLOCK STOPPED"}
 
 
@@ -545,6 +546,11 @@ def dispatch(profile_root, args, *, config=None):
             words = lambda item: {key: value for key, value in item["fields"].items() if key not in ("wake", "wake_request", "last_wake")}
             answers = op == "park" or op == "update" and (_row_state(before) != "open" or words(before) != words(row))
             result = {"ok": True, **row, **({"wake": wake} if wake is not None else {})}
+            if op == "update" and "next_at" in data and wake is None:  # Say what the reminder does, since no new one is handed out.
+                clock = clocks([{**row, "state": _row_state(row)}], answer, owner_zone(ledger)).get(identity)
+                result.update({"clock": clock} if clock else {})
+                if clock and clock["state"] == "stopped":
+                    result["next_step"] = STILL_STOPPED
             try:
                 if answers:  # Also while reports are hidden, or an old one would return with the setting.
                     mark_handled(ledger.root, [identity])
