@@ -83,20 +83,25 @@ def _trip_summary(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-ALARM = ("PA can't see whether this rings. Before you mention it to the owner, look in pulse list for an active wake whose note "
-         "names this action_id. If you find none, or have no pulse, say that you can't confirm an alarm: the list shows only this chat's wakes.")
+ALARM = ("PA can't see whether this rings. Before you mention it to the owner, look in pulse list for an active wake whose note names "
+         "this action_id and this due_at; one for another time stays silent. If only a cancelled one is there, ask before you set it again. "
+         "If there is none, pass the wakes of operation context, kind action, for this action_id to pulse, and tell the owner that it was not "
+         "set until now; a second alarm stays silent. Without pulse, say that no alarm is set. In a scheduled run, only name it as a plan.")
 
 
-def _alarm(row: dict[str, Any]) -> dict[str, Any]:
+def _alarm(row: dict[str, Any], *, wakes: bool = False) -> dict[str, Any]:
     """A booking reminder is only a row; its alarm is a separate pulse. Nothing to say once its time has come."""
+    from .booking_follow_through import reminder_wake
     fields = row.get("fields", {})
     if fields.get("reminder_kind") != "booking" or row.get("status") != "pending":
         return {}
     try:
-        due = dt.datetime.fromisoformat(str(fields.get("due_at")).replace("Z", "+00:00"))
-        return {"alarm": ALARM} if due > dt.datetime.now(dt.timezone.utc) else {}
-    except (TypeError, ValueError):  # No date, or one without an offset: no pulse was ever asked for.
-        return {"alarm": ALARM}
+        wake = reminder_wake(row["action_id"], fields["due_at"])
+    except (AttributeError, KeyError, ValueError):  # No date, or one without an offset: nothing can ring.
+        return {"alarm": "This has no usable time, so nothing will ring: tell the owner, and set due_at with its offset."}
+    if not wake:
+        return {}
+    return {"alarm": ALARM, **({"wakes": [wake]} if wakes else {})}
 
 
 def _action_summary(row: dict[str, Any]) -> dict[str, Any]:
@@ -410,7 +415,7 @@ def retrieve(ledger, data: dict[str, Any]) -> dict[str, Any]:
         if not row:
             raise ValueError("action not found; list current actions with operation next_action")
         bounded, cut = _bounded(row)
-        return {"kind": kind, "action": {**bounded, **_alarm(row)}, "truncated": cut}
+        return {"kind": kind, "action": {**bounded, **_alarm(row, wakes=True)}, "truncated": cut}
     if kind == "source":
         source_id = str(data.get("source_id") or data.get("query") or "").strip()
         if not source_id:

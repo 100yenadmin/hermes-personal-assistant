@@ -607,8 +607,8 @@ def test_unlinked_waiting_row_comes_first_under_a_trip_filter(ledger):
 
 
 @pytest.mark.parametrize("change,told", [
-    ({}, True), ({"due_at": "2099-01-01T10:00:00"}, True), ({"due_at": None}, True),
-    ({"due_at": "2020-01-01T10:00:00+00:00"}, False), ({"status": "dismissed"}, False), ({"reminder_kind": "other"}, False)])
+    ({}, "pulse list"), ({"due_at": "2099-01-01T10:00:00"}, "no usable time"), ({"due_at": None}, "no usable time"),
+    ({"due_at": "2020-01-01T10:00:00+00:00"}, None), ({"status": "dismissed"}, None), ({"reminder_kind": "other"}, None)])
 def test_a_later_look_at_a_reminder_says_that_its_alarm_is_not_proven(tmp_path, change, told):
     """Asked again, PA called reminders saved although no alarm was ever set: only the first answer had said so."""
     ledger = Ledger(tmp_path)
@@ -620,5 +620,8 @@ def test_a_later_look_at_a_reminder_says_that_its_alarm_is_not_proven(tmp_path, 
              *read("next_action")["candidates"]]
     assert len(views) == (2 if change.get("status") else 3)
     for view in views:
-        assert ("pulse list" in view.get("alarm", "")) is told
-    assert "alarm" not in ledger.get("action", "b1:reminder:1")["fields"]
+        assert (told in view["alarm"]) if told else "alarm" not in view
+    # The missing alarm can be set from the row itself, with the same request as right after the booking.
+    assert [w["trigger"]["at"] for w in views[0].get("wakes", [])] == (["2099-01-01T10:00:00Z"] if told == "pulse list" else [])
+    assert all("b1:reminder:1" in w["note"] and w["owner_asked"] is True for w in views[0].get("wakes", []))
+    assert not {"alarm", "wakes"} & set(ledger.get("action", "b1:reminder:1")["fields"])
