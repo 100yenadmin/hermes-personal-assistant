@@ -438,7 +438,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
         copy.update(said={"quote": safe_text(quote.strip()), "at": stamp, "source": _source_facts(copy)}, status=mark.upper())
     ledger.put("trip", trip_id, {"events": events}, invalidate=invalid)
     result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"],
-              "next_step": "Only the saved trip changed; nothing was changed with a provider."}
+              "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it."}
     if mark == "cancelled":
         result["still_planned"] = still_planned(events, event)
         result["next_step"] += (" Tell the owner what this does to each entry in still_planned that depends on it, and the first deadline.")
