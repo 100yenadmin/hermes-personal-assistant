@@ -339,18 +339,23 @@ def disruption(ledger, trip_id, at=None):
         # The effective onward departure (its estimate when known) bounds the window.
         live_departures = [_time(s.get("estimated_departure") or s["scheduled_departure"]) for s in live_segments]
         next_departure = live_departures[0] if live_departures else None
-        onward = live_segments[0] if live_segments else None
+        # Another flight on the cancelled route is its replacement, not the flight after it.
+        spare = [s for s in live_segments if reason == "cancelled" and (s["origin"], s["destination"]) == (segment["origin"], segment["destination"])]
+        following = [s for s in live_segments if s not in spare]
+        onward = following[0] if following else None
+        landing = min((_time(s.get("estimated_arrival") or s["scheduled_arrival"]) for s in spare), default=None)
         connection_at_risk = bool(onward and (
             # A connection continues onward within a day; a return to this leg's origin is not one.
             reason in {"cancelled", "diverted"} and segment["destination"] == onward["origin"]
             and onward["destination"] != segment["origin"]
             and _time(onward["scheduled_departure"]) - _time(arrival) <= dt.timedelta(hours=24)
+            and (landing is None or landing >= _time(onward.get("estimated_departure") or onward["scheduled_departure"]))
             or reason in {"delayed", "rescheduled"} and _time(segment.get("estimated_arrival") or arrival)
             >= _time(onward.get("estimated_departure") or onward["scheduled_departure"])))
         window_end = next_departure
         if connection_at_risk:
             detail["connection_at_risk"] = True
-            window_end = live_departures[1] if len(live_departures) > 1 else None
+            window_end = _time(following[1].get("estimated_departure") or following[1]["scheduled_departure"]) if len(following) > 1 else None
         result["changed_legs"].append({**leg, "reason": reason, **detail})
         for item in events:
             if not item.get("start"):

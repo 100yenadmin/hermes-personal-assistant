@@ -1,4 +1,6 @@
 """A first leg that moves past the onward flight is a missed connection (#455)."""
+import pytest
+
 from personal_assistant import trip_facts as tf, trip_math, trip_watch as tw
 from personal_assistant.state import Ledger
 
@@ -70,6 +72,45 @@ def test_a_plan_made_while_the_first_leg_is_in_the_air_keeps_the_whole_trip(tmp_
     put(tmp_path, LATE, at=T1)
     flying = tw.plan(Ledger(tmp_path), "trip", at="2026-11-10T15:30:00+00:00", hb2_timezone="UTC")
     assert [row[2] for row in flying["inputs"]["facts_signature"]] == ["LHR", "FRA", "SIN"]
+
+
+@pytest.mark.parametrize("landing,missed", [("10T11:40:00", False), ("10T13:20:00", True), ("10T16:40:00", True)])
+@pytest.mark.parametrize("again", [False, True])
+def test_a_cancelled_first_leg_with_a_replacement_is_missed_only_if_that_lands_too_late(tmp_path, landing, missed, again):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    start = "10T15:00:00" if landing > "10T14" else "10T10:00:00"
+    put(tmp_path, {**FIRST, "status": "cancelled"}, leg("8", "LHR", "FRA", start, landing), at=T1)
+    if again:
+        plan(tmp_path)
+    assert changed(tmp_path)["LHR"].get("connection_at_risk", False) is missed
+
+
+def test_a_cancelled_first_leg_without_a_replacement_is_a_missed_connection(tmp_path):
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, {**FIRST, "status": "cancelled"}, at=T1)
+    assert changed(tmp_path)["LHR"]["connection_at_risk"] is True
+
+
+def test_what_hangs_on_the_missed_flight_is_listed_up_to_the_next_one(tmp_path):
+    root = Ledger(tmp_path)
+    root.put("trip", "trip", {"events": [{"summary": title, "start": f"2026-11-{start}+00:00", "end": f"2026-11-{end}+00:00"} for title, start, end in (
+        ("Lunch in Frankfurt", "10T11:30:00", "10T12:30:00"), ("Pickup in Singapore", "11T01:30:00", "11T02:30:00"), ("Dinner in Sydney", "11T13:30:00", "11T15:00:00"))]})
+    put(tmp_path, FIRST, ONWARD, LAST)
+    plan(tmp_path)
+    put(tmp_path, {**FIRST, "status": "cancelled"}, {**LATE, "number": "8"}, at=T1)
+    listed = [item.get("summary") or item.get("title") for item in tw.disruption(root, "trip", at=AT)["unlinked"]]
+    assert "Pickup in Singapore" in listed and "Dinner in Sydney" not in listed
+
+
+def test_an_order_saved_from_a_typing_error_heals(tmp_path):
+    put(tmp_path, FIRST, leg("2", "FRA", "SIN", "11T10:00:00", "11T22:00:00"), LAST)  # Should have been the evening before.
+    wrong = plan(tmp_path)
+    assert [row[2] for row in wrong["inputs"]["facts_signature"]] == ["LHR", "SIN", "FRA"]
+    put(tmp_path, leg("2", "FRA", "SIN", "10T18:00:00", "11T03:00:00"), at=T1)
+    right = plan(tmp_path)
+    assert [row[2] for row in right["inputs"]["facts_signature"]] == ["LHR", "FRA", "SIN"] and right["inputs"]["arrival_at"] == "2026-11-11T23:00:00+11:00"
 
 
 def order(*segments, planned=("ZZ1", "ZZ2", "ZZ3"), at="2026-11-10T00:00:00+00:00"):
