@@ -289,13 +289,15 @@ jobs:
           cp -R "$RUNNER_TEMP/scan-user/.hermes/plugins/personal-assistant" "$HERMES_HOME/plugins/"
           # -P keeps this checkout off the import path, so Hermes loads the installed plugin.
           "$RUNNER_TEMP/hermes-v1-venv/bin/python" -P tools/check_hermes_hooks.py
-      # package-tests has no Hermes, so tests that need one are skipped there. Here nothing of it is stubbed.
+      # package-tests has no Hermes, so tests that need one are skipped there. None may be skipped here.
       - name: Run the whole test suite in this Hermes's Python
         run: |
           uv pip install --python "$RUNNER_TEMP/hermes-v1-venv/bin/python" -r requirements.txt pytest pyyaml
           export HOME="$RUNNER_TEMP/suite-user" HERMES_HOME="$RUNNER_TEMP/suite-user/.hermes"
           mkdir -p "$HERMES_HOME"
-          "$RUNNER_TEMP/hermes-v1-venv/bin/python" -m pytest tests -q -rs
+          set -o pipefail
+          "$RUNNER_TEMP/hermes-v1-venv/bin/python" -m pytest tests -q -rs | tee "$RUNNER_TEMP/suite.log"
+          if tail -n 1 "$RUNNER_TEMP/suite.log" | grep -q skipped; then exit 1; fi
 
   validate:
     name: validate
