@@ -139,6 +139,7 @@ def test_a_flight_that_replaces_a_cancelled_one_takes_its_place():
     assert order(off, ONWARD, leg("8", "LHR", "FRA", "10T07:00:00", "10T08:40:00"), LAST) == ["8", "1", "2", "3"]
     assert order(FIRST, ONWARD, {**LATE, "number": "8"}, LAST) == ["1", "2", "8", "3"]  # Nothing is cancelled.
     assert order(off, ONWARD, leg("8", "LHR", "SIN", "10T15:00:00", "11T03:00:00"), LAST) == ["1", "2", "8", "3"]  # Another route.
+    assert order(off, ONWARD, leg("8", "LHR", "FRA", "10T07:00:00", "10T08:40:00"), LAST, planned=("ZZ1", "ZZ3", "ZZ2")) == ["8", "1", "2", "3"]  # A wrong saved order.
     assert order(off, ONWARD, leg("8", "LHR", "FRA", "12T15:00:00", "12T16:40:00"), LAST)[:2] == ["1", "2"]  # Two days later.
 
 

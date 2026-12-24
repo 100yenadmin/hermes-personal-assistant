@@ -24,8 +24,8 @@ def in_plan_order(segments, planned, departs=None):
             continue
         for old in ordered:
             if (planned and old.get("segment_id") in planned and old.get("status") == "cancelled" and all(old[k] == segment[k] for k in ("origin", "destination"))
-                    and abs(later := _time(segment["scheduled_departure"]) - _time(old["scheduled_departure"])) < dt.timedelta(hours=24)):
-                rank[segment["segment_id"]] = planned.index(old["segment_id"]) + (0.5 if later > dt.timedelta(0) else -0.5)
+                    and abs(_time(segment["scheduled_departure"]) - _time(old["scheduled_departure"])) < dt.timedelta(hours=24)):
+                rank[segment["segment_id"]] = planned.index(old["segment_id"]) + 0.5
     live = [s for s in ordered if s.get("segment_id") in rank and s.get("status") != "cancelled"]
     if all(before["destination"] == after["origin"] for before, after in zip(live, live[1:])):
         return ordered
