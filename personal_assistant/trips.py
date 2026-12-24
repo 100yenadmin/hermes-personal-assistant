@@ -157,8 +157,7 @@ def import_trip(ledger, trip_id, ics, *, title="Trip", timezone="Asia/Seoul", gu
             invalidated[identity] = changed
         parsed.append(item)
     if not complete:
-        old.update({e["source_record_id"]: e for e in parsed})
-        parsed = list(old.values())
+        parsed = list({**old, **{e["source_record_id"]: e for e in parsed}}.values())
     else:
         # A missing item is a source gap, not cancellation authorization.
         for identity in old.keys() - seen:
@@ -414,8 +413,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     number = re.fullmatch(r"(?:flight )?(?:[a-z]{2}|[a-z]\d|\d[a-z]) ?\d{1,4}", wanted)  # Only the flight, not "taxi for ZZ712".
     around = []
     found = [i for i, event in enumerate(events) if wanted and wanted in {str(event.get("uid")).casefold(), names[i].casefold()}] \
-        or [i for i, name in enumerate(names) if wanted and words.search(name.casefold())] \
-        or [i for i, event in enumerate(events) if number and asked <= _codes(event)]  # ZZ712 for ZZ 712.
+        or [i for i, name in enumerate(names) if wanted and (words.search(name.casefold()) or number and asked <= _codes(events[i]))]  # ZZ712 for ZZ 712.
     if asked and not any(wanted == str(events[i].get("uid")).casefold() for i in found):
         # The flight itself, not the taxi to it; and its own entry before one that names several flights.
         around = [i for i in found if number and _around_a_flight(events[i])]

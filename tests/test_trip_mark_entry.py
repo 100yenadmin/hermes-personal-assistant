@@ -623,9 +623,10 @@ def test_one_of_two_flights_in_an_entry_does_not_take_the_other_off(ledger):
 
 
 @pytest.mark.parametrize("uid,name", [("fly", "ZZ 712"), ("stay", "Hotel Papillon")])
-def test_a_cancelled_entry_that_comes_back_under_a_new_id_is_told_once(ledger, uid, name):
+@pytest.mark.parametrize("complete", [True, False])
+def test_a_cancelled_entry_that_comes_back_under_a_new_id_is_told_once(ledger, uid, name, complete):
     mark(ledger, name)
-    again = lambda: import_trip(ledger, "lake", ics().replace(f"UID:{uid}".encode(), b"UID:new-id"), title="Lake", timezone="UTC")
+    again = lambda: import_trip(ledger, "lake", ics().replace(f"UID:{uid}".encode(), b"UID:new-id"), title="Lake", timezone="UTC", complete=complete)
     back = again()
     assert [(item["entry"], item["owner_said"], item["now"]) for item in back["owner_marks_ended"]] == [
         (next(e["summary"] for e in ledger.get("trip", "lake")["fields"]["events"] if e["uid"] == "new-id"), "CANCELLED", "CONFIRMED")]
@@ -696,3 +697,11 @@ def test_a_timed_entry_for_two_flights_is_no_copy_of_the_first(ledger):
     mark(ledger, "ZZ712")
     assert {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]} == {"own": "CANCELLED", "both": "CONFIRMED", "code": "CANCELLED"}
     assert stored(ledger, "lake")["segments"][0]["status"] == "cancelled"
+
+
+def test_each_spelling_of_the_number_counts_before_an_entry_is_chosen(ledger):
+    start = f"{DAY + dt.timedelta(days=2)}T18:00:00+00:00"
+    for other in ("Taxi for ZZ 712", "Fly AAA-CCC (ZZ 712, ZZ 45)"):
+        ledger.put("trip", "lake", {"events": [entry("other", other, start), entry("own", "Flight ZZ712", start)]})
+        mark(ledger, "ZZ 712")
+        assert {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]} == {"other": "CONFIRMED", "own": "CANCELLED"}
