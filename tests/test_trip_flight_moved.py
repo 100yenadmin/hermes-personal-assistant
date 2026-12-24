@@ -136,9 +136,20 @@ def test_an_older_report_is_ignored(tmp_path):
     assert times(old["segments"]) == ["2026-11-09T22:00:00+00:00"] and not old["changed"] and "not_applied" not in old
 
 
-def test_a_new_booking_from_a_weaker_source_does_not_bring_a_cancelled_flight_back(tmp_path):
+def test_a_late_cancellation_of_the_old_time_does_not_cancel_the_new_flight(tmp_path):
+    put(tmp_path, day(10, "14:00", "15:35"))
+    put(tmp_path, day(10, "19:00", "20:35"), at=T1)
+    mail = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "14:00", "15:35", status="cancelled")], "inbox", observed_at=T2)
+    assert [(item["scheduled_departure"], item["status"]) for item in mail["segments"]] == [("2026-11-10T10:00:00+00:00", "scheduled")]
+    assert mail["not_applied"][0]["reported_status"] == "cancelled" and "reported status" in mail["tell_owner"]
+    same = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "19:00", "20:35", status="cancelled")], "inbox", observed_at=T2)
+    assert same["segments"][0]["status"] == "cancelled"  # News about this very flight counts.
+
+
+@pytest.mark.parametrize("status", ["scheduled", "delayed"])
+def test_a_new_booking_from_a_weaker_source_does_not_bring_a_cancelled_flight_back(tmp_path, status):
     put(tmp_path, day(10, "21:00", "22:35", status="cancelled"))
-    after = tf.record_facts(Ledger(tmp_path), "trip", [day(11, "08:00", "09:35")], "inbox", observed_at=T1)
+    after = tf.record_facts(Ledger(tmp_path), "trip", [day(11, "08:00", "09:35", status=status)], "inbox", observed_at=T1)
     assert [(item["scheduled_departure"], item["status"]) for item in after["segments"]] == [("2026-11-10T12:00:00+00:00", "cancelled")] and after["not_applied"]
     rebooked = put(tmp_path, day(11, "08:00", "09:35"), at=T2)
     assert [(item["scheduled_departure"], item["status"]) for item in rebooked] == [("2026-11-10T23:00:00+00:00", "scheduled")]

@@ -115,9 +115,10 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                 merged['source'] = old['source']
                 if moved:
                     not_applied.append({'segment_id': old['segment_id'], 'kept_departure': old['scheduled_departure'], 'kept_source': old['source'],
-                                        'reported_departure': seg['scheduled_departure'], 'reported_arrival': seg['scheduled_arrival'], 'reported_source': source})
-                    if old['status'] == 'cancelled' and seg['status'] == 'scheduled':  # News about another time doesn't bring the old one back.
-                        merged['status'] = 'cancelled'
+                                        'reported_departure': seg['scheduled_departure'], 'reported_arrival': seg['scheduled_arrival'],
+                                        'reported_status': seg['status'], 'reported_source': source})
+                    if 'cancelled' in (old['status'], seg['status']):  # News about another time neither cancels this one nor brings it back.
+                        merged['status'] = old['status']
             elif moved:  # An estimate belongs to the schedule it was made for.
                 for k in ('estimated_departure', 'estimated_arrival'):
                     if k not in seg:
@@ -137,5 +138,5 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
               'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': data['segments']}
     if not_applied:
         result.update(not_applied=not_applied, tell_owner='The saved flight keeps its time, because it came from a stronger source than this report. Tell the owner '
-                      'both times. If the new one is right, record it again with source user.')
+                      'both times and the reported status. If the report is right, record it again with source user.')
     return result
