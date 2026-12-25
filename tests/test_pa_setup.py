@@ -492,6 +492,24 @@ def test_a_one_shot_run_through_the_gateway_is_unattended(monkeypatch, label, no
     assert _unattended("cli") is nobody_reads
 
 
+@pytest.mark.parametrize("label,heard", [("oneshot", True), ("tool", False), ("kanban", False)])
+def test_somebody_who_resumes_a_one_shot_run_gets_the_notes(tmp_path, monkeypatch, label, heard):
+    for name in ("HERMES_KANBAN_TASK", "HERMES_SESSION_SOURCE", "HERMES_SINGLE_QUERY_SESSION"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setitem(sys.modules, "gateway.session_context", None)
+    package, module = ModuleType("hermes_cli"), ModuleType("hermes_cli.plugin_session")
+    module.session_source = lambda: label  # The label stays with the session when it is resumed.
+    package.plugin_session = module
+    monkeypatch.setitem(sys.modules, "hermes_cli", package)
+    monkeypatch.setitem(sys.modules, "hermes_cli.plugin_session", module)
+    Ledger(tmp_path)
+    hook = make_pre_llm_call(tmp_path, lambda k, d: d)
+    said = "From now on, keep replies short."
+    history = [{"role": "user", "content": "Made-up question"}, {"role": "assistant", "content": "Made-up answer"}]
+    assert hook(platform="cli", user_message=said, is_first_turn=True, conversation_history=[]) is None
+    assert bool(hook(platform="cli", user_message=said, is_first_turn=False, conversation_history=history)) is heard
+
+
 def test_a_hermes_that_cant_name_the_source_changes_nothing(monkeypatch):
     from personal_assistant.onboarding_hook import _unattended
     for name in ("HERMES_KANBAN_TASK", "HERMES_SESSION_SOURCE", "HERMES_SINGLE_QUERY_SESSION"):

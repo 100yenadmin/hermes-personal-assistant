@@ -72,7 +72,7 @@ def command_chat_key():
     return f"{platform}:{chat}:{get_session_env('HERMES_SESSION_THREAD_ID', '') or ''}"
 
 
-def _unattended(platform=None):
+def _unattended(platform=None, first_turn=True):
     try:
         from gateway.session_context import get_session_env
     except ImportError:
@@ -85,7 +85,9 @@ def _unattended(platform=None):
         return True
     try:  # A one-shot run that goes through the gateway carries its label only here.
         from hermes_cli.plugin_session import session_source
-        if session_source() in UNATTENDED_SOURCES:
+        label = session_source()
+        # It names how the session began. Somebody who resumes a one-shot run is there, and has its history.
+        if label in UNATTENDED_SOURCES and (label != "oneshot" or first_turn):
             return True
     except Exception:
         pass  # Hermes before 1.0.8; the marks above and below are all it has.
@@ -107,7 +109,7 @@ def make_pre_llm_call(root, get_config, *, chief_of_staff=False):
             history = kwargs.get("conversation_history")
             first = message.split("\n", 1)[0] if isinstance(message, str) else ""
             excluded = kwargs.get("platform") in {"cron", "subagent", "curator"} or bool(kwargs.get("parent_session_id"))
-            unattended = not excluded and _unattended(kwargs.get("platform"))  # Resolved once per turn.
+            unattended = not excluded and _unattended(kwargs.get("platform"), bool(kwargs.get("is_first_turn")) or not kwargs.get("conversation_history"))  # Resolved once per turn.
             if not excluded and not unattended:
                 try:
                     concierge.set_messages_held(root, _messages_held(message, first))
