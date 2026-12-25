@@ -635,3 +635,66 @@ def test_a_booking_that_is_off_hands_out_no_alarm(tmp_path, booking, status, han
                action_type="commitment", status="pending")
     row = dispatch(tmp_path, {"operation": "context", "data": {"kind": "action", "action_id": "b1:reminder:1"}})["action"]
     assert len(row.get("wakes", [])) == handed and "pulse list" in row["alarm"]
+
+
+FLIGHT_AT = "2099-03-02T14:06:00+07:00"
+
+
+def flight_trip(tmp_path, title="Flight ZZ 143 AAA-BBB", kind="flight"):
+    """A booked flight with a "leave" reminder, and the same flight in the trip's stored facts."""
+    from personal_assistant.booking_follow_through import complete
+    ledger = Ledger(tmp_path)
+    ledger.put("trip", "T1", {"events": [], "timezone": "Asia/Bangkok"}, title="Trip", status="active")
+    ledger.put("action", "b1", {"title": title, "verified_at": "2099-01-01T00:00:00+00:00"}, action_type="commitment", status="verified", trip_id="T1")
+    complete(ledger, "b1", {"kind": kind, "title": title, "start": FLIGHT_AT, "timezone": "Asia/Bangkok", "location": "AAA"},
+             [{"label": "Leave for the airport", "due_at": "2099-03-02T11:06:00+07:00"}], "T1")
+    call = lambda operation, **data: dispatch(tmp_path, {"operation": operation, "data": data})
+    fly = lambda leaves=FLIGHT_AT, arrives="2099-03-02T18:00:00+07:00", **more: call(
+        "trip_watch_plan", action="record_facts", trip_id="T1", source="user", segments=[{
+            "segment_id": "s1", "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": leaves,
+            "scheduled_arrival": arrives, "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok", **more}])
+    look = lambda: call("context", kind="action", action_id="b1:reminder:1")["action"]
+    return ledger, call, fly, look
+
+
+@pytest.mark.parametrize("title", ["Flight ZZ 143 AAA-BBB", "Flight to Bangkok"])
+@pytest.mark.parametrize("leaves,arrives", [("2099-03-02T10:06:00+07:00", "2099-03-02T14:00:00+07:00"), ("2099-03-02T20:06:00+07:00", "2099-03-02T23:59:00+07:00")])
+def test_a_moved_flight_hands_out_no_alarm_for_its_old_time(tmp_path, title, leaves, arrives):
+    """PA would have set "leave at 11:06" for a flight that by then had left at 10:06, and called it a reminder."""
+    _, call, fly, look = flight_trip(tmp_path, title)
+    assert "outdated_reminders" not in fly() and len(look()["wakes"]) == 1
+    assert [item["action_id"] for item in fly(leaves, arrives)["outdated_reminders"]] == ["b1:reminder:1"]
+    row = look()
+    assert "wakes" not in row and "set no alarm" in row["alarm"] and "may be wrong" in row["alarm"]
+    # Moved, or saved again with the same time because it still fits: then the alarm can be set.
+    for due in ("2099-03-02T07:06:00+07:00", "2099-03-02T07:06:00+07:00"):
+        call("action_upsert", action_id="b1:reminder:1", fields={"due_at": due})
+        assert [wake["trigger"]["at"] for wake in look()["wakes"]] == [due]
+        assert "outdated_reminders" in fly(leaves, arrives, status="delayed") and "wakes" not in look()
+
+
+@pytest.mark.parametrize("how", ["facts", "entry"])
+def test_a_cancelled_flight_hands_out_no_alarm(tmp_path, how):
+    _, call, fly, look = flight_trip(tmp_path)
+    fly()
+    if how == "facts":
+        assert "is off" in fly(status="cancelled")["outdated_reminders"][0]["problem"]
+    else:
+        call("trip_watch_plan", action="mark_entry", trip_id="T1", entry="ZZ 143", mark="cancelled", quote="it's cancelled")
+    assert "wakes" not in look() and "is off" in look()["alarm"]
+
+
+def test_another_flight_keeps_its_alarm(tmp_path):
+    """The return with the same number is cancelled, and a small change of a few minutes is no move."""
+    _, _, fly, look = flight_trip(tmp_path)
+    fly("2099-03-02T14:16:00+07:00")
+    fly("2099-03-09T14:06:00+07:00", "2099-03-09T18:00:00+07:00", segment_id="s2", origin="BBB", destination="AAA", status="cancelled")
+    assert len(look()["wakes"]) == 1
+
+
+def test_a_ringing_alarm_reads_that_its_flight_is_off(tmp_path):
+    """The wake reads the row before it speaks, also when its time has come."""
+    ledger, _, fly, look = flight_trip(tmp_path)
+    fly(status="cancelled")
+    ledger.put("action", "b1:reminder:1", {"due_at": "2020-01-01T10:00:00+00:00"})
+    assert "is off" in look()["alarm"]

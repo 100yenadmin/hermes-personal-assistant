@@ -1023,5 +1023,9 @@ def dispatch(ledger, data):
     if action not in actions:
         raise ValueError("unknown trip watch action")
     result = _call_with_supported_data(actions[action], ledger, data=data)
+    if action == "record_facts":
+        from .booking_follow_through import outdated_reminders
+        if reminders := outdated_reminders(ledger, data["trip_id"]):
+            result = {**result, "outdated_reminders": reminders}
     hint = offer_hint(ledger, data["trip_id"]) if action == "record_facts" else None
     return {**result, "next_step": hint} if hint else result
