@@ -1,0 +1,165 @@
+"""A departure that PA was told but didn't take over must stay visible until the owner decides, and a flight that is on again must count."""
+import datetime as dt
+
+import pytest
+
+from personal_assistant import context, trip_facts as tf, trip_watch as tw, trips
+from personal_assistant.booking_follow_through import complete, outdated
+from personal_assistant.entry import dispatch
+from personal_assistant.state import Ledger
+
+DAY = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=20)).date()
+AGO = lambda days: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat()
+
+
+def at(clock):
+    return f"{DAY}T{clock}:00+00:00"
+
+
+def leg(clock, **fields):
+    hour, minute = map(int, clock.split(":"))
+    return {"carrier": "ZZ", "number": "712", "origin": "LIS", "destination": "OPO", "origin_timezone": "Europe/Lisbon", "destination_timezone": "Europe/Lisbon",
+            "scheduled_departure": at(clock), "scheduled_arrival": at(f"{hour + 1:02}:{minute:02}"), **fields}
+
+
+def record(root, clock, source, **fields):
+    return dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": source, "segments": [leg(clock, **fields)]}})
+
+
+def stored(root):
+    return Ledger(root).get("action", "pa:trip-facts:porto")["fields"]["segments"][0]
+
+
+@pytest.fixture
+def root(tmp_path):
+    """A flight at 12:00 that 0.37 saved from the booking mail: with source user, and without the fields that came later."""
+    ledger = Ledger(tmp_path)
+    item = {"kind": "flight", "title": "Flight ZZ 712 Lisbon-Porto", "start": at("12:00"), "end": at("13:00"), "timezone": "Europe/Lisbon", "location": "LIS", "reference": "MADE-UP-7"}
+    ledger.put("trip", "porto", {"events": [], "timezone": "Europe/Lisbon"}, title="Porto", status="active")
+    ledger.put("action", "fly", {"title": item["title"], "booked_item": item}, status="confirmed", action_type="commitment", trip_id="porto")
+    complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at("09:00")}], "porto")
+    tf.record_facts(ledger, "porto", [leg("12:00")], "user", observed_at=AGO(5))
+    tw.plan(ledger, "porto", airport_lead_minutes=120, airport_transfer_minutes=30, hb2_timezone="UTC")
+    row = ledger.get("action", "pa:trip-facts:porto")
+    ledger.put("action", "pa:trip-facts:porto", {"segments": [{k: v for k, v in s.items() if k not in {"moved_from", "timed_at"}} for s in row["fields"]["segments"]]})
+    return tmp_path
+
+
+def reminder(root):
+    return Ledger(root).get("action", "fly:reminder:1")
+
+
+def told_everywhere(root):
+    """Every place that a new chat reads about this flight."""
+    ledger = Ledger(root)
+    status, trip = tw.status(ledger, "porto"), context._flights(ledger, "porto")
+    return {"new chat": trips.session_note(ledger), "trip": trip["flights_note"], "status": " ".join(status.get("not_settled", [])),
+            "day": " ".join(row.get("not_settled", "") for row in tw.departures(ledger)), "reminder": outdated(ledger, reminder(root))}
+
+
+def test_an_airlines_earlier_time_is_named_until_the_owner_decides(root):
+    answer = record(root, "10:00", "inbox")
+    assert "both times" in answer["tell_owner"]
+    for place, text in told_everywhere(root).items():
+        assert "12:00" in text and "10:00" in text, place
+    status = tw.status(Ledger(root), "porto")
+    assert (status["at_airport_by"]["local_time"], status["leave_by"]["local_time"]) == ("08:00", "07:30")  # From the earlier one.
+    record(root, "10:00", "user")
+    assert stored(root)["scheduled_departure"] == at("10:00") and "reported" not in stored(root)
+    assert not any("NOT SETTLED" in text for text in told_everywhere(root).values())
+
+
+def test_the_owner_keeps_the_saved_time_and_the_same_mail_doesnt_ask_again(root):
+    record(root, "10:00", "inbox")
+    record(root, "12:00", "user")
+    assert "reported" not in stored(root) and tw.status(Ledger(root), "porto")["leave_by"]["local_time"] == "09:30"
+    assert "both times" in record(root, "10:00", "inbox")["tell_owner"] and "reported" not in stored(root)
+    record(root, "10:00", "inbox", observed_at=dt.datetime.now(dt.timezone.utc).isoformat())  # A mail that is newer than their word.
+    assert stored(root)["reported"]["scheduled_departure"] == at("10:00")
+
+
+def test_a_later_time_is_named_and_the_reminder_stays(root):
+    record(root, "15:00", "inbox")
+    note = context._flights(Ledger(root), "porto")["flights_note"]
+    assert "12:00" in note and "15:00" in note and outdated(Ledger(root), reminder(root)) == ""
+    assert tw.status(Ledger(root), "porto")["leave_by"]["local_time"] == "09:30"
+
+
+def test_a_refused_estimate_isnt_mixed_with_the_saved_time(root):
+    record(root, "10:00", "inbox", estimated_departure=at("10:20"))
+    assert "estimated_departure" not in stored(root)
+    record(root, "12:00", "inbox", estimated_departure=at("12:40"), status="delayed")
+    record(root, "10:00", "inbox", estimated_departure=at("10:20"))
+    assert stored(root)["estimated_departure"] == at("12:40")
+
+
+def test_a_reminder_set_for_the_earlier_time_rings(root):
+    record(root, "10:00", "inbox")
+    saved = dispatch(root, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "pending", "fields": {"due_at": at("07:00")}}})
+    assert saved["wakes"] and outdated(Ledger(root), reminder(root)) == ""
+    record(root, "10:00", "inbox")  # The mail, read again.
+    assert outdated(Ledger(root), reminder(root)) == ""
+
+
+def test_a_copied_row_settles_it(root):
+    record(root, "10:00", "inbox")
+    row = tw.status(Ledger(root), "porto")["facts"]["segments"][0]
+    assert row["reported"]
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "user", "segments": [row]}})
+    assert "reported" not in stored(root) and stored(root)["scheduled_departure"] == at("12:00")
+
+
+def test_the_old_booking_mail_doesnt_move_a_flight_back(tmp_path):
+    ledger = Ledger(tmp_path)
+    for clock, days in (("12:00", 5), ("15:00", 3)):
+        tf.record_facts(ledger, "porto", [leg(clock)], "inbox", observed_at=AGO(days))
+    answer = record(tmp_path, "12:00", "inbox")
+    assert stored(tmp_path)["scheduled_departure"] == at("15:00") and stored(tmp_path)["reported"]["scheduled_departure"] == at("12:00")
+    assert "moved it back" in answer["tell_owner"]
+    record(tmp_path, "16:00", "inbox")  # A new move by the airline.
+    assert stored(tmp_path)["scheduled_departure"] == at("16:00") and "reported" not in stored(tmp_path)
+
+
+def test_a_calendar_that_shows_the_old_time_opens_no_question(root):
+    record(root, "10:00", "user")
+    assert "tell_owner" in record(root, "12:00", "calendar") and "reported" not in stored(root)
+
+
+def cancel(root):
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "mark_entry", "trip_id": "porto", "entry": "ZZ 712", "mark": "cancelled", "quote": "My flight is cancelled"}})
+    assert tf.facts(Ledger(root), "porto")["segments"][0]["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("clock,leave", [("12:00", "09:30"), ("15:00", "12:30")])
+def test_a_flight_that_is_on_again_counts(root, clock, leave):
+    cancel(root)
+    answer = record(root, clock, "user", status="scheduled")
+    ledger = Ledger(root)
+    assert answer["segments"][0]["status"] == tf.facts(ledger, "porto")["segments"][0]["status"] == "scheduled"
+    assert "CANCELLED" not in trips.session_note(ledger) and tw.status(ledger, "porto")["leave_by"]["local_time"] == leave
+    assert answer["entries_on_again"] and "on again" in answer["tell_owner"]
+
+
+@pytest.mark.parametrize("source,fields", [("inbox", {"status": "scheduled"}), ("user", {})])
+def test_only_the_owners_clear_word_puts_it_on_again(root, source, fields):
+    cancel(root)
+    record(root, "12:00", source, **fields)
+    assert tf.facts(Ledger(root), "porto")["segments"][0]["status"] == "cancelled" and "CANCELLED" in trips.session_note(Ledger(root))
+
+
+def test_a_row_without_a_source_isnt_the_owners_word(root):
+    cancel(root)
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", **leg("12:00", status="scheduled")}})
+    assert tf.facts(Ledger(root), "porto")["segments"][0]["status"] == "cancelled"
+
+
+def test_a_mail_that_says_it_is_on_reaches_the_owner(root):
+    cancel(root)
+    assert "cancelled" in record(root, "12:00", "inbox", status="scheduled").get("tell_owner", "")
+
+
+def test_an_entry_for_two_flights_stays_cancelled_and_is_named(root):
+    ledger = Ledger(root)
+    ledger.put("trip", "porto", {"events": [{"uid": "both", "summary": "Fly LIS-OPO (ZZ 712, ZZ 45)", "start": str(DAY), "all_day": True, "timezone": "Europe/Lisbon", "status": "CANCELLED"}]})
+    answer = record(root, "12:00", "user", status="scheduled")
+    assert answer["entry_still_cancelled"][0]["uid"] == "both" and Ledger(root).get("trip", "porto")["fields"]["events"][0]["status"] == "CANCELLED"

@@ -473,18 +473,22 @@ def _timing(ledger, trip_id, payload, facts, current):
     from .trips import called_off
     if first.get("status") == "cancelled" or not first and departure and called_off(ledger, trip_id, departure):
         departure = None  # A flight that is off has no time to leave for it.
-    transfer = _transfer(inputs, first)
-    airport = trip_math.at_airport_by(departure, inputs["airport_lead_minutes"], origin, estimated=first.get("estimated_departure"),
+    transfer, estimated = _transfer(inputs, first), first.get("estimated_departure")
+    from .trip_facts import open_report, undecided
+    if departure and (report := open_report(first)) and _time(report["scheduled_departure"]) < min(_time(departure), _time(estimated or departure)):
+        departure, estimated = report["scheduled_departure"], None  # Not settled: too early does no harm, too late misses the flight.
+    airport = trip_math.at_airport_by(departure, inputs["airport_lead_minutes"], origin, estimated=estimated,
                                severity=trip_math.recent_severity(observer.get("weather", {}), current),
                                included_minutes=inputs.get("weather_included_minutes", 0)) if departure and origin and "airport_lead_minutes" in inputs else None
     leave = trip_math.leave_by(departure, inputs["airport_lead_minutes"], origin, transfer,
-        estimated=first.get("estimated_departure"), severity=airport["severity"], included_minutes=inputs.get("weather_included_minutes", 0)) if airport and transfer is not None else None
+        estimated=estimated, severity=airport["severity"], included_minutes=inputs.get("weather_included_minutes", 0)) if airport and transfer is not None else None
     moments = [m for m in _moments(payload) if departure or m["key"] not in {"leave_by", "at_airport_by"}]
     for moment in moments:
         if moment["key"] == "first_commitment" and arrival:
             moment["feasibility"] = trip_math.feasibility(arrival, moment["at"], destination or str(_time(arrival).tzinfo),
                                                         estimated=last.get("estimated_arrival"), status=last.get("status"))
-    return {"at_airport_by": airport, "leave_by": leave, "needs_airport_transfer": transfer is None, "moments": moments,
+    unsettled = [text for text in map(undecided, facts.get("segments") or []) if text]
+    return {**({"not_settled": unsettled} if unsettled else {}), "at_airport_by": airport, "leave_by": leave, "needs_airport_transfer": transfer is None, "moments": moments,
             "notices": [{k: n[k] for k in ("id", "offer_type", "signals", "last_at")} for n in notices]}
 
 
@@ -507,7 +511,7 @@ def _journey(facts, current, planned):
 
 def departures(ledger, at=None):
     """Read-only airport departures for Daily Ops, with the same leave-by that status() computes."""
-    from .trip_facts import facts as flight_facts
+    from .trip_facts import facts as flight_facts, undecided
     from .trips import called_off
     current = _time(at or now())
     with ledger.connect() as conn:
@@ -530,7 +534,8 @@ def departures(ledger, at=None):
         except (KeyError, TypeError, ValueError):
             pass
         result.append({"trip_id": trip_id, "departure_at": first.get("scheduled_departure", inputs["departure_at"]),
-                       "at_airport_by_at": airport, **({"leave_by_at": leave} if leave else {}), "airport_lead_minutes": inputs["airport_lead_minutes"]})
+                       "at_airport_by_at": airport, **({"leave_by_at": leave} if leave else {}),
+                       **({"not_settled": text} if (text := undecided(first)) else {}), "airport_lead_minutes": inputs["airport_lead_minutes"]})
     return result
 
 
@@ -1014,6 +1019,7 @@ def dispatch(ledger, data):
     if action == "record_facts":
         if "segments" not in data and any(k in data for k in SCHEDULE):
             data["segments"] = {k: data.pop(k) for k in flat_keys if k in data}
+            data.setdefault("owner_said", "source" in data)  # Without a source nobody said that this is the owner's word.
             data.setdefault("source", "user")
         if isinstance(data.get("segments"), str):
             data["segments"] = json.loads(data["segments"])

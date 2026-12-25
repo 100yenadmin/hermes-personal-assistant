@@ -205,7 +205,7 @@ def _other(ledger, identity):
 
 def outdated(ledger, reminder):
     """Why a booking reminder may be wrong: its booking is off, or its flight moved after the reminder was last saved. Empty if neither is known."""
-    from .trip_facts import facts
+    from .trip_facts import facts, open_report, undecided
     from .trips import _cancelled, _start
     identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))
     if not identity:
@@ -213,7 +213,7 @@ def outdated(ledger, reminder):
     booking = ledger.get("action", identity) or {}
     other = _other(ledger, identity)
     off = booking.get("status") == "cancelled" or bool(booking.get("fields", {}).get("replaced_by"))
-    moved, time, near = "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
+    moved, unsettled, time, near = "", "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
     for trip in filter(None, [ledger.get("trip", trip_id)] if trip_id else ledger.list("trip")):
         events = [event for event in trip["fields"].get("events") or [] if isinstance(event, dict) and event.get("booking_action_id") == identity]
         off |= any(map(_cancelled, events))
@@ -229,15 +229,22 @@ def outdated(ledger, reminder):
                     if (apart := _apart(event, flight, raw)) is not None:
                         since = raw.get("timed_at") or raw.get("observed_at") or ""
                         late = any(abs(at - leaves) > near for at in (*times, *([] if event.get("all_day") else [start]))) and bool(since) and time(reminder["updated_at"]) <= time(since)
-                        found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat()))
+                        report = open_report(flight)
+                        # Only an earlier departure makes the reminder too late, and only until it has been set anew.
+                        early = bool(report) and time(report["scheduled_departure"]) < leaves and time(reminder["updated_at"]) <= time(report.get("since") or report["observed_at"])
+                        found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat(), undecided(flight) if early else ""))
                 if found:
-                    _, cancelled, late, leaves = min(found)
+                    _, cancelled, late, leaves, early = min(found)
                     off |= cancelled
+                    unsettled = early or unsettled
                     moved = leaves if late else moved
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue  # An odd row proves nothing.
     if off:
         return BOOKING_OFF
+    if unsettled:
+        return (unsettled + " This reminder is older than that report, so it may ring too late: work out its time for the earlier departure, save it as due_at with status pending, with action_upsert, "
+                "pass the wakes to pulse that it returns, and tell the owner. If it is ringing now, tell the owner both departure times with it.")
     if moved:
         return (f"This flight now leaves at {moved}, and the reminder is older than that news, so its time may be wrong: set no alarm for it yet. Work out the right "
                 "time, save it as due_at with status pending, with action_upsert (the same one if it still fits), pass the wakes to pulse that it returns, or that this action shows when you read it again, and tell the owner. "

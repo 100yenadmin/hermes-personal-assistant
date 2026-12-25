@@ -87,10 +87,10 @@ def _trip_summary(row: dict[str, Any]) -> dict[str, Any]:
 
 def _flights(ledger, trip_id: str) -> dict[str, Any]:
     """The stored flights. An entry keeps the time it was booked with, so on its own it hides a move."""
-    from .trip_facts import facts
+    from .trip_facts import facts, undecided
     from .trips import _cancelled, _codes, _start, is_flight, names_flight
     time, near = lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
-    shown, old, differs = [], [], []
+    shown, old, differs, unsettled = [], [], [], []
     try:
         flights = facts(ledger, trip_id).get("segments") or []
         stored = (ledger.get("action", "pa:trip-facts:" + trip_id) or {}).get("fields", {}).get("segments") or []
@@ -103,6 +103,7 @@ def _flights(ledger, trip_id: str) -> dict[str, Any]:
             times = {key: local(key, "origin" if "departure" in key else "destination") for key in (
                 "scheduled_departure", "estimated_departure", "scheduled_arrival", "estimated_arrival") if flight.get(key)}
             shown.append({"flight": f"{flight['carrier']} {flight['number']}", "from": flight["origin"], "to": flight["destination"], **times, "status": flight.get("status")})
+            unsettled += filter(None, [undecided(flight)])
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
     for event in events:
@@ -121,7 +122,7 @@ def _flights(ledger, trip_id: str) -> dict[str, Any]:
             continue
     if not shown:
         return {}
-    notes = ["What PA last saved about these flights, not the airline's live times."]
+    notes = ["What PA last saved about these flights, not the airline's live times.", *unsettled]
     if old:
         notes.append(f"Moved since the booking: {'; '.join(old)}. The entry still shows the old time: go by the flight here, tell the owner both times, and check that its reminders fit.")
     if differs:
