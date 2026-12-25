@@ -19,9 +19,9 @@ def test_priority_and_blocker_pass_through_without_loop_fields(tmp_path, blocked
     ledger.put("action", "linked", {"title": "Landing page", **expected}, action_type="commitment", status="open")
     ledger.put("action", "unlinked", {"title": "Plants"}, action_type="commitment", status="open")
     items = {r["action_id"]: r for r in packet(ledger)["candidates"]}
-    for row in (items["linked"], _action_summary(ledger.get("action", "linked"))):
+    for row in (items["linked"], _action_summary(ledger.get("action", "linked"), ledger)):
         assert {k: row[k] for k in expected} == expected
-    for row in (items["unlinked"], _action_summary(ledger.get("action", "unlinked"))):
+    for row in (items["unlinked"], _action_summary(ledger.get("action", "unlinked"), ledger)):
         assert "priority" not in row and "blocked_by" not in row
     assert "load" not in packet(ledger)
 

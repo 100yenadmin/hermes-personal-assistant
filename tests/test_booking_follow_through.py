@@ -785,3 +785,18 @@ def test_a_reminder_left_out_is_named_and_one_the_owner_cancelled_stays_off(tmp_
     assert again["wakes"] == [] and look()["status"] == "cancelled" and "still off: Leave for the airport" in again["next_step"]
     moved = complete(ledger, "b1", item, [{**reminder, "due_at": "2099-03-02T10:06:00+07:00"}], "T1")
     assert len(moved["wakes"]) == 1 and look()["status"] == "pending"
+
+
+def test_a_reminder_corrected_under_an_older_version_stays_right_when_a_mail_repeats_the_flight(tmp_path):
+    ledger, call, fly, look = flight_trip(tmp_path)
+    fly()
+    fly("2099-03-02T10:06:00+07:00", "2099-03-02T14:00:00+07:00")
+    call("action_upsert", action_id="b1:reminder:1", action_type="commitment", status="pending", fields={"due_at": "2099-03-02T07:06:00+07:00"})
+    facts = ledger.get("action", "pa:trip-facts:T1")["fields"]
+    [flight] = facts["segments"]
+    flight.pop("timed_at")  # As 0.38 saved it.
+    ledger.put("action", "pa:trip-facts:T1", {"segments": [flight]})
+    call("trip_watch_plan", action="record_facts", trip_id="T1", source="inbox", segments=[{
+        "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": "2099-03-02T10:06:00+07:00",
+        "scheduled_arrival": "2099-03-02T14:00:00+07:00", "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}])
+    assert len(look()["wakes"]) == 1

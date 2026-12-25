@@ -162,6 +162,8 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             if old and _time(seg['observed_at']) < _time(old['observed_at']):
                 continue
             merged = {**(old or {}), **seg}
+            if old and 'timed_at' not in old:  # Saved by an older version.
+                merged['timed_at'] = old['observed_at']
             # The booking mail, read again, looks like news. Only the owner brings a flight back that is off at this very time.
             again = bool(old) and source != 'user' and old['status'] == 'cancelled' and seg['status'] in {'scheduled', 'unknown'} and exact(seg)
             away = bool(old) and _apart(old, seg, route=False) >= NEAR
@@ -177,19 +179,17 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                     merged['status'] = 'cancelled'
                     refuse(old, seg, 'stronger_source')
             elif again:
-                merged = {**old, 'observed_at': seg['observed_at']}
+                merged = {**old, 'timed_at': merged['timed_at'], 'observed_at': seg['observed_at']}
                 refuse(old, seg, 'still_cancelled')
             else:
                 before_move = [*merged.get('moved_from', []), *dropped, *([old['scheduled_departure']] if old else [])]
                 merged['moved_from'] = [at for at in dict.fromkeys(before_move) if at != seg['scheduled_departure']][-5:]
                 if not old or _apart(old, seg, route=False) != dt.timedelta(0):
                     merged['timed_at'] = now()  # Since when PA knows this departure: a reminder saved before that may have the old time.
-                elif 'timed_at' not in old:  # Saved by an older version.
-                    merged['timed_at'] = old['observed_at']
                 for k in ('estimated_departure', 'estimated_arrival') if moved else ():  # An estimate belongs to the schedule it was made for.
                     if k not in seg:
                         merged.pop(k, None)
-            touched |= bool(old) and (_time(merged['scheduled_departure']) != _time(old['scheduled_departure']) or merged.get('status') != old.get('status') and 'cancelled' in (merged.get('status'), old.get('status')))
+            touched |= bool(old) and (any(merged.get(k) != old.get(k) for k in SCHEDULE) or merged.get('status') != old.get('status') and 'cancelled' in (merged.get('status'), old.get('status')))
             changed_fields.update(k for k in (*SCHEDULE, *OPTIONAL, 'status') if merged.get(k) != (old or {}).get(k))
             saved[seg['segment_id']] = merged
         if len(saved) > 8:
