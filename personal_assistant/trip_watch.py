@@ -749,7 +749,9 @@ def plan(ledger, trip_id, departure_at=None, arrival_at=None, arrival_timezone=N
         # Preserve the scheduled baseline until a material shift reaches 45 minutes.
         signature = [[s["segment_id"], s["status"] == "cancelled", s["origin"], s["destination"]] for s in segments]
         schedule = [[s["scheduled_departure"], s["scheduled_arrival"]] for s in segments]
-        if saved.get("facts_signature") == signature and saved.get("facts_schedule") and all(abs((_time(a) - _time(b)).total_seconds()) < 2700 for pair, old in zip(schedule, saved["facts_schedule"]) for a, b in zip(pair, old)):
+        # Times from a plan that was made while a report wasn't settled end with that question.
+        asked = "+" in str(saved.get("facts_digest") or "")
+        if not asked and saved.get("facts_signature") == signature and saved.get("facts_schedule") and all(abs((_time(a) - _time(b)).total_seconds()) < 2700 for pair, old in zip(schedule, saved["facts_schedule"]) for a, b in zip(pair, old)):
             departure_at, arrival_at, schedule = saved["departure_at"], saved["arrival_at"], saved["facts_schedule"]
         estimate = last.get("estimated_arrival")
         if kept:
@@ -856,7 +858,7 @@ def plan(ledger, trip_id, departure_at=None, arrival_at=None, arrival_timezone=N
         inputs["watch_argv"] = observer_argv(_watch_id(trip_id), root=ledger.root, saved=saved.get("watch_argv"))
     if facts_mode or saved.get("facts_digest"):
         inputs.update(facts_digest=flight.get("digest") if facts_mode else saved.get("facts_digest"), facts_signature=signature if facts_mode else saved.get("facts_signature"), facts_schedule=schedule if facts_mode else saved.get("facts_schedule"))
-        if facts_mode and saved.get("departure_at") == departure.isoformat() and saved.get("arrival_at") == arrival.isoformat() and saved.get("facts_signature") == signature and saved.get("facts_schedule") == schedule:
+        if facts_mode and not asked and saved.get("departure_at") == departure.isoformat() and saved.get("arrival_at") == arrival.isoformat() and saved.get("facts_signature") == signature and saved.get("facts_schedule") == schedule:
             inputs["facts_digest"] = saved.get("facts_digest")
     moments = []
 

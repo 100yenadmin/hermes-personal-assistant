@@ -585,3 +585,18 @@ def test_a_repeating_entry_gets_an_instruction_that_works(root):
     answer = record(root, "12:00", "user", status="scheduled")
     if "entry_still_cancelled" in answer:
         assert "calendar it came from" in answer["tell_owner"] and "several flights" not in answer["tell_owner"]
+
+
+@pytest.mark.parametrize("report", [{"clock": "15:00"}, {"clock": "12:00", "landing": "15:00"}, {"clock": "11:30"}, {"clock": "10:00"}])
+def test_nothing_of_a_report_stays_in_the_plan_once_it_is_settled(root, report):
+    meetings = [{"title": "Lunch", "at": at("14:54")}, {"title": "Dinner", "at": at("19:00")}]
+    before = tw.plan(Ledger(root), "porto", airport_lead_minutes=120, airport_transfer_minutes=30, commitments=meetings, hb2_timezone="UTC")
+    row = leg(report["clock"])
+    if "landing" in report:
+        row["scheduled_arrival"] = at(report["landing"])
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "inbox", "segments": [row]}})
+    tw.plan(Ledger(root), "porto")
+    tw.plan(Ledger(root), "porto")
+    record(root, "12:00", "user")
+    after = tw.plan(Ledger(root), "porto")
+    assert not after["facts_stale"] and [(m["key"], m["at"]) for m in after["moments"]] == [(m["key"], m["at"]) for m in before["moments"]]
