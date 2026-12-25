@@ -17,6 +17,8 @@ MAX_STRING_CHARS = 2000
 MAX_GUIDE_CHARS = 4000
 _COMMITMENT_TYPES = {"commitment", "transaction", "refund", "return"}
 _KANBAN_DONE = {"done", "archived"}
+_INTERNAL_TYPES = {"setup", "trip_watch", "trip_facts", "trip_held_turn", "observe_watch", "observe_control", "observe_settings", "observe_state",
+                   "routine_health", "notification", "automation_reference", "export", "browser_session"}  # PA's own bookkeeping, some of it with raw copies of a trip.
 LOOP_KINDS = {"ask_owner", "delegated", "our_promise", "waiting_on_them", "task"}
 NEXT_ACTORS = {"owner", "us", "them"}
 CHASE_LADDER = (("day2", 2), ("day5", 5), ("day10", 10), ("escalate", 11))
@@ -433,14 +435,70 @@ def status_snapshot(ledger, data: dict[str, Any] | None = None) -> dict[str, Any
     }
 
 
+def _texts(value, path=""):
+    """Every text in a record, with the name of the field that holds it."""
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if not str(key).endswith(("_digest", "_ref", "_revision", "_action_id")) and key not in {"filed_text", "supersedes"}:  # Those two can hold old words.
+                yield from _texts(item, str(key))
+    elif isinstance(value, list):
+        for item in value:
+            yield from _texts(item, path)
+
+
+def _search(ledger, query, limit, offset):
+    """Records with any of the words: the ones with the most of them first, then the newest."""
+    words = [word for word in dict.fromkeys(part.strip(".,;:!?\"'()") for part in query.casefold().split()) if word]
+    words = [word for word in words if len(word) > 2] or words
+    hits = []
+
+    def add(summary, fields, made):
+        texts = [(name, " ".join(text.split())) for name, text in _texts(fields)]
+        found = {word: next(((name, text) for name, text in texts if word in text.casefold()), None) for word in words}
+        if any(found.values()):
+            places = dict.fromkeys(f"{name}: {text[max(0, text.casefold().find(word) - 60):][:160]}"
+                                   for word, place in found.items() if place for name, text in [place])
+            hits.append((sum(place is not None for place in found.values()), str(made or ""), {**summary, "found": list(places)[:3]}))
+
+    for row in ledger.list("trip"):
+        fields = row.get("fields", {})
+        summary = {"trip_id": row["trip_id"], "title": row.get("title"), "status": row.get("status")}
+        add({"record": "trip", **summary}, {"title": row.get("title"), **{key: value for key, value in fields.items() if key != "events"}}, row.get("created_at"))
+        for event in fields.get("events", []):
+            entry = {key: event.get(key) for key in ("summary", "start", "status")}
+            add({"record": "trip_entry", "trip_id": row["trip_id"], **entry}, {key: event.get(key) for key in ("summary", "location", "description")}, row.get("created_at"))
+    for row in ledger.list("action"):
+        fields = row["fields"]
+        if row["action_type"] in _PROFILE_TYPES:
+            if fields.get("state") != "retired":
+                about = {key: fields[key] for key in ("state", "name", "title", "text", "sensitive") if fields.get(key)}
+                add({"record": "profile", "identity": row["action_id"], "kind": row["action_type"], **about}, fields, row.get("created_at"))
+        elif row["action_type"] not in EVIDENCE_TYPES | _INTERNAL_TYPES | {"expense"}:
+            summary = {key: value for key, value in _action_summary(row).items() if value is not None}
+            if "title" not in summary and isinstance(fields.get("material_summary"), dict):  # A booking says there what it is.
+                summary["details"] = {str(key): str(value)[:160] for key, value in list(fields["material_summary"].items())[:12]}
+            add({"record": "action", **summary}, {"action_id": row["action_id"], **fields}, row.get("created_at"))
+    hits.sort(key=lambda hit: hit[:2], reverse=True)
+    result = {"kind": "search", "query": query, **_page([item for *_, item in hits], limit, offset)}
+    if not hits:
+        result["next_step"] = ("No trip, row or saved wish has these words. Expenses, time records and setup answers weren't searched, "
+                               "nor were mail, calendar and past chats.")
+    return result
+
+
 def retrieve(ledger, data: dict[str, Any]) -> dict[str, Any]:
     kind = str(data.get("kind") or "").strip().lower()
+    query = data.get("query")
+    if not kind and isinstance(query, str) and query.strip() and not any(data.get(name + "_id") for name in ("trip", "action", "source")):
+        return _search(ledger, query.strip(), *_paging(data))
     if not kind and not (data.get("trip_id") and "query" in data):
         inferred = [name for name in ("trip", "action", "source") if data.get(name + "_id")]
         if len(inferred) == 1:
             kind = inferred[0]
     if kind not in {"trip", "action", "source", "guide"}:
-        raise ValueError("context needs kind (trip, action, source, or guide); guide takes trip_id plus optional query")
+        raise ValueError("context needs kind (trip, action, source, or guide), or only a query to search them all; guide takes trip_id plus optional query")
     limit, offset = _paging(data)
     if kind == "trip":
         trip_id = data.get("trip_id")

@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 import sqlite3
 import sys
 import tempfile
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 from personal_assistant.context import loop_chase, next_actions, read_kanban_task, retrieve, status_snapshot
 from personal_assistant.entry import dispatch
+from personal_assistant.profile import dispatch as profile_dispatch, remember
 from personal_assistant.state import Ledger
 from personal_assistant.trips import import_trip
 
@@ -36,7 +38,51 @@ class ContextTests(unittest.TestCase):
                          {"kind": "invalid", "source_id": "s"}):
                 with self.subTest(data=data), self.assertRaises(ValueError) as exc:
                     retrieve(ledger, data)
-                self.assertEqual(str(exc.exception), "context needs kind (trip, action, source, or guide); guide takes trip_id plus optional query")
+                self.assertEqual(str(exc.exception), "context needs kind (trip, action, source, or guide), or only a query to search them all; guide takes trip_id plus optional query")
+
+    def test_a_plain_query_searches_every_record(self):
+        with tempfile.TemporaryDirectory() as root:
+            ledger = Ledger(root)
+            import_trip(ledger, "trip-1", ICS)
+            with ledger.connect() as conn:  # Transactions have their own way in; the search only reads the stored row.
+                conn.execute("insert into actions values(?,?,?,?,?,?,?,?)", ("b1", None, "transaction", "Tablely", "reconciled", json.dumps({
+                    "material_summary": {"venue": "Dinner at Casa Lume", "reference": "TB-1"}, "summary_digest": "feed1e"}), "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"))
+            ledger.put("action", "b2", {"title": "Dinner with Dana"}, action_type="commitment", status="pending")
+            ledger.put("action", "pa:trip-facts:x", {"note": "dinner"}, action_type="trip_facts", status="active")
+            ledger.put("action", "pa:expense:x", {"title": "dinner"}, action_type="expense", status="recorded")
+            wish = remember(ledger, {"kind": "preference", "text": "Quiet places for dinner, vegetarian", "category": "food", "source": "said", "evidence": "Owner said so"})
+            gone = remember(ledger, {"kind": "preference", "text": "Dinner before six", "category": "food", "source": "said", "evidence": "Owner said so"})
+            profile_dispatch(ledger, {"action": "forget", "identity": gone["action_id"]})
+            result = retrieve(ledger, {"query": "restaurant dinner vegetarian"})
+            self.assertEqual((result["kind"], result["total"]), ("search", 3))
+            first = result["items"][0]  # The record with the most of the words.
+            self.assertEqual((first["record"], first["identity"], first["kind"]), ("profile", wish["action_id"], "preference"))
+            self.assertEqual([item.get("action_id") for item in result["items"][1:]], ["b2", "b1"])  # The newest first.
+            booking = retrieve(ledger, {"query": "tb-1", "kind": ""})["items"][0]
+            self.assertEqual((booking["action_id"], booking["details"]["venue"], booking["found"]), ("b1", "Dinner at Casa Lume", ["reference: TB-1"]))
+            self.assertEqual(retrieve(ledger, {"query": "feed1e"})["total"], 0)
+            self.assertEqual(retrieve(ledger, {"query": "dinner", "limit": 1})["next_offset"], 1)
+            nothing = retrieve(ledger, {"query": "umbrella"})
+            self.assertEqual((nothing["items"], "Expenses" in nothing["next_step"]), ([], True))
+            with self.assertRaises(ValueError):
+                retrieve(ledger, {"query": ["dinner"]})
+            remember(ledger, {"kind": "sop", "title": "Visa renewal", "trigger": "Passport expires", "steps": ["Book the consulate slot"], "tools": [],
+                              "done_when": "Visa is in", "escalation": "Ask the owner"})
+            sop = retrieve(ledger, {"query": "consulate"})["items"][0]
+            self.assertEqual((sop["kind"], sop["state"], sop["title"]), ("sop", "draft", "Visa renewal"))
+            profile_dispatch(ledger, {"action": "mark_filed", "identities": [wish["action_id"]], "filed_text": "- Quiet places for dinner, vegetarian"})
+            filed = retrieve(ledger, {"query": "vegetarian"})["items"][0]
+            self.assertEqual((filed["state"], filed["text"]), ("filed", "Quiet places for dinner, vegetarian"))
+            for kind in ("notification", "observe_state"):
+                ledger.put("action", "pa:x:" + kind, {"title": "Parcel", "notification_state": "delivered"}, action_type=kind, status="done")
+            self.assertEqual(retrieve(ledger, {"query": "parcel delivered"})["total"], 0)
+            with ledger.connect() as conn:  # The order goes by time, not by the kind of record.
+                conn.execute("update trips set created_at='2030-01-01T00:00:00+00:00'")
+            ledger.put("action", "old-meet", {"title": "Meet the plumber"}, action_type="commitment", status="pending")
+            self.assertEqual([item["record"] for item in retrieve(ledger, {"query": "meet"})["items"]], ["trip_entry", "action"])
+            entry = ledger.get("trip", "trip-1")["fields"]["events"][0]
+            found = retrieve(ledger, {"query": entry["summary"]})["items"][0]
+            self.assertEqual((found["record"], found["summary"], found["start"]), ("trip_entry", entry["summary"], entry["start"]))
 
     def test_native_kanban_reader_uses_exact_read_only_store(self):
         with tempfile.TemporaryDirectory() as root:

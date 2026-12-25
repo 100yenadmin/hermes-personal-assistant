@@ -488,7 +488,9 @@ def test_announced_trip_change_reemits_until_owner_replans(profile):
 
 
 def test_unannounced_change_that_returns_to_plan_stays_silent(profile):
-    watch(profile, checks={"trip_change": True}, hb2_quiet_hours="00:00-23:59", hb2_timezone="UTC")
+    now = dt.datetime.now(dt.timezone.utc)  # Around now: no window covers the last minute of the day.
+    quiet_now = "-".join(f"{now + dt.timedelta(hours=hours):%H:%M}" for hours in (-1, 1))
+    watch(profile, checks={"trip_change": True}, hb2_quiet_hours=quiet_now, hb2_timezone="UTC")
     assert not run(profile)["fire"]
     planned = get(profile, "pa:trip-facts:synthetic")["segments"][0]["scheduled_departure"]
     segment(profile, scheduled_departure=shift(planned, 60))
