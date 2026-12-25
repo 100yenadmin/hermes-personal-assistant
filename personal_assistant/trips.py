@@ -210,6 +210,18 @@ def _trip_days(row):
     return first, last
 
 
+def _unsettled(ledger, trip_id):
+    from .trip_facts import facts, reports
+    found = []
+    for flight in facts(ledger, trip_id).get("segments") or []:
+        if open_ones := reports(flight):
+            zoned = lambda row, key, end: dt.datetime.fromisoformat(row[key]).astimezone(ZoneInfo(flight[end + "_timezone"])).strftime("%Y-%m-%d %H:%M")
+            whole = any(row["scheduled_departure"] == flight["scheduled_departure"] for row in open_ones)
+            says = lambda row: zoned(row, "scheduled_departure", "origin") + (", landing " + zoned(row, "scheduled_arrival", "destination") if whole else "") + (" CANCELLED" if row["status"] == "cancelled" else "")
+            found.append(f"{flight['carrier']} {flight['number']} saved for {says(flight)}, newer report says {says(open_ones[0])}" + "".join(f", another {says(row)}" for row in open_ones[1:]))
+    return f"NOT SETTLED, name all of these times: {'; '.join(found[:2])}" if found else ""
+
+
 def session_note(ledger):
     """Name the trips that aren't over yet, so that a new chat knows PA holds them."""
     today, held = dt.datetime.now(dt.timezone.utc).date(), []
@@ -221,6 +233,7 @@ def session_note(ledger):
             events = [event for event in row["fields"].get("events") or [] if isinstance(event, dict)]
             off = [event for event in events if _cancelled(event) and str(event.get("end") or event.get("start"))[:10] >= str(today - dt.timedelta(days=1))]
             off = sorted(((str(event.get("start"))[:10], " ".join(str(event.get("summary") or "entry").split())[:40], event) for event in off), key=lambda item: item[:2])
+            unsettled = _unsettled(ledger, str(row["trip_id"]))
             off = [f"{name} ({day}{', but another entry has it on' if n < 3 and any(_still_on(other) for other in _same_entry(events, event)) else ''})"
                    for n, (day, name, event) in enumerate(off)]
         except Exception:
@@ -234,7 +247,7 @@ def session_note(ledger):
             title, identity = " ".join(str(row.get("title") or "Trip").split())[:60], str(row["trip_id"])
             plain = identity.isprintable() and len(identity) <= 100  # An odd id could add its own lines here.
             held.append((first if last else dt.date.max, identity, f"- {title}, {when}" + (f" (trip_id {identity})" if plain else "")
-                         + (f"; CANCELLED: {', '.join(off[:3])}" + (f" and {len(off) - 3} more" if len(off) > 3 else "") if off else "")))
+                         + (f"; CANCELLED: {', '.join(off[:3])}" + (f" and {len(off) - 3} more" if len(off) > 3 else "") if off else "") + (f"; {unsettled}" if unsettled else "")))
     if not held:
         return ""
     lines = [line for _, _, line in sorted(held)]
@@ -392,6 +405,16 @@ def called_off(ledger, trip_id, departure):
     return off
 
 
+def _say(copies, mark, quote):
+    """Write the owner's word on these entries. Returns what it makes invalid."""
+    stamp, invalid = now(), {}
+    for copy in copies:
+        if str(copy.get("status")).upper() != mark.upper() and copy.get("source_record_id"):
+            invalid[copy["source_record_id"]] = ["status"]
+        copy.update(said={"quote": safe_text(quote.strip()), "at": stamp, "source": _source_facts(copy)}, status=mark.upper())
+    return invalid
+
+
 def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     """Save what the owner said about one entry of a saved trip: it is cancelled, or on again."""
     trip = ledger.get("trip", trip_id)
@@ -429,7 +452,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
                              f"Use its uid if the owner said that all of them are {mark}, or if it is one flight after all (two airlines' numbers, a gate, a date). For one of them, leave the entry and save that flight's status with "
                              "trip_watch_plan action=record_facts; tell the owner that the entry still shows both")
     if any(_repeats(events[i]) for i in found) and len({events[i].get("uid") for i in found}) == 1:
-        raise ValueError("this entry repeats, and a mark would take every date off; change that date in the calendar it came from")
+        raise ValueError("this entry repeats, and a mark would take every date off. Tell the owner: that date has to be changed in the calendar it came from. Ask before you change it there, and leave an entry with guests, or on a shared or work calendar, alone")
     copies = _copies(events, events[found[0]]) if found else []
     if not found and number and asked:
         from .trip_facts import facts
@@ -442,15 +465,11 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     if not found or any(events[i] not in copies for i in found):
         raise ValueError(("no entry fits" if not found else "more than one entry fits") + "; use one uid: "
                          + "; ".join(f"{names[i][:60]} ({event.get('start')}, uid {event.get('uid')})" for i, event in sorted(enumerate(events), key=lambda pair: pair[0] not in (found or around))[:8]))
-    event, stamp, invalid = events[found[0]], now(), {}
+    event = events[found[0]]
     was_off = any(map(_cancelled, copies))
     from .trip_facts import facts
     before = {row.get("segment_id"): row.get("status") for row in facts(ledger, trip_id).get("segments") or []}
-    for copy in copies:
-        if str(copy.get("status")).upper() != mark.upper() and copy.get("source_record_id"):
-            invalid[copy["source_record_id"]] = ["status"]
-        copy.update(said={"quote": safe_text(quote.strip()), "at": stamp, "source": _source_facts(copy)}, status=mark.upper())
-    ledger.put("trip", trip_id, {"events": events}, invalidate=invalid)
+    ledger.put("trip", trip_id, {"events": events}, invalidate=_say(copies, mark, quote))
     result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"],
               "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it, unless they already asked for or said yes to that same calendar change. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there."}
     if len(_codes(event)) > 1 and is_flight(event):
@@ -480,6 +499,39 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
         if _plan_row(ledger, trip_id) and any(not any(w.get(k) for k in ("cancelled", "lost", "fired")) for w in _wakes(ledger, trip_id)):
             result["next_step"] += (" This trip has wakes: if they were for this entry, read trip_watch_plan action=status, cancel each with pulse and "
                                     "save it with action=record_cancel.")
+    return result
+
+
+def _instant(text):
+    return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def flight_is_on(ledger, trip_id, flights, before, off):
+    """The owner said, while a flight was recorded, that it is on: its cancelled entry says so too, or the trip and the flight would tell different stories."""
+    trip = ledger.get("trip", trip_id)
+    events = [dict(event) for event in ((trip or {}).get("fields") or {}).get("events") or [] if isinstance(event, dict)]
+    on, shared = [], []
+    for flight in flights:
+        if flight.get("status") == "cancelled":
+            continue
+        mine = [event for event in events for at in {flight["scheduled_departure"], before.get(flight["segment_id"], flight["scheduled_departure"]),
+                                                           *(flight.get("moved_from", []) if flight["segment_id"] in off else [])}  # Its time now and the one before this word; if it was off, any earlier one.
+                if is_stored_flight(event, {**flight, "scheduled_departure": at})]
+        if any(_still_on(event) and is_stored_flight(event, flight) for event in mine):  # At its time now: an old entry beside it proves nothing.
+            continue
+        heard = lambda event: (event.get("said") or {}).get("at") or event.get("cancelled_at") or event.get("verified_at") or ""
+        for event in (event for event in mine if _cancelled(event) and not (heard(event) and _instant(heard(event)) > _instant(flight["observed_at"]))):  # Said before that: old news.
+            (shared if len(_codes(event)) > 1 or _repeats(event) else on).extend(event for _ in (0,) if event not in (*on, *shared))
+    result = {}
+    if on:
+        ledger.put("trip", trip_id, {"events": events}, invalidate=_say(on, "confirmed", ""))
+        result["entries_on_again"] = [" ".join(str(event.get("summary") or "").split())[:80] for event in on]
+    if shared:
+        result["entry_still_cancelled"] = [{"uid": event.get("uid"), "entry": str(event.get("summary"))[:80]} for event in shared]
+    if result:
+        result["tell_owner"] = " ".join(filter(None, [
+            "The trip had this flight as cancelled. It counts as on again now, in the trip too: tell the owner. If they didn't say so, mark that entry cancelled again with action=mark_entry." if on else "",
+            "The trip entry in entry_still_cancelled names several flights, so it stays cancelled and hides this one: ask the owner whether all of them are on, then use action=mark_entry with its uid." if shared else ""]))
     return result
 
 

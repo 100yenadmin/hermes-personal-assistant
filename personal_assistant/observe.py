@@ -84,7 +84,7 @@ def message(watch, notice, facts, now):
     for char in '<>&⟦':
         trip = trip.replace(char, f"\\u{ord(char):04x}")
     display = json.dumps(safe(watch["trip_id"], 64), ensure_ascii=False)
-    source = safe(", ".join(dict.fromkeys(str(s.get("source", "ledger")) for s in facts.get("segments", []))) or "ledger", 40)
+    source = safe(", ".join(dict.fromkeys(str(row.get("source", "ledger")) for s in facts.get("segments", []) for row in (s, *([s["reported"]] if s.get("reported") else [])))) or "ledger", 40)
     observed = [instant(s["observed_at"]) for s in facts.get("segments", []) if s.get("observed_at")]
     stamp = max(observed).astimezone(UTC) if observed else now
     prefix = f'Trip watch {display} · notice {notice["id"]}\n'
@@ -112,14 +112,30 @@ def flight_changes(watch, facts, state, settings, now, is_quiet):
         for key, scheduled, estimated, threshold, zone in (
             ("out", "scheduled_departure", "estimated_departure", float(settings.get("delay_minutes", 20)), "origin_timezone"),
             ("in", "scheduled_arrival", "estimated_arrival", 30, "destination_timezone")):
+            if key == "in" and segment.get("not_settled"):
+                continue  # A question, told with the departure.
+            if key == "out":
+                opened = notified.setdefault("open", {})
+                if segment.get("saved_departure") and sid not in notified[key]:  # The question is older than this watch's first look.
+                    opened[sid] = {"report": segment[scheduled], "saved": segment["saved_departure"]}
+                elif not segment.get("saved_departure") and (opened.get(sid) or {}).get("report") == segment[scheduled]:
+                    opened[sid] = None  # The reported time is the flight's own now.
             baseline = notified[key].setdefault(sid, segment[scheduled])
             current = segment.get(estimated) or segment[scheduled]
             delta = abs((instant(current) - instant(baseline)).total_seconds()) / 60
             delay = (instant(current) - instant(segment[scheduled])).total_seconds() / 60
             urgent = delay >= 60 and abs((instant(segment["scheduled_departure"]) - now).total_seconds()) <= 12 * 3600
             if delta >= threshold and (key == "out" or now >= instant(segment["scheduled_departure"])) and (not is_quiet or urgent):
-                signals.append(f'{label} {key} {local(baseline, segment.get(zone))}→{local(current, segment.get(zone))}')
+                # A reported time that the owner hasn't decided about is a question, not a move; nor is the saved time, when it counts again.
+                saved, asked = segment.get("saved_departure") if key == "out" else None, opened.get(sid) or {}
+                if saved:
+                    signals.append(f"{label} NOT SETTLED: saved {local(saved, segment.get(zone))}, newer report {local(current, segment.get(zone))}")
+                elif key == "out" and asked == {"report": baseline, "saved": current}:
+                    signals.append(f"{label} counts from the saved {local(current, segment.get(zone))} again; it never moved, a report said {local(baseline, segment.get(zone))}")
+                else:
+                    signals.append(f'{label} {key} {local(baseline, segment.get(zone))}→{local(current, segment.get(zone))}')
                 if key == "out":
+                    updates.append(("open", sid, {"report": current, "saved": saved} if saved else None))
                     leave, wording = _airport_timing({**watch, "airport_transfer_minutes": trip_math.transfer_for(watch, segment)}, segment[scheduled], segment[zone],
                                               estimated=current, severity=trip_math.recent_severity(state.get("weather", {}), now),
                                               included_minutes=watch.get("weather_included_minutes") or 0)
@@ -212,7 +228,7 @@ def probe(ledger, watch_id, watch, settings, deadline, started):
         if flight_due:
             flight = state.setdefault("flight", {})
             flight["checked_at"] = stamp
-            flight_signals, updates, critical = flight_changes(watch, facts, state, settings, now, is_quiet)
+            flight_signals, updates, critical = flight_changes(watch, trip_math.cautious(facts, now.isoformat()), state, settings, now, is_quiet)
             signals += flight_signals
             if flight_signals and (not changed_trip or is_quiet):
                 offer = "flight_change"

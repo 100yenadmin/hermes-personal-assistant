@@ -182,7 +182,7 @@ def reminder_wake(reminder_id, due_at):
 
 BOOKING_OFF = ("The booking for this reminder is off, so set no alarm. Set the reminder to cancelled with action_upsert (and fields auto_off false if the owner wants it off even if the booking comes back), and cancel its wake if pulse list "
                "shows one. If it is ringing now, tell the owner nothing but that. If the owner says that the booking is still on, correct that first: a stored flight "
-               "with trip_watch_plan action=record_facts and source user, an entry of the trip with action=mark_entry.")
+               "with trip_watch_plan action=record_facts, source user and status scheduled, an entry of the trip with action=mark_entry.")
 
 
 def _apart(event, flight, raw):
@@ -203,9 +203,18 @@ def _other(ledger, identity):
     return isinstance(booked, dict) and booked.get("kind", "flight") != "flight"
 
 
+def _twin(flight, flights, events, identity):
+    """Another stored flight that is on, with this one's number and route, up to two days away: saved twice, or moved far. Not one that has its own booking."""
+    from .trip_facts import _apart as gap, _same_route
+    from .trips import is_stored_flight
+    return next((other for other in flights if other is not flight and other.get("status") != "cancelled" and _same_route(flight, other) and flight["origin"] == other["origin"]
+                 and gap(flight, other, route=False) <= dt.timedelta(hours=48)
+                 and not any(event.get("booking_action_id") not in {None, identity} and is_stored_flight(event, other) for event in events if isinstance(event, dict))), None)
+
+
 def outdated(ledger, reminder):
     """Why a booking reminder may be wrong: its booking is off, or its flight moved after the reminder was last saved. Empty if neither is known."""
-    from .trip_facts import facts
+    from .trip_facts import facts, reports, undecided
     from .trips import _cancelled, _start
     identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))
     if not identity:
@@ -213,7 +222,7 @@ def outdated(ledger, reminder):
     booking = ledger.get("action", identity) or {}
     other = _other(ledger, identity)
     off = booking.get("status") == "cancelled" or bool(booking.get("fields", {}).get("replaced_by"))
-    moved, time, near = "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
+    moved, unsettled, twin, time, near = "", "", "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
     for trip in filter(None, [ledger.get("trip", trip_id)] if trip_id else ledger.list("trip")):
         events = [event for event in trip["fields"].get("events") or [] if isinstance(event, dict) and event.get("booking_action_id") == identity]
         off |= any(map(_cancelled, events))
@@ -223,25 +232,61 @@ def outdated(ledger, reminder):
         for event in events:
             try:
                 start, found = _start(event), []
-                for flight, raw in zip(facts(ledger, trip["trip_id"]).get("segments", []), stored):
+                flights = facts(ledger, trip["trip_id"]).get("segments", [])
+                for flight, raw in zip(flights, stored):
                     leaves, zone = time(flight["scheduled_departure"]), ZoneInfo(flight["origin_timezone"])
-                    times = [leaves, *map(time, raw.get("moved_from") or [])]
+                    times = [leaves, *map(time, raw.get("moved_from") or []), *(time(pair.split("/")[0]) for pair in raw.get("refuted") or [])]
                     if (apart := _apart(event, flight, raw)) is not None:
                         since = raw.get("timed_at") or raw.get("observed_at") or ""
                         late = any(abs(at - leaves) > near for at in (*times, *([] if event.get("all_day") else [start]))) and bool(since) and time(reminder["updated_at"]) <= time(since)
-                        found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat()))
+                        # Only an earlier departure makes the reminder too late, and only until it has been set anew.
+                        early = any(row["status"] != "cancelled" and dt.datetime.now(dt.timezone.utc) < time(row["scheduled_departure"]) < leaves and time(reminder["updated_at"]) <= time(row.get("since") or row["observed_at"]) for row in reports(flight))
+                        found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat(), undecided(flight) if early else "", flight["segment_id"]))
                 if found:
-                    _, cancelled, late, leaves = min(found)
+                    _, cancelled, late, leaves, early, name = min(found)
+                    gone = next(flight for flight in flights if flight["segment_id"] == name)
+                    if cancelled and (other := _twin(gone, flights, trip["fields"].get("events") or [], identity)):
+                        goes = time(other["scheduled_departure"]).astimezone(ZoneInfo(other["origin_timezone"])).isoformat()
+                        twin = f"{leaves} is saved as cancelled, but {other['carrier']} {other['number']} at {goes} is saved as on"
+                        cancelled = False
                     off |= cancelled
+                    unsettled = early or unsettled
                     moved = leaves if late else moved
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue  # An odd row proves nothing.
     if off:
         return BOOKING_OFF
+    if twin:
+        return (f"This reminder's flight at {twin}. That may be the same flight, moved or saved twice. Don't cancel the reminder for that: tell the owner both and ask which one they take. If it is the one that is on, "
+                "work out the reminder's time for it and save it as due_at with status pending, with action_upsert, and pass the wakes it returns to pulse. If neither, set the reminder to cancelled. "
+                "If it is ringing now, tell the owner exactly this.")
+    if unsettled:
+        return (unsettled + " This reminder is older than that report, so it may ring too late: work out its time for the earliest departure, save it as due_at with status pending, with action_upsert, "
+                "pass the wakes to pulse that it returns, and tell the owner. If it is ringing now, tell the owner all departure times with it.")
     if moved:
         return (f"This flight now leaves at {moved}, and the reminder is older than that news, so its time may be wrong: set no alarm for it yet. Work out the right "
                 "time, save it as due_at with status pending, with action_upsert (the same one if it still fits), pass the wakes to pulse that it returns, or that this action shows when you read it again, and tell the owner. "
                 "If it is ringing now, tell the owner the new departure time with it.")
+    return ""
+
+
+def open_question(ledger, reminder):
+    """Both departure times, if the flight of this booking reminder has a report that the owner hasn't decided about."""
+    from .trip_facts import facts, undecided
+    identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))
+    if not identity or _other(ledger, identity):
+        return ""
+    for trip in filter(None, [ledger.get("trip", trip_id)] if trip_id else ledger.list("trip")):
+        stored = (ledger.get("action", "pa:trip-facts:" + trip["trip_id"]) or {}).get("fields", {}).get("segments") or []
+        for event in trip["fields"].get("events") or []:
+            try:
+                if event.get("booking_action_id") == identity:
+                    near = [(apart, flight["segment_id"], undecided(flight)) for flight, raw in zip(facts(ledger, trip["trip_id"]).get("segments", []), stored)
+                            if (apart := _apart(event, flight, raw)) is not None]
+                    if near:
+                        return min(near)[2]
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue  # An odd row proves nothing.
     return ""
 
 

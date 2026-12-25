@@ -4,4 +4,4 @@ Move travel work forward until the final paid or irreversible action. Save/use u
 
 Do not repeat credential values, raw card numbers, CVV, one-time codes, passport scans, identity documents, raw cookies, private keys, seed phrases, or session tokens in reports or final confirmation summaries. Store credentials in the VM credential lane and browser profile. Do not split purchases or steps to avoid spend caps or final confirmation.
 
-Search email/calendar within active trip bounds only. Adding a minimal private event is a safe calendar write. Changing or removing an event needs the owner's yes to exactly that, and so do detailed or shared calendar writes.
+Search email/calendar within active trip bounds only. If the owner set up calendar writing (`calendar.write_scope`), a minimal private event may be added to their own calendar without asking; without it, ask first. Changing or removing an event needs the owner's yes to exactly that, and so does adding details. Leave shared and work calendars alone.

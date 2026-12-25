@@ -119,7 +119,8 @@ def test_a_flight_with_stops_on_one_utc_date_keeps_every_leg(tmp_path, order):
 def test_a_weaker_source_cannot_move_it_but_says_so(tmp_path):
     put(tmp_path, day(10, "07:00", "08:35"), at=T1)
     seen = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "10:00", "11:35", estimated_departure="2026-11-10T10:00:00+09:00")], "inbox", observed_at=T2)
-    assert times(seen["segments"]) == ["2026-11-09T22:00:00+00:00"] and seen["segments"][0]["estimated_departure"] == "2026-11-10T01:00:00+00:00"
+    assert times(seen["segments"]) == ["2026-11-09T22:00:00+00:00"] and "estimated_departure" not in seen["segments"][0]
+    assert seen["segments"][0]["reported"]["estimated_departure"] == "2026-11-10T01:00:00+00:00"  # It belongs to the time that wasn't taken over.
     assert [(item["kept_departure"], item["reported_departure"], item["kept_source"], item["reported_source"]) for item in seen["not_applied"]] == [
         ("2026-11-09T22:00:00+00:00", "2026-11-10T01:00:00+00:00", "user", "inbox")]
     assert "both times" in seen["tell_owner"]

@@ -373,7 +373,7 @@ def test_later_news_about_the_flight_itself_beats_the_mark(ledger, status, wins)
     from personal_assistant.trip_facts import facts as stored
     facts(ledger)
     mark(ledger)
-    facts(ledger, status=status)
+    facts(ledger, status=status, source="inbox")  # A mail. The owner's own word is in test_trip_unsettled_time.py.
     assert stored(ledger, "lake")["segments"][0]["status"] == (status if wins else "cancelled")
 
 
@@ -562,7 +562,7 @@ def test_a_new_title_does_not_age_what_the_owner_said(ledger, monkeypatch):
         import_trip(ledger, "lake", ics(flight_status="CANCELLED"), title="Lake", timezone="UTC")
         monkeypatch.setattr(trips, "now", lambda: "2026-01-01T03:00:00+00:00")
         mark(ledger, "fly", said)
-        facts(ledger, **late, observed_at=f"2026-01-01T{between}:00+00:00")
+        facts(ledger, **late, source="inbox", observed_at=f"2026-01-01T{between}:00+00:00")
         monkeypatch.setattr(trips, "now", lambda: "2026-01-01T04:00:00+00:00")
         import_trip(ledger, "lake", ics(flight_status="CANCELLED").replace(b"SUMMARY:Flight", b"SUMMARY:Canceled: Flight"), title="Lake", timezone="UTC")
         assert status() == wanted, (said, between)

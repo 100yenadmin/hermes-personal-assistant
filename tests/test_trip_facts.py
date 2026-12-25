@@ -65,14 +65,14 @@ def test_older_observation_ignored(tmp_path):
     assert old['segments'][0]['observed_at'] == T1
 
 
-def test_scheduled_precedence_but_new_estimates_and_status(tmp_path):
+def test_scheduled_precedence_but_new_status_and_the_estimate_beside_it(tmp_path):
     first = put(tmp_path, source='inbox')
     shifted = {**SEG, 'scheduled_departure': '2026-11-10T13:00:00+09:00',
                'estimated_departure': '2026-11-10T14:00:00+09:00', 'status': 'delayed'}
     observed = put(tmp_path, shifted, source='observer', at=T1)
     seg = observed['segments'][0]
     assert seg['scheduled_departure'] == first['segments'][0]['scheduled_departure']
-    assert seg['estimated_departure'] == '2026-11-10T05:00:00+00:00' and seg['status'] == 'delayed'
+    assert seg['reported']['estimated_departure'] == '2026-11-10T05:00:00+00:00' and 'estimated_departure' not in seg and seg['status'] == 'delayed'
     overridden = put(tmp_path, shifted, source='user', at=T2)
     assert overridden['segments'][0]['scheduled_departure'] == '2026-11-10T04:00:00+00:00'
     assert overridden['revision'] == 3
