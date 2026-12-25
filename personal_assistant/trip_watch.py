@@ -277,7 +277,11 @@ def offer_hint(ledger, trip_id, at=None):
 
 def read_status(ledger, trip_id, at=None):
     """The status action: a trip with no plan yet reads as planned: false, not an error."""
-    return status(ledger, trip_id, at, unplanned_ok=True)
+    from .booking_follow_through import reminders_ahead
+    result = status(ledger, trip_id, at, unplanned_ok=True)
+    if ahead := reminders_ahead(ledger, trip_id, _time(at or now())):
+        result.update(booking_reminders=ahead, booking_reminders_note="Saved with the booking, beside the arms here. Whether an alarm is set for one, pulse list shows: look there before you tell the owner that none is set.")
+    return result
 
 
 def _entry_time(value, zone):

@@ -307,6 +307,21 @@ def open_question(ledger, reminder):
     return ""
 
 
+def reminders_ahead(ledger, trip_id, at):
+    """The trip's booking reminders that are still to ring. The plan's own arms don't include them."""
+    ahead = []
+    booked = {str(event.get("booking_action_id")) for event in ((ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []) if isinstance(event, dict)} - {"None"}
+    for row in ledger.list("action") if booked else ():
+        fields = row["fields"]
+        if row["status"] == "pending" and fields.get("reminder_kind") == "booking" and str(fields.get("booking_action_id")) in booked:
+            try:
+                if dt.datetime.fromisoformat(fields["due_at"].replace("Z", "+00:00")) > at:
+                    ahead.append({"action_id": row["action_id"], "title": fields.get("title"), "due_at": fields["due_at"]})
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue  # An odd row must not break the status.
+    return sorted(ahead, key=lambda row: dt.datetime.fromisoformat(row["due_at"].replace("Z", "+00:00")))
+
+
 def outdated_reminders(ledger, trip_id):
     """The open booking reminders of a trip that its latest flight news makes doubtful."""
     booked = {str(event.get("booking_action_id")) for event in ((ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []) if isinstance(event, dict)} - {"None"}
