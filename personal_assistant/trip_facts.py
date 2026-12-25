@@ -42,7 +42,7 @@ def facts(ledger, trip_id):
     """The stored flights, with a cancellation saved on the trip applied. Kept in one place, it can't drift from the trip."""
     from .trips import saved_word
     raw = (ledger.get('action', 'pa:trip-facts:' + trip_id) or {}).get('fields', {})
-    data, apart = _shown(raw), {row['segment_id'] for row in raw.get('segments') or [] if row.get('separate')}
+    data, apart = _shown(raw), {row.get('segment_id') for row in raw.get('segments') or [] if row.get('separate')}
     events = ((ledger.get('trip', trip_id) or {}).get('fields') or {}).get('events') if data.get('segments') else None
     if not isinstance(events, list):
         return {**data, 'segments': _twice(data['segments'], raw['segments'], apart, ())} if data.get('segments') else data
@@ -61,11 +61,22 @@ def facts(ledger, trip_id):
     return {**data, 'segments': _twice(segments, raw['segments'], apart, events)}
 
 
+def _sound(row):
+    """Whether a stored row can be compared at all. Odd ones are kept as they are."""
+    try:
+        return all(isinstance(row[k], str) for k in ('segment_id', 'carrier', 'number', 'origin', 'destination')) and all(
+            _time(row[k]) and ZoneInfo(row[zone]) for k, zone in (('scheduled_departure', 'origin_timezone'), ('scheduled_arrival', 'destination_timezone')))
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return False
+
+
 def _twice(segments, raw, apart, events):
     """Mark two flights that can hardly both be right: one number and route on different days within a week, both ahead, and nothing in between that brings the owner back.
     The airline may have moved the flight by a day or more. Only the owner knows; `apart` holds those they said they take both of.
     Two flights that each have their own booking are two."""
     from .trips import was_stored_flight
+    everything, sound = segments, [(row, stored) for row, stored in zip(segments, raw) if _sound(row)]
+    segments, raw = [row for row, _ in sound], [stored for _, stored in sound]
     booked = {row['segment_id']: {event['booking_action_id'] for event in events if isinstance(event, dict) and event.get('booking_action_id') and was_stored_flight(event, row, stored)} for row, stored in zip(segments, raw)}
     leaves = lambda row: _time(row['scheduled_departure'])
     ahead = sorted((row for row in segments if row.get('status') not in {'cancelled', 'departed', 'landed'} and leaves(row) > dt.datetime.now(dt.timezone.utc)), key=leaves)
@@ -76,8 +87,8 @@ def _twice(segments, raw, apart, events):
         if other and not {one['segment_id'], other['segment_id']} <= apart and not (all(own) and own[0].isdisjoint(own[1])) and maybe_one(one, other, ahead):
             pairs.setdefault(one['segment_id'], other), pairs.setdefault(other['segment_id'], one)
     known = {row['segment_id']: row.get('timed_at') or row.get('observed_at') or '1970-01-01T00:00:00+00:00' for row in raw}
-    return [{**row, 'twice': {**{k: pairs[row['segment_id']][k] for k in ('scheduled_departure', 'scheduled_arrival')}, 'since': known[pairs[row['segment_id']]['segment_id']]}} if row['segment_id'] in pairs else row
-            for row in segments]
+    return [{**row, 'twice': {**{k: pairs[row['segment_id']][k] for k in ('scheduled_departure', 'scheduled_arrival')}, 'since': known[pairs[row['segment_id']]['segment_id']]}} if row in segments and row['segment_id'] in pairs else row
+            for row in everything]
 
 
 def _on_by_word(ledger, trip_id, row):

@@ -94,6 +94,16 @@ def test_two_flights_that_make_sense_raise_no_question(root, other):
     assert "saved twice" not in str(record(root, "inbox", *other)) and questions(root) == 0
 
 
+@pytest.mark.parametrize("odd", [{}, {"segment_id": "only-id"}, {"segment_id": 5}, leg(2, segment_id="ZZ712:odd", origin_timezone="bad-zone"), leg(2, segment_id="ZZ712:odd", scheduled_departure="yesterday")])
+def test_an_odd_stored_row_neither_breaks_nor_hides_the_question(root, odd):
+    record(root, "inbox", leg(1))
+    ledger = Ledger(root)
+    rows = ledger.get("action", "pa:trip-facts:porto")["fields"]["segments"]
+    ledger.put("action", "pa:trip-facts:porto", {"segments": [odd, *rows]})
+    shown = tf.facts(ledger, "porto")["segments"]
+    assert shown[0] == odd and [("twice" in row) for row in shown] == [False, True, True]
+
+
 def test_a_flight_back_that_is_off_doesnt_count(root):
     record(root, "inbox", leg(1, route=("OPO", "LIS"), number="713"), leg(2))
     record(root, "user", leg(1, route=("OPO", "LIS"), number="713", status="cancelled"))
