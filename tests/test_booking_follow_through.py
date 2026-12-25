@@ -903,7 +903,7 @@ def test_a_cancellation_mail_read_again_after_the_owners_word_is_told(tmp_path):
     assert "old mail read again" in mail(status="cancelled")["tell_owner"]
 
 
-def test_another_reminder_at_the_time_of_a_handled_one_is_set_and_old_times_are_doubted(tmp_path):
+def test_a_reworded_reminder_that_was_done_stays_done_and_is_named_and_old_times_are_doubted(tmp_path):
     from personal_assistant.booking_follow_through import complete
     ledger, call, fly, look = flight_trip(tmp_path)
     item = {"kind": "flight", "title": "Flight ZZ 143 AAA-BBB", "start": FLIGHT_AT, "timezone": "Asia/Bangkok"}
@@ -912,7 +912,10 @@ def test_another_reminder_at_the_time_of_a_handled_one_is_set_and_old_times_are_
     record = lambda *reminders: complete(ledger, "b1", item, list(reminders), "T1")
     assert record(at("Check in", "10:00"))["reminders"] == ["b1:reminder:2"]
     done("completed")
-    assert [wake["trigger"]["at"] for wake in record(at("Bag drop", "10:00"))["wakes"]] == ["2099-03-02T10:00:00+07:00"]
+    # Reworded or a different one? PA can't know: it doesn't ring again for something done, and says so.
+    told = record(at("Bag drop", "10:00"))
+    assert told["wakes"] == [] and "not set: Bag drop (b1:reminder:2, before: Check in)" in told["next_step"]
+    assert done("pending")["wakes"][0]["trigger"]["at"] == "2099-03-02T10:00:00+07:00"
     done("cancelled")
     assert "before: Bag drop" in record(at("Drop the bags", "10:00"))["next_step"]
     assert "on again because the time is new: Drop the bags" in record(at("Drop the bags", "10:30"))["next_step"]

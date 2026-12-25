@@ -412,7 +412,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             if data.get("status", existing["status"]) == "pending" and outdated(ledger, existing) == BOOKING_OFF:
                 raise ValueError("nothing was changed. " + BOOKING_OFF)  # Saved without an alarm, it would stay silent once the booking is on again.
             return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake)
-        if booked and existing["fields"].get("due_at") and existing["status"] == "cancelled" and data.get("status") == "pending":
+        if booked and existing["fields"].get("due_at") and existing["status"] != "pending" and data.get("status") == "pending":
             if (problem := outdated(ledger, existing)) and ("due_at" not in fields or problem == BOOKING_OFF):
                 raise ValueError("nothing was changed. " + problem)
             wake = reminder_wake(identity, existing["fields"]["due_at"])

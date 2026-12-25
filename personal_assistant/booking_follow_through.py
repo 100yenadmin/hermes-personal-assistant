@@ -365,7 +365,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
                 ledger.put("action", reminder_id, {}, status="cancelled")
                 cancelled_reminders.append(reminder_id)
     trip_item = add_booked_item(ledger, trip_id, item, identity) if item is not None and trip_id else None
-    reminder_ids, wakes, left_off, dropped, again, doubtful = [], [], [], [], [], []
+    reminder_ids, wakes, left_off, dropped, again, doubtful, done = [], [], [], [], [], [], []
     slots, known, saved = _slots(ledger, identity, reminders) if item is not None else ([], {}, {})
     for n, old in saved.items():
         if n not in known and old["status"] not in _HANDLED | {"cancelled"}:
@@ -382,7 +382,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         # Cancelled by the owner is handled too; cancelled here, because a readback left it out, is not.
         off = same and old["status"] == "cancelled" and not old["fields"].get("auto_off")
         renamed = old and " ".join(str(old["fields"].get("title") or "").split()).casefold() != " ".join(reminder["label"].split()).casefold()
-        keep = off or same and old["status"] in _HANDLED and not renamed
+        keep = off or same and old["status"] in _HANDLED
         if same and (old["status"] == "pending" or old["fields"].get("auto_off")) and (problem := outdated(ledger, old)):
             # Its flight has news since: the old readback, recorded again, doesn't make this time right.
             doubtful.append(f"{reminder['label']} ({reminder_id}): {problem}")
@@ -392,6 +392,8 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
                    remove=["auto_off", *([] if trip_id else ["trip_ref"])])
         if off:
             left_off.append(f"{reminder['label']} ({reminder_id}{', before: ' + str(old['fields'].get('title')) if renamed else ''})")
+        elif keep and renamed:
+            done.append(f"{reminder['label']} ({reminder_id}, before: {old['fields'].get('title')})")
         elif old and old["status"] == "cancelled" and not old["fields"].get("auto_off"):
             again.append(reminder["label"])
         reminder_ids.append(reminder_id)
@@ -457,6 +459,9 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         result["next_step"] = (f"Cancelled earlier, so still off: {'; '.join(left_off)}. Tell the owner, and set one again only if they want it: status pending with action_upsert, then pass its wakes to pulse. " + result["next_step"]).strip()
     if again:
         result["next_step"] = (f"Cancelled earlier, but on again because the time is new: {'; '.join(again)}. Tell the owner. " + result["next_step"]).strip()
+    if done:
+        result["next_step"] = (f"Done earlier at this very time, so not set: {'; '.join(done)}. If one is a different reminder, set it: status pending with action_upsert, then pass its wakes to pulse. "
+                               + result["next_step"]).strip()
     if doubtful:
         result["next_step"] = (" ".join(doubtful) + " " + result["next_step"]).strip()
     if dropped:
