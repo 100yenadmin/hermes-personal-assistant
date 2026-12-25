@@ -57,7 +57,15 @@ Unknown tools are unscoped by default. A workflow cannot enlarge the one-shot ex
 
 The callback classifies a fixed set of local, read-only diagnostic tools (`read_file`, `search_files`, `session_search`, `skill_view`, `skills_list`) before it constructs the PA ledger. These calls pass even when durable state is missing, unreadable, locked, or malformed, so an operator can still inspect the host. They cannot carry a governed scope: `authorization_prepare` rejects them, and the always-denied policy still applies.
 
-When ledger construction fails, every other call is blocked with `DENY_STATE_UNAVAILABLE`, a sanitized `diagnostic_code` (`STATE_UNAVAILABLE_MISSING`, `_PERMISSION_DENIED`, `_LOCKED`, `_MALFORMED`, or `_UNKNOWN`), and a short recovery hint. Paths and raw exception text are never returned. Construction failures are not cached, so the next call retries and normal enforcement resumes once storage is readable. Degraded mode performs no repair, migration, or restoration.
+PA also keeps a small record beside the ledger, `<ledger file>.scopes`: one SHA-256 line for each session, task and tool that an action was ever prepared for. PA adds the line before the ledger commits the action; if it can't, nothing is prepared. The record holds no names, arguments or approvals, and is brought up to the ledger whenever that opens.
+
+When ledger construction fails, the record decides:
+
+- **PA's own tools** (`pa`, `pa_call`, `pa_desk`), always-denied tools and every tool in a recorded scope stay blocked. Session and task survive a host restart, so an action that still waits for its yes, or was already sent, can't slip through.
+- **The host's other tools pass**, as they do with a ledger. After a failure they don't try the ledger again for five minutes, because a locked one costs ten seconds per try. A blocked call always tries again.
+- **If the record can't be read either**, or a ledger file exists without one, every call but the diagnostics is blocked. That is the case until the ledger has opened once with a version that keeps the record. With neither a ledger nor a record, PA never governed anything there, so other tools pass.
+
+A block returns `DENY_STATE_UNAVAILABLE`, a sanitized `diagnostic_code` (`STATE_UNAVAILABLE_MISSING`, `_PERMISSION_DENIED`, `_LOCKED`, `_MALFORMED`, or `_UNKNOWN`), and a short recovery hint. Paths and raw exception text are never returned. Normal enforcement resumes once storage is readable. Degraded mode performs no repair, migration, or restoration of the ledger.
 
 ## Authorization envelope
 
@@ -126,7 +134,7 @@ Required synthetic proof:
 - caller-supplied identity is rejected;
 - concurrent identical calls allow exactly one claim;
 - policy/callback evaluation failure returns `DENY_INTERNAL_ERROR`;
-- PA state initialization failure returns `DENY_STATE_UNAVAILABLE` for non-diagnostic calls while read-only diagnostics pass;
+- PA state initialization failure returns `DENY_STATE_UNAVAILABLE` for PA's own tools and every recorded scope, also after a restart, while read-only diagnostics and the host's other tools pass;
 - pass-through works without protected-action state;
 - denied calls never reach a fixture provider;
 - receipts contain only hashes, IDs, timestamps, policy identity, and reason codes.
