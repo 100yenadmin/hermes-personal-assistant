@@ -373,6 +373,17 @@ def test_the_observer_tells_an_open_report_as_a_question(root):
     assert "never moved" in passed and "→" not in passed
     record(root, "15:00", "user")
     assert "→" in look()  # A real move.
+    state.clear()  # A watch that starts while the question is open.
+    record(root, "10:00", "inbox", observed_at=dt.datetime.now(dt.timezone.utc).isoformat())
+    assert look() == ""
+    passed = look(dt.datetime.fromisoformat(at("10:06")))
+    assert "never moved" in passed and "→" not in passed
+    state.clear()
+    assert look() == ""
+    record(root, "10:00", "user")
+    assert look() == ""
+    record(root, "15:00", "user")
+    assert "→" in look()  # It was settled at 10:00 in between.
 
 
 @pytest.mark.parametrize("source", ["inbox", "user"])

@@ -115,6 +115,12 @@ def flight_changes(watch, facts, state, settings, now, is_quiet):
             ("in", "scheduled_arrival", "estimated_arrival", 30, "destination_timezone")):
             if key == "in" and segment.get("not_settled"):
                 continue  # A question, told with the departure.
+            if key == "out":
+                opened = notified.setdefault("open", {})
+                if segment.get("saved_departure") and sid not in notified[key]:  # The question is older than this watch's first look.
+                    opened[sid] = {"report": segment[scheduled], "saved": segment["saved_departure"]}
+                elif not segment.get("saved_departure") and (opened.get(sid) or {}).get("report") == segment[scheduled]:
+                    opened[sid] = None  # The reported time is the flight's own now.
             baseline = notified[key].setdefault(sid, segment[scheduled])
             current = segment.get(estimated) or segment[scheduled]
             delta = abs((instant(current) - instant(baseline)).total_seconds()) / 60
@@ -122,7 +128,7 @@ def flight_changes(watch, facts, state, settings, now, is_quiet):
             urgent = delay >= 60 and abs((instant(segment["scheduled_departure"]) - now).total_seconds()) <= 12 * 3600
             if delta >= threshold and (key == "out" or now >= instant(segment["scheduled_departure"])) and (not is_quiet or urgent):
                 # A reported time that the owner hasn't decided about is a question, not a move; nor is the saved time, when it counts again.
-                saved, asked = segment.get("saved_departure") if key == "out" else None, notified.setdefault("open", {}).get(sid) or {}
+                saved, asked = segment.get("saved_departure") if key == "out" else None, opened.get(sid) or {}
                 if saved:
                     signals.append(f"{label} NOT SETTLED: saved {local(saved, segment.get(zone))}, newer report {local(current, segment.get(zone))}")
                 elif key == "out" and asked == {"report": baseline, "saved": current}:
