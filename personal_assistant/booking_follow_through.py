@@ -184,39 +184,43 @@ def outdated(ledger, reminder):
     """Why a booking reminder may be wrong: its booking is off, or its flight moved after the reminder was last saved. Empty if neither is known."""
     from .trip_facts import facts
     from .trips import _cancelled, _codes, _start, is_flight, names_flight
-    identity = str(reminder["fields"].get("booking_action_id") or "")
-    booking = (ledger.get("action", identity) if identity else None) or {}
+    identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))
+    if not identity:
+        return ""
+    booking = ledger.get("action", identity) or {}
     off = booking.get("status") == "cancelled" or bool(booking.get("fields", {}).get("replaced_by"))
-    moved, time = None, lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-    for trip in ledger.list("trip") if identity and not off else ():
-        saved = ledger.get("action", "pa:trip-facts:" + trip["trip_id"]) or {"fields": {}}
-        before = {flight.get("segment_id"): flight.get("moved_from") or [] for flight in saved["fields"].get("segments") or []}
+    moved, time, near = "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
+    for trip in filter(None, [ledger.get("trip", trip_id)] if trip_id else ledger.list("trip")):
+        stored = (ledger.get("action", "pa:trip-facts:" + trip["trip_id"]) or {}).get("fields", {}).get("segments") or []
         for event in trip["fields"].get("events") or []:
             if not isinstance(event, dict) or event.get("booking_action_id") != identity:
                 continue
             off |= _cancelled(event)
             try:
                 start, found = _start(event), []
-                for flight in facts(ledger, trip["trip_id"]).get("segments", []):
-                    leaves = time(flight["scheduled_departure"])
-                    # An entry without a flight number is this flight if it left then before. A return with the same number is another flight.
-                    known = [leaves, *map(time, before.get(flight["segment_id"], []))]
-                    if (abs(leaves - start) <= dt.timedelta(days=2) if names_flight(event, flight)
-                            else is_flight(event) and not _codes(event) and any(abs(at - start) <= dt.timedelta(minutes=15) for at in known)):
-                        found.append((abs(leaves - start), flight["scheduled_departure"], flight.get("status")))
+                for flight, raw in zip(facts(ledger, trip["trip_id"]).get("segments", []), stored):
+                    leaves, zone = time(flight["scheduled_departure"]), ZoneInfo(flight["origin_timezone"])
+                    times = [leaves, *map(time, raw.get("moved_from") or [])]
+                    apart = min(abs(at - start) for at in times)
+                    # A number names the flight on its day; without one, only the time does. Another day's flight with this number is another flight.
+                    if apart <= near and (names_flight(event, flight) or is_flight(event) and not _codes(event)) or (
+                            names_flight(event, flight) and leaves.astimezone(zone).date() == start.astimezone(zone).date()):
+                        since = raw.get("timed_at") or raw.get("observed_at") or ""
+                        late = any(abs(at - leaves) > near for at in (start, *times)) and bool(since) and time(reminder["updated_at"]) <= time(since)
+                        found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat()))
+                if found:
+                    _, cancelled, late, leaves = min(found)
+                    off |= cancelled
+                    moved = leaves if late else moved
             except (AttributeError, KeyError, TypeError, ValueError):
-                continue  # An odd time proves nothing.
-            if found:
-                apart, leaves, status = min(found)
-                off |= status == "cancelled"
-                if apart > dt.timedelta(minutes=15) and reminder["updated_at"] <= saved["updated_at"]:
-                    moved = leaves
+                continue  # An odd row proves nothing.
     if off:
         return ("The booking for this reminder is off, so set no alarm. Set the reminder to cancelled with action_upsert, and cancel its wake if pulse list "
-                "shows one. If the owner says that the booking is still on, correct that first.")
+                "shows one. If it is ringing now, tell the owner nothing but that. If the owner says that the booking is still on, correct that first.")
     if moved:
         return (f"This flight now leaves at {moved}, and the reminder is older than that news, so its time may be wrong: set no alarm for it yet. Work out the right "
-                "time, save it as due_at with action_upsert (the same one if it still fits), read this action again, pass its wakes to pulse, and tell the owner.")
+                "time, save it as due_at with action_upsert (the same one if it still fits), read this action again, pass its wakes to pulse, and tell the owner. "
+                "If it is ringing now, tell the owner the new departure time with it.")
     return ""
 
 

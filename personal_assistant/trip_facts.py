@@ -57,7 +57,7 @@ def facts(ledger, trip_id):
 
 def _shown(data):
     """The facts without what only record_facts needs."""
-    return {**data, 'segments': [{k: v for k, v in segment.items() if k != 'moved_from'} for segment in data['segments']]} if data.get('segments') else data
+    return {**data, 'segments': [{k: v for k, v in segment.items() if k not in {'moved_from', 'timed_at'}} for segment in data['segments']]} if data.get('segments') else data
 
 
 def _apart(one, other, route=True):
@@ -169,6 +169,8 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             else:
                 before_move = [*merged.get('moved_from', []), *dropped, *([old['scheduled_departure']] if old else [])]
                 merged['moved_from'] = [at for at in dict.fromkeys(before_move) if at != seg['scheduled_departure']][-5:]
+                if not old or _apart(old, seg, route=False) != dt.timedelta(0):
+                    merged['timed_at'] = now()  # Since when PA knows this departure: a reminder saved before that may have the old time.
                 for k in ('estimated_departure', 'estimated_arrival') if moved else ():  # An estimate belongs to the schedule it was made for.
                     if k not in seg:
                         merged.pop(k, None)
@@ -177,7 +179,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         if len(saved) > 8:
             raise ValueError('at most 8 flight segments')
         ordered = sorted(saved.values(), key=lambda s: s['scheduled_departure'])
-        material = [{k: v for k, v in s.items() if k not in {'observed_at', 'source', 'moved_from'}} for s in ordered]
+        material = [{k: v for k, v in s.items() if k not in {'observed_at', 'source', 'moved_from', 'timed_at'}} for s in ordered]
         digest = hashlib.sha256(json.dumps(clean(material), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         changed = digest != data.get('digest')
         data.update(schema=1, segments=ordered, digest=digest, revision=data.get('revision', 0) + int(changed),

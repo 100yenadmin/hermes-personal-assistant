@@ -666,11 +666,17 @@ def test_a_moved_flight_hands_out_no_alarm_for_its_old_time(tmp_path, title, lea
     assert [item["action_id"] for item in fly(leaves, arrives)["outdated_reminders"]] == ["b1:reminder:1"]
     row = look()
     assert "wakes" not in row and "set no alarm" in row["alarm"] and "may be wrong" in row["alarm"]
+    assert leaves in row["alarm"], "in the zone of the airport"
+    listed = [*call("next_action")["candidates"], *call("context", kind="action")["items"]]
+    assert [item["alarm"] == row["alarm"] for item in listed if item["action_id"] == "b1:reminder:1"] == [True, True]
     # Moved, or saved again with the same time because it still fits: then the alarm can be set.
     for due in ("2099-03-02T07:06:00+07:00", "2099-03-02T07:06:00+07:00"):
         call("action_upsert", action_id="b1:reminder:1", fields={"due_at": due})
         assert [wake["trigger"]["at"] for wake in look()["wakes"]] == [due]
-        assert "outdated_reminders" in fly(leaves, arrives, status="delayed") and "wakes" not in look()
+        # Later news that leaves the departure as it is doesn't make the corrected reminder old again.
+        assert "outdated_reminders" not in fly(leaves, arrives, status="delayed") and len(look()["wakes"]) == 1
+    # Moved back to the first time: the reminder now has the time of the move.
+    assert "outdated_reminders" in fly() and "wakes" not in look()
 
 
 @pytest.mark.parametrize("how", ["facts", "entry"])
@@ -684,9 +690,16 @@ def test_a_cancelled_flight_hands_out_no_alarm(tmp_path, how):
     assert "wakes" not in look() and "is off" in look()["alarm"]
 
 
-def test_another_flight_keeps_its_alarm(tmp_path):
-    """The return with the same number is cancelled, and a small change of a few minutes is no move."""
-    _, _, fly, look = flight_trip(tmp_path)
+@pytest.mark.parametrize("title", ["Flight ZZ 143 AAA-BBB", "Flight to Bangkok", "ZZ 143 AAA-BBB, then ZZ 45 BBB-CCC"])
+def test_another_flight_keeps_its_alarm(tmp_path, title):
+    """The same number a day later is cancelled, the onward flight moves, and a change of a few minutes is no move."""
+    _, _, fly, look = flight_trip(tmp_path, title)
+    fly()
+    fly("2099-03-02T14:16:00+07:00")
+    fly("2099-03-03T14:06:00+07:00", "2099-03-03T18:00:00+07:00", segment_id="s3", status="cancelled")
+    assert len(look()["wakes"]) == 1
+    for leaves in ("2099-03-02T19:00:00+07:00", "2099-03-02T21:00:00+07:00"):
+        fly(leaves, "2099-03-02T23:00:00+07:00", segment_id="s4", number="45", origin="BBB", destination="CCC")
     fly("2099-03-02T14:16:00+07:00")
     fly("2099-03-09T14:06:00+07:00", "2099-03-09T18:00:00+07:00", segment_id="s2", origin="BBB", destination="AAA", status="cancelled")
     assert len(look()["wakes"]) == 1

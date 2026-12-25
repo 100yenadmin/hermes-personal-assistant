@@ -90,9 +90,9 @@ ALARM = ("PA can't see whether this rings. Before you mention it to the owner, l
          "for it until now, and pass on any delay the answer mentions. Without pulse, say that you can't confirm an alarm, so they shouldn't count on one. In a scheduled run, only name it as a plan.")
 
 
-def _alarm(row: dict[str, Any], *, wakes: bool = False) -> dict[str, Any]:
-    """A booking reminder is only a row; its alarm is a separate pulse. Nothing to say once its time has come."""
-    from .booking_follow_through import reminder_wake
+def _alarm(row: dict[str, Any], ledger, *, wakes: bool = False) -> dict[str, Any]:
+    """A booking reminder is only a row; its alarm is a separate pulse. Once its time has come, only its own row still says that its booking changed."""
+    from .booking_follow_through import outdated, reminder_wake
     fields = row.get("fields", {})
     if fields.get("reminder_kind") != "booking" or row.get("status") != "pending":
         return {}
@@ -100,12 +100,14 @@ def _alarm(row: dict[str, Any], *, wakes: bool = False) -> dict[str, Any]:
         wake = reminder_wake(row["action_id"], fields["due_at"])
     except (AttributeError, KeyError, ValueError):  # No date, or one without an offset: nothing can ring.
         return {"alarm": "This has no usable time, so nothing will ring: tell the owner, and set due_at with its offset."}
+    if (wake or wakes) and (problem := outdated(ledger, row)):
+        return {"alarm": problem}  # The wake reads its row before it speaks.
     if not wake:
         return {}
     return {"alarm": ALARM, **({"wakes": [wake]} if wakes else {})}
 
 
-def _action_summary(row: dict[str, Any]) -> dict[str, Any]:
+def _action_summary(row: dict[str, Any], ledger) -> dict[str, Any]:
     fields = row.get("fields", {})
     title = fields.get("title") or fields.get("summary")
     if not title and fields.get("desk") is True:
@@ -118,7 +120,7 @@ def _action_summary(row: dict[str, Any]) -> dict[str, Any]:
         "kanban_task_id": fields.get("kanban_task_id"), "updated_at": row.get("updated_at"),
         **({key: fields.get(key) for key in _LOOP_SUMMARY} if fields.get("loop_kind") else {}),
         **{key: fields[key] for key in ("priority", "blocked_by") if key in fields},
-        **_alarm(row),
+        **_alarm(row, ledger),
     }
 
 
@@ -377,7 +379,7 @@ def status_snapshot(ledger, data: dict[str, Any] | None = None) -> dict[str, Any
 
     limit, offset = _paging(data or {})
     trips = _page([_trip_summary(row) for row in ledger.list("trip")], limit, offset)
-    actions = _page([_action_summary(row) for row in ledger.list("action") if row["action_type"] not in _PROFILE_TYPES and row["action_type"] not in EVIDENCE_TYPES | {"expense"}], limit, offset)
+    actions = _page([_action_summary(row, ledger) for row in ledger.list("action") if row["action_type"] not in _PROFILE_TYPES and row["action_type"] not in EVIDENCE_TYPES | {"expense"}], limit, offset)
     return {
         "trips": trips["items"], "actions": actions["items"],
         "trip_count": trips["total"], "action_count": actions["total"],
@@ -411,17 +413,12 @@ def retrieve(ledger, data: dict[str, Any]) -> dict[str, Any]:
     if kind == "action":
         action_id = data.get("action_id")
         if not action_id:
-            return {"kind": kind, **_page([_action_summary(row) for row in ledger.list("action") if row["action_type"] not in _PROFILE_TYPES and row["action_type"] not in EVIDENCE_TYPES | {"expense"}], limit, offset)}
+            return {"kind": kind, **_page([_action_summary(row, ledger) for row in ledger.list("action") if row["action_type"] not in _PROFILE_TYPES and row["action_type"] not in EVIDENCE_TYPES | {"expense"}], limit, offset)}
         row = ledger.get("action", action_id)
         if not row:
             raise ValueError("action not found; list current actions with operation next_action")
         bounded, cut = _bounded(row)
-        alarm = _alarm(row, wakes=True)
-        if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking":
-            from .booking_follow_through import outdated
-            if problem := outdated(ledger, row):  # Also once it rings: the wake reads this row before it speaks.
-                alarm = {"alarm": problem}
-        return {"kind": kind, "action": {**bounded, **alarm}, "truncated": cut}
+        return {"kind": kind, "action": {**bounded, **_alarm(row, ledger, wakes=True)}, "truncated": cut}
     if kind == "source":
         source_id = str(data.get("source_id") or data.get("query") or "").strip()
         if not source_id:
@@ -435,7 +432,7 @@ def retrieve(ledger, data: dict[str, Any]) -> dict[str, Any]:
                                     "record": item, "truncated": cut})
         for action in ledger.list("action"):
             if str(action.get("fields", {}).get("source_record_id", "")) == source_id:
-                matches.append({"record_kind": "action", "record": _action_summary(action), "truncated": False})
+                matches.append({"record_kind": "action", "record": _action_summary(action, ledger), "truncated": False})
         return {"kind": kind, "source_id": source_id, **_page(matches, limit, offset)}
     trip_id = data.get("trip_id")
     if not trip_id:
@@ -542,7 +539,7 @@ def next_actions(ledger, data: dict[str, Any] | None = None,
         if radar and not radar["surfaced"] and not loop:
             excluded_radar_upcoming += 1  # A renewal or date waits on the radar until its lead time.
             continue
-        item = _action_summary(action)
+        item = _action_summary(action, ledger)
         if unlinked_waiting:
             if status in _AWAITING_YES:
                 state_note = "it waits for the owner's yes"
