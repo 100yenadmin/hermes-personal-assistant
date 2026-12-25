@@ -872,7 +872,7 @@ def test_a_flight_that_is_on_again_names_its_silent_reminders(tmp_path):
     mark("cancelled")
     put(status="cancelled")
     back = mark("confirmed")
-    assert [row["action_id"] for row in back["still_off"]] == ["b1:reminder:1"] and "ask which ones" in back["next_step"]
+    assert [row["action_id"] for row in back["still_off"]] == ["b1:reminder:1"] and "tell the owner" in back["next_step"]
     assert "still_off" not in mark("confirmed")
     # The same through the stored flight, back at an earlier time: the old reminder isn't armed as it was.
     seg = {"carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": FLIGHT_AT, "scheduled_arrival": "2099-03-02T16:00:00+07:00",
@@ -944,7 +944,7 @@ def test_only_the_flight_that_is_back_names_its_reminders_however_it_was_cancell
     assert named(call("trip_watch_plan", action="mark_entry", trip_id="T1", entry=uid, mark="confirmed", quote="It is on")) == ["b1:reminder:1"]
     save("user", status="cancelled")
     back = save("user")
-    assert named(back) == ["b1:reminder:1"] and "ask which ones to set again" in back["tell_owner"]
+    assert named(back) == ["b1:reminder:1"] and "name them and ask" in back["tell_owner"]
 
 
 def test_a_reminder_with_a_new_time_gets_no_alarm_while_its_booking_is_off(tmp_path):
@@ -953,9 +953,16 @@ def test_a_reminder_with_a_new_time_gets_no_alarm_while_its_booking_is_off(tmp_p
     put = lambda status, **fields: call("action_upsert", action_id="b1:reminder:1", action_type="commitment", status=status, fields=fields)
     fly()
     fly(status="cancelled")
-    told = put("pending", due_at="2099-03-02T10:00:00+07:00")
-    assert "wakes" not in told and "source user" in told["next_step"]
+    with pytest.raises(ValueError, match="nothing was changed.*source user"):
+        put("pending", due_at="2099-03-02T10:00:00+07:00")
     put("cancelled")
+    # The booking first, then the reminder: it is named as off, and its new time gets an alarm.
+    back = call("trip_watch_plan", action="record_facts", trip_id="T1", source="user", segments=[{
+        "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": FLIGHT_AT, "scheduled_arrival": "2099-03-02T16:00:00+07:00",
+        "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}])
+    assert [row["action_id"] for row in back["still_off"]] == ["b1:reminder:1"]
+    assert put("pending", due_at="2099-03-02T10:00:00+07:00")["wakes"][0]["trigger"]["at"] == "2099-03-02T10:00:00+07:00"
+    put("cancelled", due_at="2099-03-02T11:06:00+07:00")
     fly("2099-03-02T10:06:00+07:00", "2099-03-02T14:00:00+07:00")
     with pytest.raises(ValueError, match="with status pending"):
         put("pending")
@@ -972,3 +979,23 @@ def test_an_old_readback_arms_no_old_time_under_another_name_or_after_it_was_lef
     fly("2099-03-02T10:06:00+07:00", "2099-03-02T14:00:00+07:00")
     old = complete(ledger, "b1", item, [{"label": label, "due_at": "2099-03-02T11:06:00+07:00"}], "T1")
     assert old["wakes"] == [] and f"{label} (b1:reminder:1): This flight now leaves at 2099-03-02T10:06" in old["next_step"]
+
+
+@pytest.mark.parametrize("owners", [False, True])
+def test_a_reminder_that_went_off_with_its_booking_is_told_apart_from_one_the_owner_took_off(tmp_path, owners):
+    ledger, call, fly, look = flight_trip(tmp_path)
+    put = lambda status, **fields: call("action_upsert", action_id="b1:reminder:1", action_type="commitment", status=status, fields=fields)
+    mark = lambda word: call("trip_watch_plan", action="mark_entry", trip_id="T1", entry="ZZ 143", mark=word, quote="Said so")
+    if owners:
+        put("cancelled")
+    mark("cancelled")
+    put("cancelled")
+    put("cancelled")  # Said twice: the same.
+    [off] = mark("confirmed")["still_off"]
+    assert off["went_off_with_booking"] is not owners
+    # On again and then taken off while the booking is on: that is the owner's word, also after the next cancellation.
+    put("pending")
+    put("cancelled")
+    mark("cancelled")
+    put("cancelled")
+    assert mark("confirmed")["still_off"][0]["went_off_with_booking"] is False

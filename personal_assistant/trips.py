@@ -445,7 +445,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     event, stamp, invalid = events[found[0]], now(), {}
     was_off = any(map(_cancelled, copies))
     from .trip_facts import facts
-    before = {row["segment_id"]: row["status"] for row in facts(ledger, trip_id).get("segments") or []}
+    before = {row.get("segment_id"): row.get("status") for row in facts(ledger, trip_id).get("segments") or []}
     for copy in copies:
         if str(copy.get("status")).upper() != mark.upper() and copy.get("source_record_id"):
             invalid[copy["source_record_id"]] = ["status"]

@@ -399,22 +399,24 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             raise ValueError("trip_id must name an existing trip")
         from .booking_follow_through import BOOKING_OFF, moves_reminder, outdated, reminder_wake, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
-        if booked and "left_out" in existing["fields"]:  # Whatever the owner says now counts, not that a readback once left it out.
-            data["remove"] = [*(data.get("remove") or []), "left_out"]
+        if booked:
+            before = existing["fields"].get("auto_off")
+            if data.get("status") == "cancelled" and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
+                fields = {**fields, "auto_off": True}  # It goes off with its booking, not because the owner didn't want it.
+            elif before:  # Whatever the owner says now counts.
+                data["remove"] = [*(data.get("remove") or []), "auto_off"]
         if moves_reminder(existing, fields):
             wake = reminder_wake(identity, fields["due_at"])  # Refuses a time without an offset before anything is written.
             if existing["status"] != "cancelled":  # A reminder of a cancelled booking comes back only when asked for.
                 data.setdefault("status", "pending")
-            row = _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
-            return {**row, "next_step": BOOKING_OFF} if row["status"] == "pending" and outdated(ledger, row) == BOOKING_OFF else with_wake(row, wake)
+            if data.get("status", existing["status"]) == "pending" and outdated(ledger, existing) == BOOKING_OFF:
+                raise ValueError("nothing was changed. " + BOOKING_OFF)  # Saved without an alarm, it would stay silent once the booking is on again.
+            return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake)
         if booked and existing["fields"].get("due_at") and existing["status"] == "cancelled" and data.get("status") == "pending":
-            if "due_at" not in fields and (problem := outdated(ledger, existing)):
+            if (problem := outdated(ledger, existing)) and ("due_at" not in fields or problem == BOOKING_OFF):
                 raise ValueError("nothing was changed. " + problem)
             wake = reminder_wake(identity, existing["fields"]["due_at"])
-            row = _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
-            if problem := outdated(ledger, row):
-                return {**row, "next_step": problem}
-            return with_wake(row, wake, back=True)
+            return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake, back=True)
         return _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
     identity = data.pop("action_id")
     if str(identity).startswith("pa:browser-session:"):  # Every remaining op here mutates the action row.
