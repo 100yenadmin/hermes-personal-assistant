@@ -628,3 +628,14 @@ def test_the_owners_decision_names_the_questions_that_the_assistant_filed(tmp_pa
     assert planned or answer["next_step"]["offer_trip_watch"]
     ask("porto:zz143-time-check", confirmation={"by": "owner", "at": AGO(0), "evidence": "chat"})
     assert "open_questions" not in record(root, decision, "user")
+
+
+def test_an_earlier_and_longer_reported_flight_leaves_the_accepted_landing_alone(root):
+    from personal_assistant.observe import flight_changes
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "inbox", "segments": [{**leg("10:00"), "scheduled_arrival": at("15:00")}]}})
+    fields, state = Ledger(root).get("action", "pa:trip-facts:porto")["fields"], {}
+    look = lambda clock: " ".join(flight_changes({"airport_lead_minutes": 120}, tf.cautious(fields, at(clock)), state, {}, dt.datetime.fromisoformat(at(clock)), False)[0])
+    row = tf.cautious(fields, at("09:00"))["segments"][0]
+    assert (row["saved_arrival"], row["estimated_arrival"]) == (at("13:00"), at("15:00"))
+    look("09:00")
+    assert "15:00→13:00" not in look("12:10")

@@ -239,6 +239,7 @@ def cautious(data, at=None):
         there = max((_time(leg['scheduled_departure']) for leg in rows if leg['destination'] == segment['origin'] and leg.get('status') != 'cancelled'
                      and dt.timedelta(0) < _time(segment['scheduled_departure']) - _time(leg['scheduled_departure']) <= dt.timedelta(hours=36)), default=moment)
         open_ones, asked = [row for row in reports(segment, at) if row['status'] != 'cancelled'], undecided(segment)
+        saved = segment.get('estimated_arrival') or segment['scheduled_arrival']
         first = min((row for row in open_ones if _time(row['scheduled_departure']) > max(moment, there)
                      and abs(_time(row['scheduled_departure']) - _time(segment['scheduled_departure'])) > dt.timedelta(minutes=5)),
                     key=lambda row: _time(row['scheduled_departure']), default=None)
@@ -249,8 +250,8 @@ def cautious(data, at=None):
                        'scheduled_arrival': max(segment['scheduled_arrival'], first['scheduled_arrival'], key=_time)}
         lands = segment.get('estimated_arrival') or segment['scheduled_arrival']
         latest = max([lands, *(row.get('estimated_arrival') or row['scheduled_arrival'] for row in open_ones)], key=_time)
-        if latest != lands:
+        if latest != saved:
             early.append(latest)
-            segment = {**segment, 'not_settled': asked, 'saved_arrival': lands, 'estimated_arrival': latest}
+            segment = {**segment, 'not_settled': asked, 'saved_arrival': saved, 'estimated_arrival': latest}
         segments.append(segment)
     return {**data, 'segments': segments, 'digest': '+'.join([data['digest'], *early])} if early else data
