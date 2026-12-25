@@ -203,14 +203,14 @@ def _other(ledger, identity):
     return isinstance(booked, dict) and booked.get("kind", "flight") != "flight"
 
 
-def _twin(flight, flights, events, identity):
+def _twin(flight, flights, events, identity, stored):
     """Another stored flight that is on, with this one's number and route, up to a week away: saved twice, or moved far. Not one that has its own booking."""
     from .trip_facts import _apart as gap, _same_route
     from .trip_math import MAYBE_ONE
-    from .trips import is_stored_flight
-    return next((other for other in flights if other is not flight and other.get("status") != "cancelled" and _same_route(flight, other) and flight["origin"] == other["origin"]
+    from .trips import was_stored_flight
+    return next((other for other, raw in zip(flights, stored) if other is not flight and other.get("status") != "cancelled" and _same_route(flight, other) and flight["origin"] == other["origin"]
                  and gap(flight, other, route=False) <= MAYBE_ONE
-                 and not any(event.get("booking_action_id") not in {None, identity} and is_stored_flight(event, other) for event in events if isinstance(event, dict))), None)
+                 and not any(event.get("booking_action_id") not in {None, identity} and was_stored_flight(event, other, raw) for event in events if isinstance(event, dict))), None)
 
 
 def outdated(ledger, reminder):
@@ -256,7 +256,7 @@ def outdated(ledger, reminder):
                     _, cancelled, late, leaves, early, name = min(found)
                     gone = next(flight for flight in flights if flight["segment_id"] == name)
                     separate = next(raw for flight, raw in zip(flights, stored) if flight["segment_id"] == name).get("separate")
-                    if cancelled and not separate and (taken := _twin(gone, flights, trip["fields"].get("events") or [], identity)):
+                    if cancelled and not separate and (taken := _twin(gone, flights, trip["fields"].get("events") or [], identity, stored)):
                         goes, rings = time(taken["scheduled_departure"]).astimezone(ZoneInfo(taken["origin_timezone"])), reminder["fields"].get("due_at")
                         # Its own time says for which day it is, not when it was last saved.
                         if not rings or not time(rings) < goes or time(leaves) < goes and time(rings) < time(leaves):
@@ -301,7 +301,7 @@ def open_question(ledger, reminder):
                     if near:
                         flight = min(near, key=lambda item: item[:2])[2]
                         # The owner may have taken the same flight on another day.
-                        return undecided(flight["status"] == "cancelled" and _twin(flight, flights, trip["fields"].get("events") or [], identity) or flight)
+                        return undecided(flight["status"] == "cancelled" and _twin(flight, flights, trip["fields"].get("events") or [], identity, stored) or flight)
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue  # An odd row proves nothing.
     return ""

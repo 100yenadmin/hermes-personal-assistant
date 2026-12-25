@@ -344,6 +344,11 @@ def is_stored_flight(event, segment):
         return False
 
 
+def was_stored_flight(event, segment, raw):
+    """The same, also at a time the flight was moved away from: its booking keeps the old one."""
+    return any(is_stored_flight(event, {**segment, "scheduled_departure": at}) for at in (segment["scheduled_departure"], *(raw.get("moved_from") or [])))
+
+
 def _codes(event):
     return {(airline, int(number)) for airline, number in _CODE.findall(str(event.get("summary")))}
 
