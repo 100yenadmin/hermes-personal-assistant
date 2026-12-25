@@ -506,7 +506,7 @@ def _instant(text):
     return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
-def flight_is_on(ledger, trip_id, flights, before):
+def flight_is_on(ledger, trip_id, flights, before, off):
     """The owner said, while a flight was recorded, that it is on: its cancelled entry says so too, or the trip and the flight would tell different stories."""
     trip = ledger.get("trip", trip_id)
     events = [dict(event) for event in ((trip or {}).get("fields") or {}).get("events") or [] if isinstance(event, dict)]
@@ -514,7 +514,8 @@ def flight_is_on(ledger, trip_id, flights, before):
     for flight in flights:
         if flight.get("status") == "cancelled":
             continue
-        mine = [event for event in events for at in {flight["scheduled_departure"], before.get(flight["segment_id"], flight["scheduled_departure"])}  # Its time now, and the one before this word.
+        mine = [event for event in events for at in {flight["scheduled_departure"], before.get(flight["segment_id"], flight["scheduled_departure"]),
+                                                           *(flight.get("moved_from", []) if flight["segment_id"] in off else [])}  # Its time now and the one before this word; if it was off, any earlier one.
                 if is_stored_flight(event, {**flight, "scheduled_departure": at})]
         if any(_still_on(event) for event in mine):
             continue

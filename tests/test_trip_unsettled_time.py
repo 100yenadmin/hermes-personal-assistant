@@ -352,16 +352,40 @@ def test_the_leave_line_comes_in_time_for_the_earlier_departure(root):
     assert "leave in 20m" in alert["line"] and "saved 14:00, newer report 10:00" in alert["line"]
 
 
-def test_the_observer_tells_an_open_report(root):
-    from personal_assistant.observe import flight_changes
-    record(root, "10:00", "inbox")
-    fields = Ledger(root).get("action", "pa:trip-facts:porto")["fields"]
-    moment = dt.datetime.fromisoformat(at("01:00"))
-    watch = {"airport_lead_minutes": 120, "airport_transfer_minutes": 30, "airport_transfer_origin": "LIS"}
-    state = {}
-    flight_changes(watch, {**fields, "segments": [{**fields["segments"][0], "reported": None}]}, state, {}, moment, False)
-    signals = " ".join(flight_changes(watch, tf.cautious(fields, moment.isoformat()), state, {}, moment, False)[0])
-    assert "12:00" in signals and "10:00" in signals and "07:30" in signals
+def test_the_observer_tells_an_open_report_as_a_question(root):
+    from personal_assistant import observe
+    moment, state = dt.datetime.fromisoformat(at("01:00")), {}
+    watch = {"trip_id": "porto", "airport_lead_minutes": 120, "airport_transfer_minutes": 30, "airport_transfer_origin": "LIS"}
+
+    def look(now=moment):
+        fields = Ledger(root).get("action", "pa:trip-facts:porto")["fields"]
+        signals, updates, _ = observe.flight_changes(watch, tf.cautious(fields, now.isoformat()), state, {}, now, False)
+        for key, name, value in updates:  # As the probe does after it has told.
+            state["flight"]["notified"][key][name] = value
+        return observe.message(watch, {"id": "n", "signals": signals, "offer_type": "flight_change"}, fields, now) if signals else ""
+
+    assert look() == ""
+    record(root, "11:30", "inbox")
+    asked = look()
+    assert "NOT SETTLED: saved" in asked and "12:00" in asked and "11:30" in asked and "Leave by 09:00" in asked and "→" not in asked and "inbox" in asked
+    assert look() == ""
+    passed = look(dt.datetime.fromisoformat(at("11:40")))
+    assert "never moved" in passed and "→" not in passed
+    record(root, "15:00", "user")
+    assert "→" in look()  # A real move.
+
+
+@pytest.mark.parametrize("source", ["inbox", "user"])
+def test_a_moved_flight_that_was_off_is_on_again(tmp_path, root, source):
+    if source == "inbox":  # Saved by a mail, so that a mail can move it.
+        ledger = Ledger(root)
+        row = ledger.get("action", "pa:trip-facts:porto")["fields"]["segments"][0]
+        ledger.put("action", "pa:trip-facts:porto", {"segments": [{**row, "source": "inbox"}]})
+    record(root, "15:00", source)
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "mark_entry", "trip_id": "porto", "entry": "ZZ 712", "mark": "cancelled", "quote": "It is off"}})
+    record(root, "15:00", "user", status="cancelled")
+    assert record(root, "15:00", "user", status="scheduled")["entries_on_again"]
+    assert "CANCELLED" not in trips.session_note(Ledger(root)) and "is off" not in outdated(Ledger(root), reminder(root))
 
 
 def test_a_reported_time_that_has_passed_gives_way_to_the_saved_one(root):
