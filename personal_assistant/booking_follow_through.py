@@ -214,7 +214,7 @@ def _twin(flight, flights, events, identity):
 
 def outdated(ledger, reminder):
     """Why a booking reminder may be wrong: its booking is off, or its flight moved after the reminder was last saved. Empty if neither is known."""
-    from .trip_facts import facts, open_report, undecided
+    from .trip_facts import facts, reports, undecided
     from .trips import _cancelled, _start
     identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))
     if not identity:
@@ -239,9 +239,8 @@ def outdated(ledger, reminder):
                     if (apart := _apart(event, flight, raw)) is not None:
                         since = raw.get("timed_at") or raw.get("observed_at") or ""
                         late = any(abs(at - leaves) > near for at in (*times, *([] if event.get("all_day") else [start]))) and bool(since) and time(reminder["updated_at"]) <= time(since)
-                        report = open_report(flight)
                         # Only an earlier departure makes the reminder too late, and only until it has been set anew.
-                        early = bool(report) and time(report["scheduled_departure"]) < leaves and time(reminder["updated_at"]) <= time(report.get("since") or report["observed_at"])
+                        early = any(row["status"] != "cancelled" and dt.datetime.now(dt.timezone.utc) < time(row["scheduled_departure"]) < leaves and time(reminder["updated_at"]) <= time(row.get("since") or row["observed_at"]) for row in reports(flight))
                         found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat(), undecided(flight) if early else "", flight["segment_id"]))
                 if found:
                     _, cancelled, late, leaves, early, name = min(found)
@@ -262,8 +261,8 @@ def outdated(ledger, reminder):
                 "work out the reminder's time for it and save it as due_at with status pending, with action_upsert, and pass the wakes it returns to pulse. If neither, set the reminder to cancelled. "
                 "If it is ringing now, tell the owner exactly this.")
     if unsettled:
-        return (unsettled + " This reminder is older than that report, so it may ring too late: work out its time for the earlier departure, save it as due_at with status pending, with action_upsert, "
-                "pass the wakes to pulse that it returns, and tell the owner. If it is ringing now, tell the owner both departure times with it.")
+        return (unsettled + " This reminder is older than that report, so it may ring too late: work out its time for the earliest departure, save it as due_at with status pending, with action_upsert, "
+                "pass the wakes to pulse that it returns, and tell the owner. If it is ringing now, tell the owner all departure times with it.")
     if moved:
         return (f"This flight now leaves at {moved}, and the reminder is older than that news, so its time may be wrong: set no alarm for it yet. Work out the right "
                 "time, save it as due_at with status pending, with action_upsert (the same one if it still fits), pass the wakes to pulse that it returns, or that this action shows when you read it again, and tell the owner. "

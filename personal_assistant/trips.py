@@ -211,15 +211,15 @@ def _trip_days(row):
 
 
 def _unsettled(ledger, trip_id):
-    from .trip_facts import facts, open_report
+    from .trip_facts import facts, reports
     found = []
     for flight in facts(ledger, trip_id).get("segments") or []:
-        if report := open_report(flight):
+        if open_ones := reports(flight):
             zoned = lambda row, key, end: dt.datetime.fromisoformat(row[key]).astimezone(ZoneInfo(flight[end + "_timezone"])).strftime("%Y-%m-%d %H:%M")
-            saved, new = ([zoned(row, "scheduled_departure", "origin"), "landing " + zoned(row, "scheduled_arrival", "destination")] for row in (flight, report))
-            shown = slice(0, 1) if saved[0] != new[0] else slice(0, 2)
-            found.append(f"{flight['carrier']} {flight['number']} saved for {', '.join(saved[shown])}, newer report says {', '.join(new[shown])}")
-    return f"TIMES NOT SETTLED, name both: {'; '.join(found[:2])}" if found else ""
+            whole = any(row["scheduled_departure"] == flight["scheduled_departure"] for row in open_ones)
+            says = lambda row: zoned(row, "scheduled_departure", "origin") + (", landing " + zoned(row, "scheduled_arrival", "destination") if whole else "") + (" CANCELLED" if row["status"] == "cancelled" else "")
+            found.append(f"{flight['carrier']} {flight['number']} saved for {says(flight)}, newer report says {says(open_ones[0])}" + "".join(f", another {says(row)}" for row in open_ones[1:]))
+    return f"NOT SETTLED, name all of these times: {'; '.join(found[:2])}" if found else ""
 
 
 def session_note(ledger):
@@ -452,7 +452,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
                              f"Use its uid if the owner said that all of them are {mark}, or if it is one flight after all (two airlines' numbers, a gate, a date). For one of them, leave the entry and save that flight's status with "
                              "trip_watch_plan action=record_facts; tell the owner that the entry still shows both")
     if any(_repeats(events[i]) for i in found) and len({events[i].get("uid") for i in found}) == 1:
-        raise ValueError("this entry repeats, and a mark would take every date off. Tell the owner: that date has to be changed in the calendar it came from, and ask before you change it there")
+        raise ValueError("this entry repeats, and a mark would take every date off. Tell the owner: that date has to be changed in the calendar it came from. Ask before you change it there, and leave an entry with guests, or on a shared or work calendar, alone")
     copies = _copies(events, events[found[0]]) if found else []
     if not found and number and asked:
         from .trip_facts import facts
@@ -506,7 +506,7 @@ def _instant(text):
     return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
-def flight_is_on(ledger, trip_id, flights):
+def flight_is_on(ledger, trip_id, flights, before):
     """The owner said, while a flight was recorded, that it is on: its cancelled entry says so too, or the trip and the flight would tell different stories."""
     trip = ledger.get("trip", trip_id)
     events = [dict(event) for event in ((trip or {}).get("fields") or {}).get("events") or [] if isinstance(event, dict)]
@@ -514,11 +514,11 @@ def flight_is_on(ledger, trip_id, flights):
     for flight in flights:
         if flight.get("status") == "cancelled":
             continue
-        mine = [event for event in events for at in (flight["scheduled_departure"], *flight.get("moved_from", []))
+        mine = [event for event in events for at in {flight["scheduled_departure"], before.get(flight["segment_id"], flight["scheduled_departure"])}  # Its time now, and the one before this word.
                 if is_stored_flight(event, {**flight, "scheduled_departure": at})]
         if any(_still_on(event) for event in mine):
             continue
-        heard = lambda event: (event.get("said") or {}).get("at") or event.get("cancelled_at") or ""
+        heard = lambda event: (event.get("said") or {}).get("at") or event.get("cancelled_at") or event.get("verified_at") or ""
         for event in (event for event in mine if _cancelled(event) and not (heard(event) and _instant(heard(event)) > _instant(flight["observed_at"]))):  # Said before that: old news.
             (shared if len(_codes(event)) > 1 or _repeats(event) else on).extend(event for _ in (0,) if event not in (*on, *shared))
     result = {}

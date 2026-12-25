@@ -230,8 +230,8 @@ def test_only_another_landing_is_named_as_that(root):
     record(root, "12:00", "user")
     send("inbox")
     assert "NOT SETTLED" not in trips.session_note(Ledger(root))  # They have decided; the same mail doesn't open it again.
-    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "inbox", "segments": [{**leg("12:00"), "scheduled_arrival": at("13:10")}]}})
-    assert "reported" not in stored(root)  # Ten minutes need no decision.
+    small = dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "inbox", "segments": [{**leg("12:00"), "scheduled_arrival": at("13:10")}]}})
+    assert "reported" not in stored(root) and "tell_owner" not in small  # Ten minutes need no decision, and no word.
 
 
 @pytest.mark.parametrize("reported,due", [("15:00", "09:00"), ("10:00", "07:00")])
@@ -286,3 +286,129 @@ def test_on_again_without_a_status(root):
     assert "status scheduled" in record(root, "12:00", "user")["tell_owner"]
     record(root, "15:00", "user")  # A new time from the owner says enough.
     assert "CANCELLED" not in trips.session_note(Ledger(root)) and outdated(Ledger(root), reminder(root)).startswith("This flight now leaves at")
+
+
+@pytest.mark.parametrize("second", [{"clock": "12:00", "arrival": "13:40"}, {"clock": "12:30"}, {"clock": "15:00"}, {"clock": "15:00", "status": "cancelled"}, {"clock": "10:00", "status": "cancelled"}])
+def test_no_report_pushes_an_open_one_out(root, second):
+    """Mails are often read newest first, so the order says nothing."""
+    record(root, "10:00", "inbox")
+    row = leg(second["clock"], **{key: second[key] for key in ("status",) if key in second})
+    if "arrival" in second:
+        row["scheduled_arrival"] = at(second["arrival"])
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "inbox", "segments": [row]}})
+    for place, text in told_everywhere(root).items():
+        if place != "reminder" or second != {"clock": "10:00", "status": "cancelled"}:
+            assert "12:00" in text and "10:00" in text, place
+    assert ("CANCELLED" in trips.session_note(Ledger(root))) == ("status" in second)
+    assert tw.status(Ledger(root), "porto")["leave_by"]["local_time"] == ("09:30" if second == {"clock": "10:00", "status": "cancelled"} else "07:30")
+    record(root, "12:00", "user")
+    assert "reported" not in stored(root) and not any("NOT SETTLED" in text for text in told_everywhere(root).values())
+
+
+def test_an_estimate_after_the_schedule_doesnt_hide_an_earlier_report(root):
+    record(root, "12:00", "inbox", status="delayed", estimated_departure=at("14:00"), estimated_arrival=at("15:00"))
+    assert tw.status(Ledger(root), "porto")["leave_by"]["local_time"] == "11:30"
+    record(root, "13:00", "inbox", status="delayed")
+    assert tw.status(Ledger(root), "porto")["leave_by"]["local_time"] == "10:30"
+
+
+def test_only_a_clear_word_or_a_real_move_settles_it(root):
+    record(root, "10:00", "inbox")
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", **leg("12:00", terminal_departure="1")}})  # Nobody said whose word this is.
+    assert stored(root)["reported"]["scheduled_departure"] == at("10:00")
+    record(root, "12:05", "user")
+    assert "reported" not in stored(root)
+
+
+def test_a_small_change_by_mail_doesnt_settle_it(tmp_path):
+    for clock, days in (("12:00", 5), ("15:00", 3)):
+        tf.record_facts(Ledger(tmp_path), "porto", [leg(clock)], "inbox", observed_at=AGO(days))
+    record(tmp_path, "12:00", "inbox")
+    record(tmp_path, "15:05", "inbox")
+    assert stored(tmp_path)["scheduled_departure"] == at("15:05") and stored(tmp_path)["reported"]["scheduled_departure"] == at("12:00")
+
+
+def test_a_delay_doesnt_revive_the_entry_of_the_old_time(root):
+    record(root, "15:00", "user")
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "mark_entry", "trip_id": "porto", "entry": "ZZ 712", "mark": "cancelled", "quote": "The one at 12:00 is off"}})
+    answer = record(root, "15:00", "user", status="delayed")
+    assert "entries_on_again" not in answer and Ledger(root).get("trip", "porto")["fields"]["events"][0]["status"] == "CANCELLED"
+
+
+def test_a_copied_row_counts_as_said_now(root):
+    record(root, "10:00", "inbox")
+    row = tw.status(Ledger(root), "porto")["facts"]["segments"][0]
+    record(root, "10:00", "inbox")
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "user", "segments": [{**row, "observed_at": AGO(4)}]}})
+    assert "reported" not in stored(root)
+
+
+def test_the_leave_line_comes_in_time_for_the_earlier_departure(root):
+    from personal_assistant.daily_ops.trip_context import leave_by_alerts
+    record(root, "14:00", "user")
+    record(root, "10:00", "inbox", observed_at=dt.datetime.now(dt.timezone.utc).isoformat())
+    event = {"id": "e", "summary": "Flight to Porto", "start": {"dateTime": at("14:00")}, "end": {"dateTime": at("15:00")}}
+    [alert] = leave_by_alerts({"travel": {"leave_by": True}, "timezone": "UTC"}, [event], dt.datetime.fromisoformat(at("07:10")), lambda *_: 20, departures=tw.departures(Ledger(root)))
+    assert "leave in 20m" in alert["line"] and "saved 14:00, newer report 10:00" in alert["line"]
+
+
+def test_the_observer_tells_an_open_report(root):
+    from personal_assistant.observe import flight_changes
+    record(root, "10:00", "inbox")
+    fields = Ledger(root).get("action", "pa:trip-facts:porto")["fields"]
+    moment = dt.datetime.fromisoformat(at("01:00"))
+    watch = {"airport_lead_minutes": 120, "airport_transfer_minutes": 30, "airport_transfer_origin": "LIS"}
+    state = {}
+    flight_changes(watch, {**fields, "segments": [{**fields["segments"][0], "reported": None}]}, state, {}, moment, False)
+    signals = " ".join(flight_changes(watch, tf.cautious(fields, moment.isoformat()), state, {}, moment, False)[0])
+    assert "12:00" in signals and "10:00" in signals and "07:30" in signals
+
+
+def test_a_reported_time_that_has_passed_gives_way_to_the_saved_one(root):
+    """Saved for 18:00, reported for 08:00, nobody answers, and a return flight three days later."""
+    record(root, "18:00", "user")
+    back = {**leg("16:00"), "number": "713", "origin": "OPO", "destination": "LIS"}
+    back.update({key: (dt.datetime.fromisoformat(back[key]) + dt.timedelta(days=3)).isoformat() for key in ("scheduled_departure", "scheduled_arrival")})
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "user", "segments": [back]}})
+    record(root, "08:00", "inbox")
+    ledger, look = Ledger(root), lambda clock: tw.status(Ledger(root), "porto", at=at(clock))
+    assert look("04:00")["leave_by"]["local_time"] == "05:30"
+    tw.plan(ledger, "porto", at=at("04:00"))
+    later = look("11:00")
+    assert later["leave_by"]["local_time"] == "15:30" and later["facts_stale"] and later["not_settled"]
+    planned = tw.plan(ledger, "porto", at=at("11:00"))
+    assert {m["key"]: m["at"][11:16] for m in planned["moments"]}["leave_by"] == "15:30" and planned["inputs"]["departure_at"][:16] == at("18:00")[:16]
+
+
+def test_a_plan_from_the_reported_time_isnt_news_afterwards(root):
+    record(root, "10:00", "inbox")
+    tw.plan(Ledger(root), "porto")
+    look = lambda: dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "disruption", "trip_id": "porto"}})
+    assert look()["changed_legs"] == [] and look()["not_settled"] and "Prepare" not in look()["next_step"]
+    record(root, "12:00", "user")
+    assert look()["changed_legs"] == []
+
+
+def test_a_second_leg_reported_before_the_first_keeps_its_place(root):
+    onward = {**leg("14:30"), "number": "45", "origin": "OPO", "destination": "MAD", "destination_timezone": "Europe/Madrid"}
+    send = lambda row, source: dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": source, "segments": [row]}})
+    send(onward, "user")
+    send({**onward, "scheduled_departure": at("11:00"), "scheduled_arrival": at("12:00")}, "inbox")
+    planned = tw.plan(Ledger(root), "porto")
+    assert planned["leave_by"]["local_time"] == "09:30" and planned["inputs"]["departure_at"][:16] == at("12:00")[:16]
+    [changed] = dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "disruption", "trip_id": "porto"}})["changed_legs"]
+    assert changed["origin"] == "LIS" and changed["missed_flight"]["origin"] == "OPO" and changed["only_if_the_newer_report_is_right"]
+
+
+def test_the_leave_line_with_another_day_a_landing_or_a_cancellation(root):
+    from personal_assistant.daily_ops.trip_context import leave_by_alerts
+    event = {"id": "e", "summary": "Flight to Porto", "start": {"dateTime": at("12:00")}, "end": {"dateTime": at("13:00")}}
+    line = lambda: leave_by_alerts({"travel": {"leave_by": True}, "timezone": "UTC"}, [event], dt.datetime.fromisoformat(at("09:10")), lambda *_: 20, departures=tw.departures(Ledger(root), at=at("09:10")))[0]["line"]
+    send = lambda row: dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "inbox", "segments": [row]}})
+    send({**leg("12:00"), "scheduled_arrival": at("13:40")})
+    assert "not settled" not in line()
+    send({**leg("15:00"), "status": "cancelled"})
+    assert "newer report says cancelled" in line()
+    tomorrow = {key: (dt.datetime.fromisoformat(leg("05:00")[key]) + dt.timedelta(days=1)).isoformat() for key in ("scheduled_departure", "scheduled_arrival")}
+    send({**leg("05:00"), **tomorrow})
+    assert f"{DAY:%d %b} 12:00" in line() and f"{DAY + dt.timedelta(days=1):%d %b} 05:00" in line()

@@ -2,6 +2,8 @@
 
 PA writes nothing itself. The agent writes with the profile's own calendar tool,
 Google through `gog` first, in its own tool call and only after the owner's yes.
+The one standing exception, adding only: minimal private trip events, if the owner
+set up calendar writing (see `travel-email-calendar`).
 
 ## Before any write
 

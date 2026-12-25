@@ -1,6 +1,6 @@
 ---
 name: travel-approval-packet
-description: Use before final travel booking, payment, cancellation, check-in submit, food order, rideshare request, restaurant reservation, outbound message, phone call, detailed/shared calendar write, or material profile/payment change.
+description: Use before final travel booking, payment, cancellation, check-in submit, food order, rideshare request, restaurant reservation, outbound message, phone call, calendar entry with details or guests, or material profile/payment change.
 metadata:
   openclaw:
     skillKey: travel-approval-packet

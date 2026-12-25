@@ -22,6 +22,7 @@ from .state import Ledger, ledger_path
 from .privacy import clean
 from . import observe_sources as sources
 from . import trip_math
+from .trip_facts import cautious
 
 UTC = dt.timezone.utc
 
@@ -212,7 +213,7 @@ def probe(ledger, watch_id, watch, settings, deadline, started):
         if flight_due:
             flight = state.setdefault("flight", {})
             flight["checked_at"] = stamp
-            flight_signals, updates, critical = flight_changes(watch, facts, state, settings, now, is_quiet)
+            flight_signals, updates, critical = flight_changes(watch, cautious(facts, now.isoformat()), state, settings, now, is_quiet)
             signals += flight_signals
             if flight_signals and (not changed_trip or is_quiet):
                 offer = "flight_change"

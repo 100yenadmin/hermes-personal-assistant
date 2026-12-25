@@ -59,43 +59,56 @@ def facts(ledger, trip_id):
     return {**data, 'segments': segments}
 
 
-def open_report(segment):
-    """Other times that were reported for a flight that is on and that isn't over, which the owner hasn't decided about yet."""
-    report = segment.get('reported')
-    if not isinstance(report, dict) or report.get('status') == 'cancelled' or segment.get('status') in {'cancelled', 'departed', 'landed'}:
-        return None
-    return report if max(_time(row['scheduled_departure']) for row in (segment, report)) > _time(now()) else None
+def both(row):
+    return row['scheduled_departure'] + '/' + row['scheduled_arrival']
+
+
+def reports(segment, at=None):
+    """Other times, or a cancellation at another time, that were reported for a flight that is on and that isn't over. Newest first. The owner hasn't decided about them yet."""
+    newest = segment.get('reported')
+    if not isinstance(newest, dict) or segment.get('status') in {'cancelled', 'departed', 'landed'}:
+        return []
+    found = [row for row in (newest, *newest.get('also', [])) if both(row) != both(segment)]
+    return found if found and max(_time(row['scheduled_departure']) for row in (segment, *found)) > _time(at or now()) else []
 
 
 def undecided(segment):
-    """One sentence with both times, the same wherever a flight with an open report is shown."""
+    """One text with all times, the same wherever a flight with an open report is shown."""
     if segment.get('not_settled'):  # A row of the cautious view.
         return segment['not_settled']
-    report = open_report(segment)
-    if not report:
+    open_ones = reports(segment)
+    if not open_ones:
         return ''
     local = lambda row, key, end, form: _time(row[key]).astimezone(ZoneInfo(segment[end + '_timezone'])).strftime(form)
-    times = lambda row: local(row, 'scheduled_departure', 'origin', '%Y-%m-%d %H:%M') + ', landing ' + local(row, 'scheduled_arrival', 'destination', '%H:%M')
-    return (f"NOT SETTLED: {segment['carrier']} {segment['number']} from {segment['origin']} is saved for {times(segment)}, but a newer report ({report['source']}) says {times(report)}. "
-            "Tell the owner both before anything else about this flight, and count from the earlier departure until it is settled. Check the airline if you can, and say what it shows. "
-            "Once the owner has decided, save the right times with trip_watch_plan action=record_facts, source user and status scheduled.")
+    def times(row):
+        leaves, lands = local(row, 'scheduled_departure', 'origin', '%Y-%m-%d %H:%M'), local(row, 'scheduled_arrival', 'destination', '%Y-%m-%d %H:%M')
+        return leaves + ', landing ' + (lands[11:] if lands[:10] == leaves[:10] else lands)
+
+    says = lambda row: times(row) + (' is CANCELLED' if row['status'] == 'cancelled' else '')
+    return (f"NOT SETTLED: {segment['carrier']} {segment['number']} from {segment['origin']} is saved for {times(segment)}, but a newer report ({open_ones[0]['source']}) says {says(open_ones[0])}"
+            + ''.join(f"; another one says {says(row)}" for row in open_ones[1:]) + ". "
+            "Tell the owner all of these before anything else about this flight, and count from the earliest departure still ahead until it is settled. Check the airline if you can, and say what it shows. "
+            "Once the owner has decided, save the right times with trip_watch_plan action=record_facts, source user and status scheduled, or cancelled if it is off.")
 
 
-def cautious(data):
-    """The flights as plans, wakes and leave times count them: from an earlier departure that was reported, until it is settled. Too early does no harm, too late misses the flight."""
-    segments, early = [], []
-    for segment in data.get('segments') or []:
-        report = open_report(segment)
-        if report and _time(report['scheduled_departure']) < min(_time(segment[key]) for key in ('scheduled_departure', 'estimated_departure') if segment.get(key)):
-            early.append(report['scheduled_departure'])
+def cautious(data, at=None):
+    """The flights as plans, wakes and leave times count them: from the earliest departure that was reported, until it is settled. Too early does no harm, too late misses the flight.
+
+    Once such a time has passed, the flight may still leave at the saved one, so that counts again. A leg reported to leave before the one that brings the owner there
+    keeps its place: `disruption` tells that."""
+    segments, early, moment = [], [], _time(at or now())
+    rows = data.get('segments') or []
+    for segment in rows:
+        there = max((_time(leg['scheduled_departure']) for leg in rows if leg['destination'] == segment['origin'] and leg.get('status') != 'cancelled'
+                     and dt.timedelta(0) < _time(segment['scheduled_departure']) - _time(leg['scheduled_departure']) <= dt.timedelta(hours=36)), default=moment)
+        first = min((row for row in reports(segment, at) if row['status'] != 'cancelled' and _time(row['scheduled_departure']) > max(moment, there)),
+                    key=lambda row: _time(row['scheduled_departure']), default=None)
+        if first and _time(first['scheduled_departure']) < _time(segment.get('estimated_departure') or segment['scheduled_departure']):
+            early.append(first['scheduled_departure'])
             segment = {**{k: v for k, v in segment.items() if k not in {'reported', 'estimated_departure', 'estimated_arrival'}}, 'not_settled': undecided(segment),
-                       'saved_departure': segment['scheduled_departure'], **{k: report[k] for k in ('scheduled_departure', 'scheduled_arrival')}}
+                       'saved_departure': segment['scheduled_departure'], **{k: first[k] for k in ('scheduled_departure', 'scheduled_arrival')}}
         segments.append(segment)
     return {**data, 'segments': segments, 'digest': '+'.join([data['digest'], *early])} if early else data
-
-
-def both(row):
-    return row['scheduled_departure'] + '/' + row['scheduled_arrival']
 
 
 def _on_by_word(ledger, trip_id, row):
@@ -144,6 +157,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
     if source not in SOURCES or not isinstance(segments, list) or not 1 <= len(segments) <= 8:
         raise ValueError('invalid flight source or segments (1-8 required)')
     stamp, incoming, dated, word, unsaid = _time(observed_at or now()).isoformat(), [], set(), [], []
+    was = {}  # The departure of each flight before this call.
     for raw in segments:
         if not isinstance(raw, dict) or set(raw) - set(SEG_SCHEMA['properties']) - {'reported'} or any(k not in raw for k in SCHEDULE):
             raise ValueError('invalid segment fields')
@@ -164,6 +178,8 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         seg.update(segment_id=seg['carrier'] + seg['number'] + ':' + _time(seg['scheduled_departure']).date().isoformat(),
                    source=source, observed_at=_time(raw.get('observed_at', stamp)).isoformat())
         incoming.append(clean(seg))
+        if raw.get('reported') and source == 'user':  # A row copied from the stored facts: the owner's word is of now, not of then.
+            incoming[-1]['observed_at'] = stamp
         if observed_at or 'observed_at' in raw:
             dated.add(seg['scheduled_departure'])
         if source == 'user' and owner_said and seg['status'] not in {'cancelled', 'unknown'}:
@@ -191,12 +207,16 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         if SOURCE_RANK[source] < SOURCE_RANK['inbox'] and any(_time(gone) == at for gone in old.get('moved_from', [])):
             refuse(old, seg, 'old_calendar')
             return {}
+        if seg['status'] != 'cancelled' and _apart(old, seg, route=False) <= dt.timedelta(minutes=5) and abs(_time(old['scheduled_arrival']) - _time(seg['scheduled_arrival'])) < dt.timedelta(minutes=30):
+            return {}  # Landing a little earlier or later needs no decision, and no word.
         refuse(old, seg, reason)
-        if known and (both(known) == both(seg) and known['status'] == seg['status'] or SOURCE_RANK[known['source']] > SOURCE_RANK[source]):
-            return {}  # Read again: known since then. Or a weaker word than the open one.
-        if _apart(old, seg, route=False) <= dt.timedelta(minutes=5) and abs(_time(old['scheduled_arrival']) - _time(seg['scheduled_arrival'])) < dt.timedelta(minutes=30):
-            return {}  # Landing a little earlier or later needs no decision.
-        return {'reported': {**{k: seg[k] for k in ('scheduled_departure', 'scheduled_arrival', 'estimated_departure', 'estimated_arrival', 'status', 'source', 'observed_at') if k in seg}, 'since': now()}}
+        if any(both(row) == both(seg) and row['status'] == seg['status'] for row in (known, *known.get('also', [])) if row):
+            return {}  # Read again: known since then.
+        fresh = {**{k: seg[k] for k in ('scheduled_departure', 'scheduled_arrival', 'estimated_departure', 'estimated_arrival', 'status', 'source', 'observed_at') if k in seg}, 'since': now()}
+        # No open report pushes another one out: nobody can tell which mail is the newest. If there are too many, the earliest departures stay.
+        others = [{k: v for k, v in row.items() if k != 'also'} for row in (known, *known.get('also', [])) if row and not (seg['status'] == 'cancelled' and both(row) == both(seg))]
+        others = sorted(others, key=lambda row: _time(row['scheduled_departure']))[:3]
+        return {'reported': {**fresh, **({'also': others} if others else {})}}
 
     def update(data):
         nonlocal touched
@@ -228,6 +248,8 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             elif seg['segment_id'] in saved:  # Held by a flight that was moved away from this date.
                 seg = {**seg, 'segment_id': next(name for n in range(2, 10) if (name := f"{seg['segment_id']}:{n}") not in saved)}
             told[seg['segment_id']] = seg
+            if old:
+                was[seg['segment_id']] = old['scheduled_departure']
             if old and _time(seg['observed_at']) < _time(old['observed_at']):
                 continue
             if old and _apart(old, seg, route=False) >= NEAR and any(row['scheduled_departure'] == seg['scheduled_departure'] for row in unsaid):
@@ -262,12 +284,15 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                 # The old booking mail read again, or a move back: PA can't know, so it neither follows nor forgets it.
                 merged = {**old, 'timed_at': merged['timed_at'], **keep(old, seg, 'earlier_time')}
             else:
-                if old and (source == 'user' or _apart(old, seg, route=False) != dt.timedelta(0)):
-                    asked = merged.pop('reported', None)
-                    if source == 'user':
-                        over = [*merged.get('refuted', []), *([both(asked)] if asked else []), both(old)]
+                asked = merged.get('reported') if old else None
+                word_given = source == 'user' and owner_said
+                # The owner decides, or a report that PA follows: a real move, or the very time that was reported.
+                if old and (word_given or asked and (_apart(old, seg, route=False) >= NEAR or any(_apart(row, seg, route=False) <= dt.timedelta(minutes=5) for row in (asked, *asked.get('also', []))))):
+                    merged.pop('reported', None)
+                    if word_given:
+                        over = [*merged.get('refuted', []), *(both(row) for row in ((asked, *asked.get('also', [])) if asked else ())), both(old)]
                         merged['refuted'] = [times for times in dict.fromkeys(over) if times != both(seg)][-5:]
-                    if asked:
+                    if asked and any(_time(row['scheduled_departure']) < _time(old['scheduled_departure']) for row in (asked, *asked.get('also', []))):
                         merged['timed_at'] = now()  # A reminder may have been set for the other time meanwhile.
                 before_move = [*merged.get('moved_from', []), *dropped, *([old['scheduled_departure']] if old else [])]
                 merged['moved_from'] = [at for at in dict.fromkeys(before_move) if at != seg['scheduled_departure']][-5:]
@@ -292,7 +317,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                     history=(data.get('history', []) + [{'digest': digest, 'source': source, 'observed_at': stamp}])[-20:])
     data = _mutate(ledger, 'pa:trip-facts:' + trip_id, update)
     from .trips import flight_is_on
-    on_again = flight_is_on(ledger, trip_id, [row for row in data['segments'] if any(_same_flight([row], said) for said in word)]) if word else {}
+    on_again = flight_is_on(ledger, trip_id, [row for row in data['segments'] if any(_same_flight([row], said) for said in word)], was) if word else {}
     result = {'trip_id': trip_id, 'digest': data['digest'], 'revision': data['revision'],
               'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': facts(ledger, trip_id)['segments']}
     if touched:
@@ -310,7 +335,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                                 'both times and the reported status now. The reported time stays beside the saved one until they decide: then record the right time with source user.'),
             ('overruled', 'The owner has already decided against these times, so nothing changed. If this is the same message read again, say nothing about it. If it was sent after their decision, tell them '
                           'both times, and record it again in segments with observed_at, the time it was sent.'),
-            ('old_calendar', 'The calendar still shows the time from before the flight was moved, so nothing changed here. Name that entry to the owner and change it only with their yes.'),
+            ('old_calendar', 'The calendar still shows the time from before the flight was moved, so nothing changed here. Say that once to the owner. Change that entry only with their yes, and leave one with guests, or on a shared or work calendar, alone.'),
             ('no_status', 'Nothing says that this cancelled flight is on again. If the owner said so, record it again with source user and status scheduled.'),
             ('earlier_time', 'This mail names the time before the flight was moved: the old booking read again, or the airline has moved it back. The saved time stays for now, with the reported one '
                              'beside it. Tell the owner both times, check the airline if you can, and record the right time with source user once they have decided.'),
