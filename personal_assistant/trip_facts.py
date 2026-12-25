@@ -169,7 +169,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             return {}  # A calendar entry that still shows the time before the move.
         if known and (_time(known['scheduled_departure']) == at and known['status'] == seg['status'] or SOURCE_RANK[known['source']] > SOURCE_RANK[source]):
             return {}  # Read again: known since then. Or a weaker word than the open one.
-        return {'reported': {**{k: seg[k] for k in ('scheduled_departure', 'scheduled_arrival', 'status', 'source', 'observed_at')}, 'since': now()}}
+        return {'reported': {**{k: seg[k] for k in ('scheduled_departure', 'scheduled_arrival', 'estimated_departure', 'estimated_arrival', 'status', 'source', 'observed_at') if k in seg}, 'since': now()}}
 
     def update(data):
         nonlocal touched

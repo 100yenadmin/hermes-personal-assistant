@@ -498,6 +498,10 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     return result
 
 
+def _instant(text):
+    return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
 def flight_is_on(ledger, trip_id, flights):
     """The owner said, while a flight was recorded, that it is on: its cancelled entry says so too, or the trip and the flight would tell different stories."""
     trip = ledger.get("trip", trip_id)
@@ -510,7 +514,8 @@ def flight_is_on(ledger, trip_id, flights):
                 if is_stored_flight(event, {**flight, "scheduled_departure": at})]
         if any(_still_on(event) for event in mine):
             continue
-        for event in (event for event in mine if _cancelled(event)):
+        heard = lambda event: (event.get("said") or {}).get("at") or event.get("cancelled_at") or ""
+        for event in (event for event in mine if _cancelled(event) and not (heard(event) and _instant(heard(event)) > _instant(flight["observed_at"]))):  # Said before that: old news.
             (shared if len(_codes(event)) > 1 or _repeats(event) else on).extend(event for _ in (0,) if event not in (*on, *shared))
     result = {}
     if on:

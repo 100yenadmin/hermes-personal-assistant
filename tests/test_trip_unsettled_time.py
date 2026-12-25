@@ -147,6 +147,12 @@ def test_only_the_owners_clear_word_puts_it_on_again(root, source, fields):
     assert tf.facts(Ledger(root), "porto")["segments"][0]["status"] == "cancelled" and "CANCELLED" in trips.session_note(Ledger(root))
 
 
+def test_an_older_word_doesnt_undo_a_later_cancellation(root):
+    cancel(root)
+    record(root, "12:00", "user", status="scheduled", observed_at=AGO(1))
+    assert tf.facts(Ledger(root), "porto")["segments"][0]["status"] == "cancelled" and "CANCELLED" in trips.session_note(Ledger(root))
+
+
 def test_a_row_without_a_source_isnt_the_owners_word(root):
     cancel(root)
     dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", **leg("12:00", status="scheduled")}})
