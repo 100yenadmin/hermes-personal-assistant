@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from .privacy import clean
 from .state import now
+from .trip_math import both, cautious, reports, undecided  # Kept there, because the observer may read nothing else.
 
 SOURCES = ['user', 'inbox', 'calendar', 'observer', 'simulated']
 NEAR = dt.timedelta(minutes=45)  # Two reports this close name the same departure.
@@ -57,66 +58,6 @@ def facts(ledger, trip_id):
                 segment = {**segment, 'status': 'scheduled'}
         segments.append(segment)
     return {**data, 'segments': segments}
-
-
-def both(row):
-    return row['scheduled_departure'] + '/' + row['scheduled_arrival']
-
-
-def reports(segment, at=None):
-    """Other times, or a cancellation at another time, that were reported for a flight that is on and that isn't over. Newest first. The owner hasn't decided about them yet."""
-    newest = segment.get('reported')
-    if not isinstance(newest, dict) or segment.get('status') in {'cancelled', 'departed', 'landed'}:
-        return []
-    found = [row for row in (newest, *newest.get('also', [])) if both(row) != both(segment)]
-    return found if found and max(_time(row['scheduled_departure']) for row in (segment, *found)) > _time(at or now()) else []
-
-
-def undecided(segment):
-    """One text with all times, the same wherever a flight with an open report is shown."""
-    if segment.get('not_settled'):  # A row of the cautious view.
-        return segment['not_settled']
-    open_ones = reports(segment)
-    if not open_ones:
-        return ''
-    local = lambda row, key, end, form: _time(row[key]).astimezone(ZoneInfo(segment[end + '_timezone'])).strftime(form)
-    def times(row):
-        leaves, lands = local(row, 'scheduled_departure', 'origin', '%Y-%m-%d %H:%M'), local(row, 'scheduled_arrival', 'destination', '%Y-%m-%d %H:%M')
-        return leaves + ', landing ' + (lands[11:] if lands[:10] == leaves[:10] else lands)
-
-    says = lambda row: times(row) + (' is CANCELLED' if row['status'] == 'cancelled' else '')
-    return (f"NOT SETTLED: {segment['carrier']} {segment['number']} from {segment['origin']} is saved for {times(segment)}, but a newer report ({open_ones[0]['source']}) says {says(open_ones[0])}"
-            + ''.join(f"; another one says {says(row)}" for row in open_ones[1:]) + ". "
-            "Tell the owner all of these before anything else about this flight, and count from the earliest departure still ahead until it is settled. Check the airline if you can, and say what it shows. "
-            "Once the owner has decided, save the right times with trip_watch_plan action=record_facts, source user and status scheduled, or cancelled if it is off.")
-
-
-def cautious(data, at=None):
-    """The flights as plans, wakes and leave times count them until it is settled: from the earliest departure that was reported, to the latest landing. Too early does no harm at the start,
-    but would make what comes after the flight look reachable.
-
-    Once such a time has passed, the flight may still leave at the saved one, so that counts again. A leg reported to leave before the one that brings the owner there
-    keeps its place: `disruption` tells that."""
-    segments, early, moment = [], [], _time(at or now())
-    rows = data.get('segments') or []
-    for segment in rows:
-        there = max((_time(leg['scheduled_departure']) for leg in rows if leg['destination'] == segment['origin'] and leg.get('status') != 'cancelled'
-                     and dt.timedelta(0) < _time(segment['scheduled_departure']) - _time(leg['scheduled_departure']) <= dt.timedelta(hours=36)), default=moment)
-        first = min((row for row in reports(segment, at) if row['status'] != 'cancelled' and _time(row['scheduled_departure']) > max(moment, there)
-                     and _apart(row, segment, route=False) > dt.timedelta(minutes=5)),
-                    key=lambda row: _time(row['scheduled_departure']), default=None)
-        if first and _time(first['scheduled_departure']) < _time(segment.get('estimated_departure') or segment['scheduled_departure']):
-            early.append(first['scheduled_departure'])
-            segment = {**{k: v for k, v in segment.items() if k != 'estimated_departure'}, 'not_settled': undecided(segment),
-                       'saved_departure': segment['scheduled_departure'], 'scheduled_departure': first['scheduled_departure'],
-                       'scheduled_arrival': max(segment['scheduled_arrival'], first['scheduled_arrival'], key=_time)}
-        lands = segment.get('estimated_arrival') or segment['scheduled_arrival']
-        latest = max([lands, *(row['scheduled_arrival'] for row in reports(segment, at) if row['status'] != 'cancelled')], key=_time)
-        if latest != lands:
-            early.append(latest)
-            segment = {**segment, 'not_settled': undecided(segment), 'estimated_arrival': latest}
-        segments.append(segment)
-    return {**data, 'segments': segments, 'digest': '+'.join([data['digest'], *early])} if early else data
 
 
 def _on_by_word(ledger, trip_id, row):
