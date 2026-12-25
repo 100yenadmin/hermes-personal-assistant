@@ -308,18 +308,21 @@ def open_question(ledger, reminder):
 
 
 def reminders_ahead(ledger, trip_id, at):
-    """The trip's booking reminders that are still to ring. The plan's own arms don't include them."""
+    """The trip's open booking reminders, also those due in the last three hours: a late one may still be to come. The plan's own arms don't include them."""
     ahead = []
     booked = {str(event.get("booking_action_id")) for event in ((ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []) if isinstance(event, dict)} - {"None"}
-    for row in ledger.list("action") if booked else ():
+    for row in ledger.list("action"):
         fields = row["fields"]
-        if row["status"] == "pending" and fields.get("reminder_kind") == "booking" and str(fields.get("booking_action_id")) in booked:
-            try:
-                if dt.datetime.fromisoformat(fields["due_at"].replace("Z", "+00:00")) > at:
-                    ahead.append({"action_id": row["action_id"], "title": fields.get("title"), "due_at": fields["due_at"]})
-            except (AttributeError, KeyError, TypeError, ValueError):
-                continue  # An odd row must not break the status.
-    return sorted(ahead, key=lambda row: dt.datetime.fromisoformat(row["due_at"].replace("Z", "+00:00")))
+        if row["status"] != "pending" or fields.get("reminder_kind") != "booking" or fields.get("trip_ref") != trip_id and str(fields.get("booking_action_id")) not in booked:
+            continue
+        try:
+            due = dt.datetime.fromisoformat(fields["due_at"].replace("Z", "+00:00"))
+            if due > at - dt.timedelta(hours=3):
+                problem = outdated(ledger, row)
+                ahead.append((due, {"action_id": row["action_id"], "title": fields.get("title"), "due_at": fields["due_at"], **({"already_due": True} if due <= at else {}), **({"problem": problem} if problem else {})}))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue  # An odd row must not break the status.
+    return [row for _, row in sorted(ahead, key=lambda item: item[0])]
 
 
 def outdated_reminders(ledger, trip_id):
