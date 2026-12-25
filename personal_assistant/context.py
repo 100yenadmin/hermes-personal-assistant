@@ -477,7 +477,7 @@ def _search(ledger, query, limit, offset):
                 about = {key: fields[key] for key in ("state", "name", "title", "text", "sensitive") if fields.get(key)}
                 add({"record": "profile", "identity": row["action_id"], "kind": row["action_type"], **about}, fields, row.get("created_at"))
         elif row["action_type"] not in EVIDENCE_TYPES | _INTERNAL_TYPES | {"expense"}:
-            summary = {key: value for key, value in _action_summary(row).items() if value is not None}
+            summary = {key: value for key, value in _action_summary(row, ledger).items() if value is not None}
             if "title" not in summary and isinstance(fields.get("material_summary"), dict):  # A booking says there what it is.
                 summary["details"] = {str(key): str(value)[:160] for key, value in list(fields["material_summary"].items())[:12]}
             add({"record": "action", **summary}, {"action_id": row["action_id"], **fields}, row.get("created_at"))
