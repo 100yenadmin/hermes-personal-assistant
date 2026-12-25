@@ -182,3 +182,21 @@ def test_an_impossible_ledger_path_still_leaves_the_guard_in_place(profile, monk
     monkeypatch.setenv("TRAVEL_LEDGER_DB", "/")
     _, call, _ = start(profile)
     assert call("terminal")["action"] == "block" and call("pa")["action"] == "block"
+
+
+def test_a_record_that_another_process_just_made_is_kept(tmp_path, monkeypatch):
+    from personal_assistant.scope_record import ScopeRecord
+    ledger = tmp_path / "travel.sqlite"
+    ledger.write_bytes(b"")
+    record, theirs = ScopeRecord(ledger), ScopeRecord.line("s", "s", "mail_send")
+    real = ScopeRecord.read
+
+    def read(self):
+        found = real(self)
+        monkeypatch.setattr(ScopeRecord, "read", real)
+        ScopeRecord(ledger).add([theirs])  # Between our look at the file and our write.
+        return found
+
+    monkeypatch.setattr(ScopeRecord, "read", read)
+    record.sync(set())
+    assert theirs in record.read()

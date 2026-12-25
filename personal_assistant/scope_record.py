@@ -60,8 +60,9 @@ class ScopeRecord:
 
     def sync(self, lines: set[str]) -> None:
         """Bring the record up to the ledger, which was just read. A damaged or incomplete one is written anew."""
+        there = os.path.lexists(self.path)  # Looked up first: a record that another process makes from here on isn't a damaged one.
         known = self.read()
-        if known is None and os.path.lexists(self.path):
+        if known is None and there:
             fresh = self.path.with_name(f"{self.path.name}.{os.getpid()}.new")
             handle = os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW, 0o600)
             with open(handle, "w", encoding="ascii") as out:
@@ -69,7 +70,7 @@ class ScopeRecord:
                 out.flush()
                 os.fsync(out.fileno())
             os.replace(fresh, self.path)
-        elif not os.path.lexists(self.path) or lines - known:
+        elif not there or lines - known:
             self.add((*sorted(lines - (known or set())), *(() if known else (COMPLETE,))))
 
 
