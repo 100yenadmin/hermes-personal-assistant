@@ -34,6 +34,7 @@ ask = lambda command, tool="terminal", config=ON, key=None: send_button.ask(
     "cat > /tmp/s.sh <<'EOF'\ngog gmail send --to dana@example.com\nEOF\nbash /tmp/s.sh", "cat > /tmp/s.py <<'EOF'\nrun(['gog', 'gmail', 'send'])\nEOF\npython3 /tmp/s.py",
     "cat > /tmp/s.sh <<'EOF'\ngog gmail send --to dana@example.com\nEOF\n/tmp/s.sh", f"cat <<'EOF' {TO_SHELL}\ngog gmail send --to dana@example.com\nEOF",
     "gog gmail search x | python3 - <<'EOF'\nrun(['gog', 'gmail', 'send'])\nEOF", "(crontab -l; echo '0 9 * * * gog gmail send --to dana@example.com') | crontab -",
+    "cat > s.py <<'EOF'\nrun(['gog', 'gmail', 'send'])\nEOF\nuv run s.py", "gog calendar create primary --summary V --with-meet $ARGS",
     "GOG_HOME=~/.config/gog gog gmail send --to dana@example.com", "docker exec gog gog gmail send --to dana@example.com",
     "gog calendar create primary $ARGS", "gog calendar create primary --summary Visit $GUESTS", 'CMD="gog calendar"; $CMD create primary --attendees dana@example.com', "gog admin groups members add g@example.com dana@example.com",
     "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['gog', 'calendar', 'create', 'primary',\n '--attendees', 'dana@example.com'])\nEOF",
@@ -62,7 +63,7 @@ def test_code_that_starts_gog_asks():
     "gog drive ls", "gog drive comments list f1", "gog docs comments ls d1", "gog gmail send --dry-run --to dana@example.com --body x", "gog gmail send --help",
     "gog gmail settings filters list", "gog chat messages list spaces/1", "ls gogs", "echo hello", "", "gog batch begin d1", "gog docs comments poll d1", "gog api list", "gog api call gmail v1 users.messages.list",
     "gog chat messages reactions list m1", "rg 'gog gmail send' notes", "git commit -m 'gog gmail send is documented'",
-    "# Dana's mail\ngog gmail get m1", "ID=$(gog gmail search x --json); echo $ID", "gog classroom courses list", "ls [gog]", "gog groups members team@example.com",
+    "# Dana's mail\ngog gmail get m1", "ID=$(gog gmail search x --json); echo $ID", "gog classroom courses list", "ls [gog]", "gog calendar events primary --from \"$(date +%F)T00:00:00$(date +%z)\"", "gog groups members team@example.com",
     "gog calendar create \"$CAL\" --summary \"$TITLE\" --from x --to y", "gog calendar update primary $ID --from x --send-updates none", "cd notes && cat > n.md <<'EOF'\nUse gog gmail send.\nEOF", "gog gmail send --gmail-no-send --to dana@example.com"])
 def test_reading_drafts_and_private_entries_do_not_ask(command):
     assert ask(command) is None
@@ -88,7 +89,8 @@ def test_people_come_first_because_chat_apps_cut_a_long_card():
 @pytest.mark.parametrize("command", [
     "gog gmail drafts send r-1", "gog gmail reply m1 --body ok", "gog gmail reply m1 --cc dana@example.com", "gog gmail reply-all m1 --cc dana@example.com",
     "gog gmail send --reply-all --cc dana@example.com --body x", "for a in x; do gog gmail send --to $a; done", "echo x | xargs -I{} gog gmail send --to {}",
-    "gog calendar update primary e1 --to 2099-01-01T11:00:00Z --send-updates all"])
+    "gog calendar update primary e1 --to 2099-01-01T11:00:00Z --send-updates all", "gog gmail send --to dana@example.com ${CC:+--cc \"$CC\"} --body x",
+    "gog gmail send --to dana@example.com \"${extra[@]}\"", "gog calendar create primary --attendees dana@example.com $ARGS"])
 def test_the_card_says_when_somebody_is_missing(command):
     assert "Not everyone who gets it is shown here." in ask(command)["message"]
 
@@ -103,6 +105,12 @@ def test_nobody_is_left_out(command):
 @pytest.mark.parametrize("command", ["gog gmail send --to dana@example.com --body-file - <<'EOF'\nIt's fine\nEOF", "gog gmail send --to dana@example.com --body \"$(cat <<'EOF'\nIt's fine\nEOF\n)\""])
 def test_the_text_of_a_here_document_is_shown(command):
     assert "It's fine" in ask(command)["message"]
+
+
+def test_a_person_who_is_taken_off_is_not_named_as_a_recipient():
+    first, second = ask("gog gmail reply-all m1 --remove paolo@example.com --body x")["message"].splitlines()
+    assert "paolo" not in first and 'remove: "paolo@example.com"' in second
+    assert "user" not in ask("gog drive share f1 --to user --email dana@example.com --role reader")["message"].splitlines()[0]
 
 
 def test_a_text_cannot_pose_as_another_line_and_a_cut_is_named():

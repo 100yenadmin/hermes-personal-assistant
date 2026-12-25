@@ -7,7 +7,7 @@ import re
 import uuid
 
 TAKES_VALUE = {"-a", "--account", "--client", "--home", "--access-token", "--enable-commands", "--enable-commands-exact", "--disable-commands", "--select", "--fields", "--color"}
-SWITCHES = {"-j", "--json", "-p", "--plain", "-y", "--force", "-v", "--verbose", "--no-input", "--results-only", "--wrap-untrusted", "--reply-all", "--all-day"}
+SWITCHES = {"-j", "--json", "-p", "--plain", "-y", "--force", "-v", "--verbose", "--no-input", "--results-only", "--wrap-untrusted", "--reply-all", "--all-day", "--with-meet"}
 DRY = {"-n", "--dry-run", "-h", "--help", "--version", "--readonly"}
 GROUP = {"mail": "gmail", "email": "gmail", "cal": "calendar", "drv": "drive", "doc": "docs", "sheet": "sheets", "slide": "slides", "class": "classroom", "group": "groups"}
 READS = {"", "list", "ls", "get", "info", "show", "search", "find", "query", "poll", "locate", "space", "raw", "url"}
@@ -15,9 +15,9 @@ MAIL = {"send", "reply", "reply-all", "replyall", "forward", "fwd", "autoreply"}
 # The command doesn't say whether the event has guests, so a removal or a move to another calendar always asks. A block for focus or absence declines invitations.
 EVENT = {"respond", "rsvp", "reply", "propose-time", "delete", "rm", "del", "remove", "move", "transfer", "out-of-office", "ooo", "focus-time", "focus"}
 KNOWN = {"send", "gmail", "calendar", "drive", "docs", "sheets", "slides", "chat", "classroom", "groups", "admin", "sites", "api", "forms"}
-WHO = ("to", "cc", "bcc", "attendees", "add-attendee", "email", "domain", "remove")
+WHO = ("to", "cc", "bcc", "attendees", "add-attendee", "email", "domain")
 UNSEEN = {"reply", "reply-all", "replyall", "autoreply", "update", "edit", "set", "respond", "rsvp", "propose-time", "delete", "rm", "del", "move", "transfer"}  # Others are in it already.
-WHAT = ("role", "subject", "summary", "from", "start", "status", "comment", "body", "body-html", "description", "text", "body-file", "body-html-file", "attach")
+WHAT = ("remove", "role", "subject", "summary", "from", "start", "status", "comment", "body", "body-html", "description", "text", "body-file", "body-html-file", "attach")
 GOG = re.compile(r"(?s)(?:.*[/=])?gog(?:-real)?")
 MENTION = re.compile(r"(?<![\w.-])gog(?:-real)?(?![\w.-])|_gog\b|\bgog_|GOG")
 # In code or a line that can't be split: any of these words beside gog.
@@ -26,7 +26,7 @@ RISKY = re.compile(r"(?i)(?<![.\w])(?:--(?:attendees|add-attendee|send-updates)\
 HEREDOC = re.compile(r"(?s)<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(.*?)(?<=\n)[ \t]*\2[ \t]*(?=\n|\Z)")
 HELD = re.compile(r"\$\(\s*cat\s+\0(\d+)\0\s*\)|\0(\d+)\0")  # Where a here-document was.
 # Something here may run what another part only writes or prints.
-RUNS = re.compile(r"\b(?:(?:ba|z|da|fi)?sh|eval|xargs|source|python[\d.]*|node|perl|ruby|osascript|crontab|at|ssh|chmod)\b|(?:^|[\s;&|])\.{0,2}/\S+\.\w+|(?m:^|[;&|])\s*\.\s")
+RUNS = re.compile(r"\b(?:(?:ba|z|da|fi)?sh|eval|xargs|source|python[\d.]*|node|perl|ruby|osascript|uv|uvx|bun|deno|npx|tsx|crontab|at|ssh|chmod)\b|(?:^|[\s;&|])\.{0,2}/\S+\.\w+|(?m:^|[;&|])\s*\.\s")
 LONGEST = 20000  # Hermes waits for this answer before every command.
 ROOM = 260  # Discord cuts a card's text at 300 characters, Telegram and Slack at 500.
 ADDRESS = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -194,8 +194,10 @@ def _calls(text, bodies, runs, names):
                 ours = ours or [*_path(rest), ""][0] in KNOWN
                 if ours and not any("$(" in part or "`" in part for part in rest):
                     break
-            for inner in re.findall(r"(?s)\$\((.*)\)|`([^`]*)`", word):
-                found += _calls("".join(inner), bodies, runs, names)
+            at = 0
+            while (start := next((n for n in range(at, len(word)) if word.startswith("$(", n) or word[n] == "`"), -1)) >= 0:
+                at = _closing(word, start)
+                found += _calls(word[start + (1 if word[start] == "`" else 2):at - 1], bodies, runs, names)
             if not named and not ours and re.search(r"\s|['\"]", word) and MENTION.search(word) and "$(" not in word and "`" not in word and (runs or words[0] not in QUOTERS):
                 if re.search(r"['\"]gog|\bimport\b", word):
                     if RISKY.search(word):
@@ -220,10 +222,10 @@ def _card(calls):
     for words in calls:
         flags, path = _flags(words), _path(words)
         verbs = set(path[1:3])
-        who = [name for name in WHO if any(flags.get(name, [])) and not (path[:1] == ["calendar"] and name == "to")]
+        who = [name for name in WHO if any(flags.get(name, [])) and not (name == "to" and path[:1] in (["calendar"], ["drive"]))]
         named = [part.strip() for name in who for value in flags[name] for part in value.split(",") if part.strip()] + [word for word in _loose(words)[2:] if ADDRESS.fullmatch(word)]
         people += named
-        unsure |= not named or bool(verbs & UNSEEN) or "reply-all" in flags or any(re.search(r"[${`]", name) for name in named)
+        unsure |= not named or bool(verbs & UNSEEN) or "reply-all" in flags or any(re.search(r"[${`]", name) for name in named) or any("$" in word for word in _loose(words)[{"send": 1, "gmail": 2}.get(path[0], 3 if verbs & {"create", "add", "new"} else 4):])
         title = " ".join(path[:3 if verbs & {"drafts", "draft", "settings", "comments"} or path[:1] in (["chat"], ["classroom"]) else 5 if path[:1] == ["api"] else 2])[:60]
         rest = [f"{name}: {_short(', '.join(flags[name]), 300)}" for name in ("from", "to") if path[:1] == ["calendar"] and any(flags.get(name, []))]
         rest += [f"{name}: {_short(', '.join(flags[name]), 300)}" for name in WHAT if name != "from" and any(flags.get(name, []))]
