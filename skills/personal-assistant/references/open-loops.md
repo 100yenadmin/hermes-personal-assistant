@@ -43,6 +43,8 @@ the radar already track it, so it gets no loop.
 
 `pa(operation="action_upsert", data={"source_id":"<chat or task>","action_kind":"ask_owner","occurrence":"<short key>","action_type":"commitment","fields":{"title":"<safe summary of the ask>","loop_kind":"ask_owner","counterparty":"owner","next_actor":"owner","opened_at":"<now with offset>","next_step":"<what you do after the answer>"}})`
 
+For a question about a trip, add its `trip_id`: PA then names the question again once the owner has decided.
+
 Use `waiting_on_them` with `next_actor: "them"` for a reply you await from a
 third party, `delegated` for work the owner handed to someone else, and
 `our_promise` with `next_actor: "us"` for something we promised.
