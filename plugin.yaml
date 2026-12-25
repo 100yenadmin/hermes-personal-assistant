@@ -41,6 +41,10 @@ config_schema:
     type: dict
     default: {}
     description: Set enabled to true to use pa_desk. Optional output_dir stays under the profile.
+  send_button:
+    type: bool
+    default: false
+    description: Ask with Hermes's approval card before a gog command reaches other people (mail, invitations, shares). Skipped while Hermes's approvals are off.
   setup_offer:
     type: bool
     default: true
