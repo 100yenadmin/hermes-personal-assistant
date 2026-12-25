@@ -130,6 +130,9 @@ def test_a_weaker_source_cannot_move_it_but_says_so(tmp_path):
     assert small["not_applied"][0]["reported_departure"] == "2026-11-09T21:40:00+00:00"  # Twenty minutes can cost a flight.
     called_off = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "06:40", "08:15", status="cancelled")], "inbox")
     assert called_off["segments"][0]["status"] == "cancelled"  # So close, it can only be this flight.
+    again = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "07:05", "08:40")], "inbox")
+    assert again["segments"][0]["status"] == "cancelled" and "stays cancelled" in again["tell_owner"]  # A booking mail read again doesn't bring it back.
+    assert tf.record_facts(Ledger(tmp_path), "trip", [day(10, "07:00", "08:35")], "user")["segments"][0]["status"] == "scheduled"
     same = tf.record_facts(Ledger(tmp_path), "trip", [day(10, "07:05", "08:40")], "inbox")
     assert "not_applied" not in same and "tell_owner" not in same
 
