@@ -299,7 +299,7 @@ def _missed(first, onward):
 
 def disruption(ledger, trip_id, at=None):
     """Read changed flight legs and their booking consequences without updating the plan."""
-    from .trip_facts import facts, reports, undecided
+    from .trip_facts import all_undecided, facts, reports
     current = _time(at or now())
     segments = sorted(facts(ledger, trip_id).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
     result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "unlinked": [], "reminders": [], "next_step": ""}
@@ -445,7 +445,7 @@ def disruption(ledger, trip_id, at=None):
             result["next_step"] += (" missed_flight is the flight the owner can't reach. If they already have another one for it, save that "
                                     "and record missed_flight, not this leg, with status cancelled. If they replaced this leg instead, record "
                                     "this leg as cancelled. Until then the warning stays.")
-    if unsettled := [text for text in map(undecided, segments) if text]:
+    if unsettled := all_undecided(segments):
         result["not_settled"] = unsettled
         result["next_step"] = " ".join(filter(None, ["Settle what is in not_settled first, and say what depends on it.", result["next_step"]]))
     if off:
@@ -486,7 +486,7 @@ def _timing(ledger, trip_id, payload, facts, current):
     if first.get("status") == "cancelled" or not first and departure and called_off(ledger, trip_id, departure):
         departure = None  # A flight that is off has no time to leave for it.
     transfer = _transfer(inputs, first)
-    from .trip_facts import undecided
+    from .trip_facts import all_undecided
     airport = trip_math.at_airport_by(departure, inputs["airport_lead_minutes"], origin, estimated=first.get("estimated_departure"),
                                severity=trip_math.recent_severity(observer.get("weather", {}), current),
                                included_minutes=inputs.get("weather_included_minutes", 0)) if departure and origin and "airport_lead_minutes" in inputs else None
@@ -497,7 +497,7 @@ def _timing(ledger, trip_id, payload, facts, current):
         if moment["key"] == "first_commitment" and arrival:
             moment["feasibility"] = trip_math.feasibility(arrival, moment["at"], destination or str(_time(arrival).tzinfo),
                                                         estimated=last.get("estimated_arrival"), status=last.get("status"))
-    unsettled = [text for text in map(undecided, facts.get("segments") or []) if text]
+    unsettled = all_undecided(facts.get("segments") or [])
     return {**({"not_settled": unsettled} if unsettled else {}), "at_airport_by": airport, "leave_by": leave, "needs_airport_transfer": transfer is None, "moments": moments,
             "notices": [{k: n[k] for k in ("id", "offer_type", "signals", "last_at")} for n in notices]}
 
@@ -543,7 +543,7 @@ def _open_departure(first):
     if first.get("saved_departure"):
         return {"not_settled": undecided(first), "reported_departure_at": first["scheduled_departure"], **off}
     other = next((row["scheduled_departure"] for row in open_ones if row["status"] != "cancelled" and row["scheduled_departure"] != first["scheduled_departure"]), None)
-    return {**({"not_settled": undecided(first)} if open_ones else {}), **({"reported_departure_at": other} if other else {}),
+    return {**({"not_settled": undecided(first)} if open_ones or first.get("twice") else {}), **({"reported_departure_at": other} if other else {}),
             **off}
 
 
