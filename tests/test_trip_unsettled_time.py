@@ -612,13 +612,19 @@ def test_the_arrival_wake_names_the_meeting_that_may_be_out_of_reach(root):
     assert '"Meeting"' in wake["note"] and "slack -20 minutes" in wake["note"] and "Dinner" not in wake["note"]
 
 
+@pytest.mark.parametrize("planned", [True, False])
 @pytest.mark.parametrize("decision", ["12:00", "10:00"])
-def test_the_owners_decision_names_the_questions_that_the_assistant_filed(root, decision):
+def test_the_owners_decision_names_the_questions_that_the_assistant_filed(tmp_path, request, decision, planned):
+    root = request.getfixturevalue("root") if planned else tmp_path
+    if not planned:
+        Ledger(root).put("trip", "porto", {"events": [], "timezone": "UTC"}, title="Porto", status="active")
+        record(root, "12:00", "user", observed_at=AGO(5))
     ask = lambda name, **extra: dispatch(root, {"operation": "action_upsert", "data": {"action_id": name, "action_type": "commitment", "status": "pending", "trip_id": "porto", "fields": {
         "title": "Confirm ZZ 143: 10:00 or 12:00", "loop_kind": "ask_owner", "counterparty": "owner", "next_actor": "owner", "opened_at": AGO(1), "next_step": "Save the time", **extra}}})
     ask("porto:zz143-time-check"), ask("porto:answered", confirmation={"by": "owner", "at": AGO(0), "evidence": "chat"}), ask("porto:promise", loop_kind="our_promise")
     assert "open_questions" not in record(root, "10:00", "inbox")
     answer = record(root, decision, "user")
-    assert [row["action_id"] for row in answer["open_questions"]] == ["porto:zz143-time-check"] and "fields.confirmation" in answer["next_step"]
+    assert [row["action_id"] for row in answer["open_questions"]] == ["porto:zz143-time-check"] and "fields.confirmation" in answer["close_questions"]  # Not next_step: the offer to watch the trip uses that one here.
+    assert planned or answer["next_step"]["offer_trip_watch"]
     ask("porto:zz143-time-check", confirmation={"by": "owner", "at": AGO(0), "evidence": "chat"})
     assert "open_questions" not in record(root, decision, "user")

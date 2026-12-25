@@ -287,8 +287,9 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
     if touched:
         result['calendar'] = CALENDAR
     if decided and (questions := _questions(ledger, trip_id)):
-        result.update(open_questions=questions, next_step="The owner has just decided this flight's time. Close each of open_questions that this answers, so that nobody asks them again: "
-                      'action_upsert with its action_id and fields.confirmation {by, at, evidence}, or pa_desk for a desk row. Leave the others open.')
+        result.update(open_questions=questions, close_questions="The owner has just decided this flight's time. Close each of open_questions that this answers, so that nobody asks them again: "
+                      'action_upsert with its action_id and fields.confirmation {by, at, evidence}. A desk row closes with pa_desk instead: deliver with the owner\'s words as proof {quote, at} '
+                      'if its proof_kind is owner_confirmed, otherwise park with a reason and state dropped. Leave the others open.')
     if on_again:
         result.update(on_again)
     for seg in unsaid:
