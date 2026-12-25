@@ -510,7 +510,7 @@ def flight_is_on(ledger, trip_id, flights, before, off):
     """The owner said, while a flight was recorded, that it is on: its cancelled entry says so too, or the trip and the flight would tell different stories."""
     trip = ledger.get("trip", trip_id)
     events = [dict(event) for event in ((trip or {}).get("fields") or {}).get("events") or [] if isinstance(event, dict)]
-    on, shared = [], []
+    on, shared, repeating = [], [], []
     for flight in flights:
         if flight.get("status") == "cancelled":
             continue
@@ -521,17 +521,18 @@ def flight_is_on(ledger, trip_id, flights, before, off):
             continue
         heard = lambda event: (event.get("said") or {}).get("at") or event.get("cancelled_at") or event.get("verified_at") or ""
         for event in (event for event in mine if _cancelled(event) and not (heard(event) and _instant(heard(event)) > _instant(flight["observed_at"]))):  # Said before that: old news.
-            (shared if len(_codes(event)) > 1 or _repeats(event) else on).extend(event for _ in (0,) if event not in (*on, *shared))
+            (repeating if _repeats(event) else shared if len(_codes(event)) > 1 else on).extend(event for _ in (0,) if event not in (*on, *shared, *repeating))
     result = {}
     if on:
         ledger.put("trip", trip_id, {"events": events}, invalidate=_say(on, "confirmed", ""))
         result["entries_on_again"] = [" ".join(str(event.get("summary") or "").split())[:80] for event in on]
-    if shared:
-        result["entry_still_cancelled"] = [{"uid": event.get("uid"), "entry": str(event.get("summary"))[:80]} for event in shared]
+    if shared or repeating:
+        result["entry_still_cancelled"] = [{"uid": event.get("uid"), "entry": str(event.get("summary"))[:80]} for event in (*shared, *repeating)]
     if result:
         result["tell_owner"] = " ".join(filter(None, [
             "The trip had this flight as cancelled. It counts as on again now, in the trip too: tell the owner. If they didn't say so, mark that entry cancelled again with action=mark_entry." if on else "",
-            "The trip entry in entry_still_cancelled names several flights, so it stays cancelled and hides this one: ask the owner whether all of them are on, then use action=mark_entry with its uid." if shared else ""]))
+            "The trip entry in entry_still_cancelled names several flights, so it stays cancelled and hides this one: ask the owner whether all of them are on, then use action=mark_entry with its uid." if shared else "",
+            "A repeating entry in entry_still_cancelled stays cancelled: that date has to be put right in the calendar it came from. Tell the owner, and ask before you change it there." if repeating else ""]))
     return result
 
 
