@@ -159,7 +159,7 @@ ARM = ("pass each entry of wakes to pulse. A reminder is set only when the answe
 
 
 OLD_EVENT = ("If the old booking is on the owner's calendar, name that event and ask before you change or remove it, unless they already asked for or said yes to that "
-             "same calendar change, with this new time; a yes to only the move or the cancellation isn't one. After a move, change that event with their yes and add no second one. "
+             "same calendar change, for a move with this new time; a yes to only the move or the cancellation isn't one. After a move, change that event with their yes and add no second one. "
              "Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there.")
 
 
@@ -234,6 +234,18 @@ def outdated_reminders(ledger, trip_id):
             for row in (ledger.list("action") if booked else ())
             if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking" and str(row["fields"].get("booking_action_id")) in booked
             and (problem := outdated(ledger, row))]
+
+
+def silenced(ledger, bookings):
+    """The reminders of these bookings that are off although their time is still to come."""
+    rows = [row for row in (ledger.list("action") if bookings else []) if row["status"] == "cancelled" and row["fields"].get("reminder_kind") == "booking"
+            and row["fields"].get("booking_action_id") in bookings]
+    ahead = lambda due: isinstance(due, dt.datetime) and due > dt.datetime.now(dt.timezone.utc)
+    return [{"action_id": row["action_id"], "title": row["fields"].get("title"), "due_at": row["fields"]["due_at"]} for row in rows if ahead(_instant(row["fields"].get("due_at")))]
+
+
+STILL_OFF = ("still_off names reminders that were cancelled before and stay off: tell the owner and ask which ones to set again. For each, work out the right time, "
+             "set status pending and due_at with action_upsert, and pass the wakes it returns to pulse.")
 
 
 def moves_reminder(existing, fields):
@@ -315,7 +327,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
                 ledger.put("action", reminder_id, {}, status="cancelled")
                 cancelled_reminders.append(reminder_id)
     trip_item = add_booked_item(ledger, trip_id, item, identity) if item is not None and trip_id else None
-    reminder_ids, wakes, left_off, dropped = [], [], [], []
+    reminder_ids, wakes, left_off, dropped, again, doubtful = [], [], [], [], [], []
     slots, known, saved = _slots(ledger, identity, reminders) if item is not None else ([], {}, {})
     for n, old in saved.items():
         if n not in known and old["status"] not in _HANDLED | {"cancelled"}:
@@ -331,11 +343,19 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         same = old and _instant(old["fields"].get("due_at")) == _instant(reminder["due_at"])
         # Cancelled by the owner is handled too; cancelled here, because a readback left it out, is not.
         off = same and old["status"] == "cancelled" and not old["fields"].get("left_out")
-        keep = off or same and old["status"] in _HANDLED
+        renamed = old and " ".join(str(old["fields"].get("title") or "").split()).casefold() != " ".join(reminder["label"].split()).casefold()
+        keep = off or same and old["status"] in _HANDLED and not renamed
+        if same and not renamed and old["status"] == "pending" and (problem := outdated(ledger, old)):
+            # Its flight has news since: the old readback, recorded again, doesn't make this time right.
+            doubtful.append(f"{reminder['label']} ({reminder_id}): {problem}")
+            reminder_ids.append(reminder_id)
+            continue
         ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
                    remove=["left_out", *([] if trip_id else ["trip_ref"])])
         if off:
-            left_off.append(reminder["label"])
+            left_off.append(f"{reminder['label']} ({reminder_id}{', before: ' + str(old['fields'].get('title')) if renamed else ''})")
+        elif old and old["status"] == "cancelled" and not old["fields"].get("left_out"):
+            again.append(reminder["label"])
         reminder_ids.append(reminder_id)
         if not keep and (wake := reminder_wake(reminder_id, reminder["due_at"])):
             wakes.append(wake)
@@ -397,9 +417,13 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
             result["next_step"] += " This trip has stored flights, which still show the old one. Save the new flight with trip_watch_plan action=record_facts, and the old one as cancelled for this trip, unless it is the same flight."
     if left_off:
         result["next_step"] = (f"Cancelled earlier, so still off: {'; '.join(left_off)}. Tell the owner, and set one again only if they want it: status pending with action_upsert, then pass its wakes to pulse. " + result["next_step"]).strip()
+    if again:
+        result["next_step"] = (f"Cancelled earlier, but on again because the time is new: {'; '.join(again)}. Tell the owner. " + result["next_step"]).strip()
+    if doubtful:
+        result["next_step"] = (" ".join(doubtful) + " " + result["next_step"]).strip()
     if dropped:
         result["dropped_reminders"] = dropped
-        result["next_step"] = ("This readback left out dropped_reminders, so they are cancelled now: tell the owner, and cancel each one's wake if pulse list shows one whose note names that due_at. A wake with another time belongs to a reminder that is on. "
+        result["next_step"] = ("This readback left out dropped_reminders, so they are cancelled now: tell the owner, and cancel each one's wake if pulse list shows one whose note names that action_id and that due_at. A wake with another time belongs to a reminder that is on. "
                                "If that wasn't meant, record the readback again with them. " + result["next_step"]).strip()
     if wakes:
         result["next_step"] = ("Nothing reminds the owner yet: " + ARM + " " + result["next_step"]).strip()

@@ -397,7 +397,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import moves_reminder, reminder_wake, with_wake
+        from .booking_follow_through import moves_reminder, outdated, reminder_wake, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         if booked and "left_out" in existing["fields"]:  # Whatever the owner says now counts, not that a readback once left it out.
             data["remove"] = [*(data.get("remove") or []), "left_out"]
@@ -407,8 +407,13 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                 data.setdefault("status", "pending")
             return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake)
         if booked and existing["fields"].get("due_at") and existing["status"] == "cancelled" and data.get("status") == "pending":
+            if "due_at" not in fields and (problem := outdated(ledger, existing)):
+                raise ValueError("nothing was changed. " + problem)
             wake = reminder_wake(identity, existing["fields"]["due_at"])
-            return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake, back=True)
+            row = _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
+            if problem := outdated(ledger, row):
+                return {**row, "next_step": problem}
+            return with_wake(row, wake, back=True)
         return _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
     identity = data.pop("action_id")
     if str(identity).startswith("pa:browser-session:"):  # Every remaining op here mutates the action row.

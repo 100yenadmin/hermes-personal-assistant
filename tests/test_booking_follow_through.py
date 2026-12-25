@@ -825,7 +825,7 @@ def test_reminders_are_known_by_what_they_say_not_by_their_place(tmp_path):
     record(pack, {**check, "due_at": "2099-03-02T09:00:00+07:00"}, leave)
     swapped = record(pack, {"label": "Taxi", "due_at": "2099-03-02T09:30:00+07:00"}, leave)
     [gone] = swapped["dropped_reminders"]
-    assert gone["title"] == "Check in" and gone["action_id"] in swapped["reminders"] and "names that due_at" in swapped["next_step"]
+    assert gone["title"] == "Check in" and gone["action_id"] in swapped["reminders"] and "names that action_id and that due_at" in swapped["next_step"]
 
 
 def test_a_reminder_put_on_again_hands_out_its_alarm_and_an_owners_no_outlives_a_readback(tmp_path):
@@ -862,3 +862,62 @@ def test_the_booking_mail_read_again_overrules_neither_the_owner_nor_an_earlier_
     mail(**later, status="cancelled")
     told = mail()
     assert told["segments"][0]["status"] == "cancelled" and "tell_owner" in told
+
+
+def test_a_flight_that_is_on_again_names_its_silent_reminders(tmp_path):
+    ledger, call, fly, look = flight_trip(tmp_path)
+    put = lambda **more: call("action_upsert", action_id="b1:reminder:1", action_type="commitment", fields=more.pop("fields", {}), **more)
+    mark = lambda word: call("trip_watch_plan", action="mark_entry", trip_id="T1", entry="ZZ 143", mark=word, quote="Said so")
+    assert "still_off" not in mark("confirmed")
+    mark("cancelled")
+    put(status="cancelled")
+    back = mark("confirmed")
+    assert [row["action_id"] for row in back["still_off"]] == ["b1:reminder:1"] and "ask which ones" in back["next_step"]
+    assert "still_off" not in mark("confirmed")
+    # The same through the stored flight, back at an earlier time: the old reminder isn't armed as it was.
+    seg = {"carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": FLIGHT_AT, "scheduled_arrival": "2099-03-02T16:00:00+07:00",
+           "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}
+    save = lambda source="user", **more: call("trip_watch_plan", action="record_facts", trip_id="T1", source=source, segments=[{**seg, **more}])
+    save()
+    save(status="cancelled")
+    with pytest.raises(ValueError, match="nothing was changed. The booking for this reminder is off"):
+        put(status="pending")
+    early = save(scheduled_departure="2099-03-02T10:06:00+07:00", scheduled_arrival="2099-03-02T14:00:00+07:00")
+    assert [row["action_id"] for row in early["still_off"]] == ["b1:reminder:1"]
+    with pytest.raises(ValueError, match="nothing was changed. This flight now leaves at 2099-03-02T10:06"):
+        put(status="pending")
+    assert look()["status"] == "cancelled"
+    assert put(status="pending", fields={"due_at": "2099-03-02T07:06:00+07:00"})["wakes"][0]["trigger"]["at"] == "2099-03-02T07:06:00+07:00"
+
+
+def test_a_cancellation_mail_read_again_after_the_owners_word_is_told(tmp_path):
+    ledger, call, fly, look = flight_trip(tmp_path)
+    seg = {"carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": FLIGHT_AT, "scheduled_arrival": "2099-03-02T16:00:00+07:00",
+           "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}
+    mail = lambda **more: call("trip_watch_plan", action="record_facts", trip_id="T1", source="inbox", segments=[{**seg, **more}])
+    mail()
+    assert "tell_owner" not in mail(status="cancelled")
+    call("trip_watch_plan", action="mark_entry", trip_id="T1", entry="ZZ 143", mark="confirmed", quote="It is on again")
+    quiet = mail()  # The booking mail: it agrees with the owner.
+    assert quiet["segments"][0]["status"] == "scheduled" and "tell_owner" not in quiet
+    assert "old mail read again" in mail(status="cancelled")["tell_owner"]
+
+
+def test_another_reminder_at_the_time_of_a_handled_one_is_set_and_old_times_are_doubted(tmp_path):
+    from personal_assistant.booking_follow_through import complete
+    ledger, call, fly, look = flight_trip(tmp_path)
+    item = {"kind": "flight", "title": "Flight ZZ 143 AAA-BBB", "start": FLIGHT_AT, "timezone": "Asia/Bangkok"}
+    at = lambda label, time: {"label": label, "due_at": f"2099-03-02T{time}:00+07:00"}
+    done = lambda status: call("action_upsert", action_id="b1:reminder:2", action_type="commitment", status=status, fields={})
+    record = lambda *reminders: complete(ledger, "b1", item, list(reminders), "T1")
+    assert record(at("Check in", "10:00"))["reminders"] == ["b1:reminder:2"]
+    done("completed")
+    assert [wake["trigger"]["at"] for wake in record(at("Bag drop", "10:00"))["wakes"]] == ["2099-03-02T10:00:00+07:00"]
+    done("cancelled")
+    assert "before: Bag drop" in record(at("Drop the bags", "10:00"))["next_step"]
+    assert "on again because the time is new: Drop the bags" in record(at("Drop the bags", "10:30"))["next_step"]
+    fly()
+    fly("2099-03-02T10:06:00+07:00", "2099-03-02T14:00:00+07:00")
+    old = record(at("Drop the bags", "10:30"))
+    assert old["wakes"] == [] and "now leaves at 2099-03-02T10:06" in old["next_step"]
+    assert "now leaves at" in call("context", kind="action", action_id="b1:reminder:2")["action"]["alarm"]

@@ -27,7 +27,7 @@ SEG_SCHEMA = {'type': 'object', 'additionalProperties': False, 'properties': {
 
 
 CALENDAR = ("Only the saved flight changed. If the flight is on the owner's calendar, name that event and ask before you change or remove it, unless they already asked for or said yes to "
-            "that same calendar change, with this new time. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there.")
+            "that same calendar change, for a move with this new time. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there.")
 
 
 def _time(value):
@@ -57,6 +57,12 @@ def facts(ledger, trip_id):
                 segment = {**segment, 'status': 'scheduled'}
         segments.append(segment)
     return {**data, 'segments': segments}
+
+
+def _on_by_word(ledger, trip_id, row):
+    from .trips import saved_word
+    word = saved_word(((ledger.get('trip', trip_id) or {}).get('fields') or {}).get('events') or [], row)
+    return bool(word) and not word['cancelled']
 
 
 def _shown(data):
@@ -121,6 +127,10 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         incoming.append(clean(seg))
     from .trip_watch import _mutate
     changed_fields, not_applied, touched = set(), [], False
+    said_on = {row['segment_id'] for row in (ledger.get('action', 'pa:trip-facts:' + trip_id) or {}).get('fields', {}).get('segments') or []
+               if row.get('status') == 'cancelled' and _on_by_word(ledger, trip_id, row)}
+    # What the owner sees: with their word on the trip's entry applied.
+    seen = {row['segment_id']: row['status'] for row in facts(ledger, trip_id).get('segments') or []}
 
     def refuse(old, seg, reason):
         entry = {'segment_id': old['segment_id'], 'reason': reason, 'kept_departure': old['scheduled_departure'], 'kept_source': old['source'],
@@ -181,7 +191,8 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                     refuse(old, seg, 'stronger_source')
             elif again:
                 merged = {**old, 'timed_at': merged['timed_at']}  # Not newer than before: the owner may have said since that it is on.
-                refuse(old, seg, 'still_cancelled')
+                if seen.get(old['segment_id']) == 'cancelled':
+                    refuse(old, seg, 'still_cancelled')
             else:
                 before_move = [*merged.get('moved_from', []), *dropped, *([old['scheduled_departure']] if old else [])]
                 merged['moved_from'] = [at for at in dict.fromkeys(before_move) if at != seg['scheduled_departure']][-5:]
@@ -203,7 +214,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                     history=(data.get('history', []) + [{'digest': digest, 'source': source, 'observed_at': stamp}])[-20:])
     data = _mutate(ledger, 'pa:trip-facts:' + trip_id, update)
     result = {'trip_id': trip_id, 'digest': data['digest'], 'revision': data['revision'],
-              'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': _shown(data)['segments']}
+              'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': facts(ledger, trip_id)['segments']}
     if touched:
         result['calendar'] = CALENDAR
     if not_applied:
@@ -211,8 +222,22 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         result.update(not_applied=not_applied, tell_owner=' '.join(text for reason, text in (
             ('stronger_source', 'The saved flight keeps its scheduled time and stays cancelled if it was, because it came from a stronger source than this report. Tell the owner '
                                 'both times and the reported status. If the owner says that the report is right, record it again with source user.'),
-            ('still_cancelled', 'This flight is saved as cancelled, and the report may only be the old booking read again, so it changes nothing. Unless the owner has said since that the flight is on, tell them. If they say '
+            ('still_cancelled', 'This flight is saved as cancelled, and the report may only be the old booking read again, so it stays cancelled. Tell the owner. If they say '
                                 'that it is on again, record it with source user, and if its entry in the trip is cancelled too, mark that confirmed.'),
             ('old_time', 'This cancellation names the time before the flight was moved, so the flight stays on at kept_departure. Tell the owner what was reported. '
                          'If it is cancelled altogether, record that with its current time.')) if reason in reasons))
+    now_seen = {row['segment_id']: row for row in result['segments']}
+    back = [row for name, row in now_seen.items() if seen.get(name) == 'cancelled' and row['status'] != 'cancelled']
+    off_again = [name for name, row in now_seen.items() if row['status'] == 'cancelled' and seen.get(name, 'cancelled') != 'cancelled' and name in said_on]
+    if off_again and source != 'user':
+        result['tell_owner'] = ' '.join(filter(None, [result.get('tell_owner'), 'The owner had said that this flight is on, and this report says that it is cancelled. It may be the old '
+                                                      'mail read again: tell them and ask before you cancel its reminders.']))
+    if back:
+        from .booking_follow_through import STILL_OFF, silenced
+        from .trips import _codes, is_flight, names_flight
+        events = ((ledger.get('trip', trip_id) or {}).get('fields') or {}).get('events') or []
+        off = silenced(ledger, {event.get('booking_action_id') for event in events if isinstance(event, dict) and event.get('booking_action_id')
+                                and any(names_flight(event, row) or is_flight(event) and not _codes(event) for row in back)})
+        if off:
+            result.update(still_off=off, next_step=STILL_OFF)
     return result
