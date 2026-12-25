@@ -81,6 +81,8 @@ def test_the_owner_takes_both(root):
     record(root, "inbox", leg(1, "12:20"))  # Later news about one of them doesn't bring the question back.
     assert questions(root) == 0
     assert "separate" not in str(tf.facts(Ledger(root), "porto"))
+    note = _flights(Ledger(root), "porto")["flights_note"]  # The next chat has to know the answer, too.
+    assert f"take ZZ 712 on each of these days: {at(0)[:10]}, {at(1)[:10]}. Don't ask again" in note
     record(root, "inbox", leg(3))
     assert questions(root) == 1  # A third one is a new question.
 
