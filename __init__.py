@@ -129,10 +129,16 @@ def register(ctx):
         def ungoverned():
             return NativeGateway.passes_without_state(policy, record, tool_name, args, kwargs.get("session_id"), kwargs.get("task_id"))
 
-        if gateway is None and ledger_failed_at is not None and time.monotonic() - ledger_failed_at < LEDGER_RETRY_SECONDS and ungoverned():
+        def passes_for_now():
+            return gateway is None and ledger_failed_at is not None and time.monotonic() - ledger_failed_at < LEDGER_RETRY_SECONDS and ungoverned()
+
+        if passes_for_now():
             return None
         try:
-            active_gateway = runtime_gateway()
+            with gateway_lock:
+                if passes_for_now():  # Another call just tried, while this one waited.
+                    return None
+                active_gateway = runtime_gateway()
         except Exception as exc:
             # A call that would be blocked always tries again, so PA heals itself
             # once storage is readable; the host's other tools try now and then.

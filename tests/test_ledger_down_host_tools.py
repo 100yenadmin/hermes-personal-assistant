@@ -2,6 +2,7 @@
 import os
 import sqlite3
 import stat
+import threading
 import time
 
 import pytest
@@ -122,7 +123,7 @@ def test_the_record_holds_only_fingerprints_and_is_private(profile):
     prepare(pa, "waiting", "mail_send"), prepare(pa, "waiting-2", "mail_send")
     record = ledger_path(profile).with_name("travel.sqlite.scopes")
     lines = record.read_text().splitlines()
-    assert len(lines) == 1 and len(lines[0]) == 64 and stat.S_IMODE(record.stat().st_mode) == 0o600
+    assert len(lines) == 2 and {len(line) for line in lines} == {64} and stat.S_IMODE(record.stat().st_mode) == 0o600
 
 
 def test_nothing_is_prepared_if_the_record_cant_be_written(profile, monkeypatch):
@@ -136,3 +137,48 @@ def test_nothing_is_prepared_if_the_record_cant_be_written(profile, monkeypatch)
     monkeypatch.setattr(record.ScopeRecord, "add", full)
     assert "nothing was prepared" in prepare(pa, "waiting", "mail_send")
     assert "unknown action" in pa("authorization_status", {"action_id": "waiting"})
+
+
+@pytest.mark.parametrize("fault", ["full disk at the first start", "record deleted while PA runs"])
+def test_an_incomplete_record_doesnt_count(profile, monkeypatch, fault):
+    pa, call, _ = start(profile)
+    prepare(pa, "sent", "mail_send")
+    pa("authorization_confirm", {"action_id": "sent", "confirmation": "approved"})
+    assert call("mail_send", ARGS) is None and call("mail_send", ARGS)["reason_code"] == "DENY_ALREADY_CLAIMED"
+    record = ledger_path(profile).with_name("travel.sqlite.scopes")
+    record.unlink()
+    if fault.startswith("full"):
+        real = os.write
+        monkeypatch.setattr(os, "write", lambda handle, data: 0 if data.endswith(b"\n") and len(data) >= 65 else real(handle, data))
+        start(profile)[1]("terminal")
+        monkeypatch.setattr(os, "write", real)
+        assert record.exists()
+    else:
+        prepare(pa, "waiting", "calendar_invite")
+    malformed(ledger_path(profile))
+    _, call, _ = start(profile)
+    assert call("mail_send", ARGS)["action"] == "block" and call("terminal")["action"] == "block"
+
+
+def test_calls_that_arrive_together_wait_for_one_try(profile, monkeypatch):
+    start(profile)[1]("terminal")
+    malformed(ledger_path(profile))
+    _, call, module = start(profile)
+    state, tries, answers = __import__(module.__name__ + ".personal_assistant.state", fromlist=["x"]), [], []
+    real = state.Ledger.__init__
+
+    def slow(self, root, **kwargs):
+        tries.append(1)
+        time.sleep(0.3)
+        real(self, root, **kwargs)
+
+    monkeypatch.setattr(state.Ledger, "__init__", slow)
+    threads = [threading.Thread(target=lambda: answers.append(call("terminal"))) for _ in range(5)]
+    [thread.start() for thread in threads], [thread.join() for thread in threads]
+    assert answers == [None] * 5 and len(tries) == 1
+
+
+def test_an_impossible_ledger_path_still_leaves_the_guard_in_place(profile, monkeypatch):
+    monkeypatch.setenv("TRAVEL_LEDGER_DB", "/")
+    _, call, _ = start(profile)
+    assert call("terminal")["action"] == "block" and call("pa")["action"] == "block"

@@ -3,7 +3,8 @@
 Normally the ledger answers that. If it can't be opened, PA would have to block every tool of the host to be
 sure that an action still waiting for its yes doesn't go out. This file next to the ledger answers it instead:
 one SHA-256 line per (session, task, tool), added before the ledger commits the scope and never taken out. It holds
-no names, arguments or approvals, and it can only keep a tool blocked, never allow a governed one.
+no names, arguments or approvals. It counts only with the COMPLETE line, which is written after everything that an
+opened ledger held; without it the record says nothing and every tool stays blocked.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 class ScopeRecord:
     def __init__(self, ledger: Path):
         self.ledger = Path(ledger)
-        self.path = self.ledger.with_name(self.ledger.name + ".scopes")
+        self.path = Path(f"{self.ledger}.scopes")
 
     @staticmethod
     def line(session_id: str, task_id: str, tool_name: str) -> str:
@@ -43,10 +44,11 @@ class ScopeRecord:
         except (OSError, ValueError):
             return None
         # Every line ends with a line break, so a last one that was cut off shows.
-        return set(lines[:-1]) if not lines[-1] and all(_LINE.fullmatch(line) for line in lines[:-1]) else None
+        known = set(lines[:-1])
+        return known if not lines[-1] and COMPLETE in known and all(_LINE.fullmatch(line) for line in known) else None
 
     def add(self, lines: Iterable[str]) -> None:
-        """Append in one write, so that two processes don't lose each other's scopes."""
+        """Append in one write, so that two processes don't lose each other's scopes. This never makes a record complete."""
         data = "".join(line + "\n" for line in lines).encode("ascii")
         handle = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _NOFOLLOW, 0o600)
         try:
@@ -57,15 +59,18 @@ class ScopeRecord:
             os.close(handle)
 
     def sync(self, lines: set[str]) -> None:
-        """Bring the record up to the ledger, which was just read. A damaged one is written anew."""
+        """Bring the record up to the ledger, which was just read. A damaged or incomplete one is written anew."""
         known = self.read()
         if known is None and os.path.lexists(self.path):
             fresh = self.path.with_name(f"{self.path.name}.{os.getpid()}.new")
             handle = os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW, 0o600)
             with open(handle, "w", encoding="ascii") as out:
-                out.write("".join(line + "\n" for line in sorted(lines)))
+                out.write("".join(line + "\n" for line in (*sorted(lines), COMPLETE)))
                 out.flush()
                 os.fsync(out.fileno())
             os.replace(fresh, self.path)
         elif not os.path.lexists(self.path) or lines - known:
-            self.add(sorted(lines - (known or set())))
+            self.add((*sorted(lines - (known or set())), *(() if known else (COMPLETE,))))
+
+
+COMPLETE = ScopeRecord.line("", "", "")

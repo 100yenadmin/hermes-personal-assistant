@@ -130,7 +130,7 @@ What you would want to know before installing. Nothing on this list runs on inst
 - action receipts;
 - records that only the shell ledger helper writes: browser checkpoints (page URLs, Browserbase session IDs), payment readiness (budget, funds status, which providers have a card on file) and connectivity profiles (device model, region, trip countries, budget).
 
-Beside it, `travel.sqlite.scopes` holds one fingerprint (SHA-256) per chat and tool that PA prepared an exact action for, without names or contents. If the ledger can't be opened, PA uses it to keep only those tools and its own blocked.
+Beside it, `travel.sqlite.scopes` holds one fingerprint (SHA-256) per chat and tool that PA prepared an exact action for, without names or contents. If the ledger can't be opened, PA uses it to keep only those tools and its own blocked. One more line marks the file as complete.
 
 Optional features keep their own stores:
 - conversation delivery keeps a packet queue (`queue.sqlite3`) in the state folder you configure inside the profile. It stores each packet in full: for priority mail, the sender, subject, snippet and a body excerpt; for phone packets, the call content. Rows are never deleted automatically. The folder also holds a startup marker (gateway process ID and platform names) and a lock file;
