@@ -324,6 +324,8 @@ def disruption(ledger, trip_id, at=None):
     # In the planned order, so that a leg moved past its onward flight still finds it.
     segments = trip_math.in_plan_order(segments, _planned(saved), lambda s: _time(baseline.get(s["segment_id"], [s["scheduled_departure"]])[0]))
     for index, segment in enumerate(segments):
+        if trip_math.dropped(segment, segments) and segment["segment_id"] not in baseline:
+            continue  # The day that the owner doesn't take, and that no plan counted with: nothing depends on it.
         departure = _time(segment["scheduled_departure"])
         arrival = segment["scheduled_arrival"]
         delay = ((_time(segment["estimated_arrival"]) - _time(arrival)).total_seconds() / 60
@@ -541,9 +543,9 @@ def _open_departure(first):
     open_ones = reports(first)
     off = {"reported_cancelled": True} if any(row["status"] == "cancelled" for row in open_ones) else {}
     if first.get("saved_departure"):
-        return {"not_settled": undecided(first), "reported_departure_at": first["scheduled_departure"], **off}
+        return {"not_settled": undecided(first), "reported_departure_at": first["scheduled_departure"], **({"other_day_at": first["twice"]["scheduled_departure"]} if first.get("twice") else {}), **off}
     other = next((row["scheduled_departure"] for row in open_ones if row["status"] != "cancelled" and row["scheduled_departure"] != first["scheduled_departure"]), None)
-    return {**({"not_settled": undecided(first)} if open_ones or first.get("twice") else {}), **({"reported_departure_at": other} if other else {}),
+    return {**({"not_settled": undecided(first)} if open_ones or first.get("twice") else {}), **({"other_day_at": first["twice"]["scheduled_departure"]} if first.get("twice") else {}), **({"reported_departure_at": other} if other else {}),
             **off}
 
 

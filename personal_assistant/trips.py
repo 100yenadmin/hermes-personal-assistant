@@ -214,6 +214,9 @@ def _unsettled(ledger, trip_id):
     from .trip_facts import facts, reports
     found = []
     for flight in facts(ledger, trip_id).get("segments") or []:
+        if flight.get("twice") and flight["scheduled_departure"] < flight["twice"]["scheduled_departure"]:
+            one, other = (dt.datetime.fromisoformat(row["scheduled_departure"]).astimezone(ZoneInfo(flight["origin_timezone"])).strftime("%Y-%m-%d %H:%M") for row in (flight, flight["twice"]))
+            found.append(f"{flight['carrier']} {flight['number']} saved twice, for {one} and for {other}: ask which one they take")
         if open_ones := reports(flight):
             zoned = lambda row, key, end: dt.datetime.fromisoformat(row[key]).astimezone(ZoneInfo(flight[end + "_timezone"])).strftime("%Y-%m-%d %H:%M")
             whole = any(row["scheduled_departure"] == flight["scheduled_departure"] for row in open_ones)

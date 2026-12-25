@@ -72,7 +72,11 @@ def test_the_owner_takes_one_of_them(root):
 
 def test_the_owner_takes_both(root):
     record(root, "inbox", leg(1))
-    record(root, "user", leg(0, status="scheduled"), leg(1, status="scheduled"))
+    record(root, "user", leg(0, status="scheduled"), leg(1, status="scheduled", terminal_departure="2"))
+    assert questions(root) == 1  # Rows sent back with something else changed aren't the owner's answer.
+    with pytest.raises(ValueError, match="takes_both"):
+        record(root, "inbox", leg(1), takes_both=True)
+    record(root, "user", leg(1), takes_both=True)
     assert questions(root) == 0
     record(root, "inbox", leg(1, "12:20"))  # Later news about one of them doesn't bring the question back.
     assert questions(root) == 0
@@ -108,3 +112,53 @@ def test_an_open_time_and_a_second_day_are_both_told(root):
     note = _flights(Ledger(root), "porto")["flights_note"]
     assert note.count("is saved twice") >= 1 and "but a newer report" in note
     assert "CANCELLED" not in trips.session_note(Ledger(root))
+
+
+def remind(root, day):
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    dispatch(root, {"operation": "action_upsert", "data": {"action_id": row["action_id"], "action_type": "commitment", "status": "pending", "fields": {"due_at": at(day, "09:30")}}})
+
+
+@pytest.mark.parametrize("day", [1, -1, 3, -3, 5, 7])
+def test_after_the_choice_the_reminder_and_the_leave_time_belong_to_the_day_taken(root, day):
+    record(root, "inbox", leg(day))
+    assert trips.session_note(Ledger(root)).count("saved twice") == 1
+    if day < 0:
+        remind(root, day)
+        assert outdated_reminders(Ledger(root), "porto") == []  # Set for the earlier day: in time for both.
+    record(root, "user", leg(0, status="cancelled"))
+    [doubt] = outdated_reminders(Ledger(root), "porto")
+    assert "Don't cancel the reminder" in doubt["problem"]
+    remind(root, day)
+    assert outdated_reminders(Ledger(root), "porto") == []  # Not asked again.
+    assert tw.status(Ledger(root), "porto")["leave_by"]["at"][:10] == at(day)[:10]
+    assert [row["departure_at"][:10] for row in tw.departures(Ledger(root))] == [at(day)[:10]] and "saved twice" not in trips.session_note(Ledger(root))
+
+
+@pytest.mark.parametrize("day", [2, -3])
+def test_the_booked_day_stays_if_the_mail_was_wrong(root, day):
+    record(root, "inbox", leg(day))
+    record(root, "user", leg(day, status="cancelled"))
+    assert outdated_reminders(Ledger(root), "porto") == [] and tw.status(Ledger(root), "porto")["leave_by"]["at"][:10] == at(0)[:10]
+    assert tw.disruption(Ledger(root), "porto")["changed_legs"] == []  # Nothing depended on the other day.
+
+
+def test_both_taken_and_one_cancelled_calls_its_reminder_off(root):
+    record(root, "inbox", leg(1))
+    record(root, "user", leg(1), takes_both=True)
+    record(root, "user", leg(0, status="cancelled"))
+    [doubt] = outdated_reminders(Ledger(root), "porto")
+    assert "which one they take" not in doubt["problem"]
+
+
+@pytest.mark.parametrize("day", [1, -1])
+def test_the_day_plan_names_both_days(root, day):
+    from personal_assistant.daily_ops.trip_context import leave_by_alerts
+    record(root, "inbox", leg(day))
+    first = min(0, day)
+    event = {"id": "e", "summary": "Flight ZZ 712", "start": {"dateTime": at(0)}, "end": {"dateTime": at(0, "13:00")}}
+    now = dt.datetime.fromisoformat(at(first, "09:00"))
+    rows = [{**row} for row in tw.departures(Ledger(root), now.isoformat())]
+    [alert] = leave_by_alerts({"timezone": "UTC", "travel": {"leave_by": True}}, [event], now, lambda *a: None, departures=rows)
+    days = [dt.datetime.fromisoformat(at(d)).strftime("%d %b") for d in (0, day)]
+    assert all(name in alert["line"] for name in days) and "09:30" in alert["line"]

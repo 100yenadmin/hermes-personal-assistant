@@ -36,6 +36,22 @@ def in_plan_order(segments, planned, departs=None):
     return [next(known) if s.get("segment_id") in rank else s for s in ordered]
 
 
+MAYBE_ONE = dt.timedelta(days=7)  # Two flights of one number and route this close, with no way back in between, are probably one that was moved.
+
+
+def maybe_one(one, other, rows):
+    """Whether two stored flights can hardly both be right."""
+    first, second = sorted((one, other), key=lambda row: _time(row["scheduled_departure"]))
+    leaves, again = _time(first["scheduled_departure"]), _time(second["scheduled_departure"])
+    return (all(one[k] == other[k] for k in ("carrier", "number", "origin", "destination")) and dt.timedelta(0) < again - leaves <= MAYBE_ONE
+            and not any(row["destination"] == one["origin"] and row.get("status") != "cancelled" and leaves < _time(row["scheduled_departure"]) < again for row in rows))
+
+
+def dropped(row, rows):
+    """A cancelled flight that is on again under another day: the day the owner doesn't take."""
+    return row.get("status") == "cancelled" and any(other.get("status") != "cancelled" and maybe_one(row, other, rows) for other in rows if other is not row)
+
+
 def replaces(new, old):
     """Whether `new` can stand in for the cancelled flight `old`: the same route within a day."""
     return (new is not old and new.get("status") != "cancelled" and all(new[k] == old[k] for k in ("origin", "destination"))
@@ -46,7 +62,7 @@ def _next_journey(all_segments, current, planned=()):
     """The next departure plus segments within 24 h of it (connections, rebooked alternatives).
 
     A flight back to the journey's origin, or one more than 24 h later, starts a later journey."""
-    ordered = in_plan_order(all_segments, planned)
+    ordered = in_plan_order([s for s in all_segments if not dropped(s, all_segments)], planned)
     upcoming = [s for s in ordered if _time(s["scheduled_departure"]) >= current] or ordered
     journey = upcoming[:1]
     for s in upcoming[1:]:
@@ -226,7 +242,7 @@ def undecided(segment):
         first, second = sorted((segment, other), key=lambda row: _time(row['scheduled_departure']))
         twice = (f"NOT SETTLED: {segment['carrier']} {segment['number']} from {segment['origin']} to {segment['destination']} is saved twice, for {times(first)} and for {times(second)}, with no flight back in between. "
                  "The airline may have moved it to another day. Tell the owner both before anything else about this flight, ask which one they take, and count from the earlier one until then. Check the airline if you can, and say what it shows. "
-                 "Then save the one they don't take, at its own time, with trip_watch_plan action=record_facts, source user and status cancelled. If they do take both, save both in one call with source user and status scheduled.")
+                 "Then save the one they don't take, at its own time, with trip_watch_plan action=record_facts, source user and status cancelled. If they do take both, record either of them again with source user and takes_both true.")
     if not open_ones:
         return twice
     return ((twice + '\n' if twice else '') + f"NOT SETTLED: {segment['carrier']} {segment['number']} from {segment['origin']} is saved for {times(segment)}, but a newer report ({open_ones[0]['source']}) says {says(open_ones[0])}"

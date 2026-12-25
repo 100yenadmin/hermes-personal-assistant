@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from .privacy import clean
 from .state import now
-from .trip_math import all_undecided, both, cautious, reports, undecided  # Kept there, because the observer may read nothing else.
+from .trip_math import all_undecided, both, cautious, maybe_one, reports, undecided  # Kept there, because the observer may read nothing else.
 
 SOURCES = ['user', 'inbox', 'calendar', 'observer', 'simulated']
 NEAR = dt.timedelta(minutes=45)  # Two reports this close name the same departure.
@@ -69,9 +69,7 @@ def _twice(segments, raw, apart):
     pairs = {}
     for n, one in enumerate(ahead):  # Each with the next one of its kind, so that three of them don't raise three questions.
         other = next((row for row in ahead[n + 1:] if all(one[k] == row[k] for k in ('carrier', 'number', 'origin', 'destination'))), None)
-        if not other or leaves(other) - leaves(one) > dt.timedelta(days=7) or {one['segment_id'], other['segment_id']} <= apart:
-            continue
-        if not any(row['destination'] == one['origin'] and leaves(one) < leaves(row) < leaves(other) for row in ahead):
+        if other and not {one['segment_id'], other['segment_id']} <= apart and maybe_one(one, other, ahead):
             pairs.setdefault(one['segment_id'], other), pairs.setdefault(other['segment_id'], one)
     known = {row['segment_id']: row.get('timed_at') or row.get('observed_at') or '1970-01-01T00:00:00+00:00' for row in raw}
     return [{**row, 'twice': {**{k: pairs[row['segment_id']][k] for k in ('scheduled_departure', 'scheduled_arrival')}, 'since': known[pairs[row['segment_id']]['segment_id']]}} if row['segment_id'] in pairs else row
@@ -128,9 +126,11 @@ def _questions(ledger, trip_id):
             if fields.get('loop_kind') == 'ask_owner' and not _confirmed(fields) and not _cancelled(fields)][-5:]
 
 
-def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expected_digest=None, owner_said=True):
+def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expected_digest=None, owner_said=True, takes_both=False):
     if source not in SOURCES or not isinstance(segments, list) or not 1 <= len(segments) <= 8:
         raise ValueError('invalid flight source or segments (1-8 required)')
+    if takes_both not in (True, False) or takes_both and not (source == 'user' and owner_said):
+        raise ValueError('takes_both is the owner\'s word: send it as true, with source user')
     stamp, incoming, dated, word, unsaid = _time(observed_at or now()).isoformat(), [], set(), [], []
     was, heard, decided = {}, {}, set()  # The departure of each flight before this call; when the owner said that it is on, if that was followed; flights whose open report the owner settled.
     for raw in segments:
@@ -290,9 +290,9 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             touched |= bool(old) and (any(merged.get(k) != old.get(k) for k in SCHEDULE) or merged.get('status') != old.get('status') and 'cancelled' in (merged.get('status'), old.get('status')))
             changed_fields.update(k for k in (*SCHEDULE, *OPTIONAL, 'status') if merged.get(k) != (old or {}).get(k))
             saved[seg['segment_id']] = merged
-        both_on = [saved[name] for name, row in told.items() if row['status'] == 'scheduled' and any((said['carrier'], said['number'], said['scheduled_departure']) == (row['carrier'], row['number'], row['scheduled_departure']) for said in word)]
-        for one, other in ((one, other) for one in both_on for other in both_on if one is not other and _same_route(one, other)):
-            one['separate'] = other['separate'] = True  # The owner named both as on in one message: they take both.
+        for row in saved.values() if takes_both else ():  # Only the owner can say so; a status that is sent along doesn't.
+            if row['status'] != 'cancelled' and any(all(row[k] == seg[k] for k in ('carrier', 'number', 'origin', 'destination')) for seg in incoming):
+                row['separate'] = True
         if len(saved) > 8:
             raise ValueError('at most 8 flight segments')
         ordered = sorted(saved.values(), key=lambda s: s['scheduled_departure'])
