@@ -478,6 +478,31 @@ def test_unattended_turns_preserve_offer_and_fresh_check(tmp_path, monkeypatch, 
     assert setup.state(ledger)["fresh_check"]["status"] == "pending"
 
 
+@pytest.mark.parametrize("label,nobody_reads", [("oneshot", True), ("tool", True), ("kanban", True), ("cli", False), ("tui", False), ("gui", False), ("", False)])
+def test_a_one_shot_run_through_the_gateway_is_unattended(monkeypatch, label, nobody_reads):
+    """Hermes can run `hermes -z` in the gateway, whose environment has no one-shot mark."""
+    from personal_assistant.onboarding_hook import _unattended
+    for name in ("HERMES_KANBAN_TASK", "HERMES_SESSION_SOURCE", "HERMES_SINGLE_QUERY_SESSION"):
+        monkeypatch.delenv(name, raising=False)
+    package, module = ModuleType("hermes_cli"), ModuleType("hermes_cli.plugin_session")
+    module.session_source = lambda: label
+    package.plugin_session = module
+    monkeypatch.setitem(sys.modules, "hermes_cli", package)
+    monkeypatch.setitem(sys.modules, "hermes_cli.plugin_session", module)
+    assert _unattended("cli") is nobody_reads
+
+
+def test_a_hermes_that_cant_name_the_source_changes_nothing(monkeypatch):
+    from personal_assistant.onboarding_hook import _unattended
+    for name in ("HERMES_KANBAN_TASK", "HERMES_SESSION_SOURCE", "HERMES_SINGLE_QUERY_SESSION"):
+        monkeypatch.delenv(name, raising=False)
+    package, module = ModuleType("hermes_cli"), ModuleType("hermes_cli.plugin_session")
+    package.plugin_session = module
+    monkeypatch.setitem(sys.modules, "hermes_cli", package)
+    monkeypatch.setitem(sys.modules, "hermes_cli.plugin_session", module)  # Without session_source, as before 1.0.8.
+    assert _unattended("cli") is False and _unattended("cron") is True
+
+
 @pytest.mark.parametrize("session_context", [False, True])
 def test_single_query_turns_are_unattended(tmp_path, monkeypatch, session_context):
     monkeypatch.setitem(sys.modules, "gateway.session_context", None)

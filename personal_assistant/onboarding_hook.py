@@ -83,6 +83,12 @@ def _unattended(platform=None):
     if (os.environ.get("HERMES_SINGLE_QUERY_SESSION") == "1"
             or get_session_env("HERMES_SINGLE_QUERY_SESSION", "") == "1"):
         return True
+    try:  # A one-shot run that goes through the gateway carries its label only here.
+        from hermes_cli.plugin_session import session_source
+        if session_source() in UNATTENDED_SOURCES:
+            return True
+    except Exception:
+        pass  # Hermes before 1.0.8; the marks above and below are all it has.
     # Messaging gateways bind no session source, so only a known machine source is unattended;
     # ATTENDED_SOURCES lists local UIs only and would exclude every Telegram/Discord turn.
     return (source or platform or "cli") in UNATTENDED_SOURCES
