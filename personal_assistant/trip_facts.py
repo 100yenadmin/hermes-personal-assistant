@@ -241,6 +241,9 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                 # The owner decides, or a report that PA follows: a real move, or the very time that was reported.
                 if old and (word_given or asked and (_apart(old, seg, route=False) >= NEAR or any(_apart(row, seg, route=False) <= dt.timedelta(minutes=5) < _apart(row, old, route=False) or both(row) == both(seg) != both(old) for row in (asked, *asked.get('also', []))))):
                     merged.pop('reported', None)
+                    if not word_given and _apart(old, seg, route=False) <= dt.timedelta(minutes=5):  # Only a landing was taken over: a report of another departure stays open.
+                        rest = [{k: v for k, v in row.items() if k != 'also'} for row in (asked, *asked.get('also', [])) if both(row) != both(seg)]
+                        merged.update({'reported': {**rest[0], **({'also': rest[1:]} if rest[1:] else {})}} if rest else {})
                     if word_given:
                         over = [*merged.get('refuted', []), *(both(row) for row in ((asked, *asked.get('also', [])) if asked else ())), both(old)]
                         merged['refuted'] = [times for times in dict.fromkeys(over) if times != both(seg)][-5:]

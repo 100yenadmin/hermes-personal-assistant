@@ -558,6 +558,9 @@ def test_an_accepted_landing_closes_its_question(tmp_path):
     assert "reported" in stored(tmp_path)  # Only the saved times again.
     send("14:00", "inbox")
     assert "reported" not in stored(tmp_path)
+    record(tmp_path, "10:00", "calendar"), send("15:00", "calendar")
+    send("15:00", "inbox")
+    assert stored(tmp_path)["reported"]["scheduled_departure"] == at("10:00") and "also" not in stored(tmp_path)["reported"]
 
 
 def test_a_word_about_one_flight_leaves_the_other_of_that_number(tmp_path):
@@ -600,3 +603,10 @@ def test_nothing_of_a_report_stays_in_the_plan_once_it_is_settled(root, report):
     record(root, "12:00", "user")
     after = tw.plan(Ledger(root), "porto")
     assert not after["facts_stale"] and [(m["key"], m["at"]) for m in after["moments"]] == [(m["key"], m["at"]) for m in before["moments"]]
+
+
+def test_the_arrival_wake_names_the_meeting_that_may_be_out_of_reach(root):
+    record(root, "14:00", "inbox")
+    planned = tw.plan(Ledger(root), "porto", airport_lead_minutes=120, commitments=[{"title": "Meeting", "at": at("14:40")}, {"title": "Dinner", "at": at("19:00")}], hb2_timezone="UTC")
+    [wake] = [pulse for pulse in planned["wakes"] if "arrival plan" in pulse["title"]] if planned.get("wakes") else [tw._arrival_pulse({"inputs": planned["inputs"], "moments": planned["moments"], "late_arrival": False})]
+    assert '"Meeting"' in wake["note"] and "slack -20 minutes" in wake["note"] and "Dinner" not in wake["note"]
