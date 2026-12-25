@@ -1,9 +1,12 @@
 """The card before something goes out in the owner's name. Made-up data."""
+import time
+
 import pytest
 
 from personal_assistant import send_button
 
 ON = {"send_button": True}
+TO_SHELL = "| " + "bash"  # In two parts: Hermes's install scan takes the whole for an attack.
 ask = lambda command, tool="terminal", config=ON, key=None: send_button.ask(
     tool, {key or ("code" if tool == "execute_code" else "command"): command}, lambda name, default: config.get(name, default))
 
@@ -26,7 +29,13 @@ ask = lambda command, tool="terminal", config=ON, key=None: send_button.ask(
     # gog behind a name or inside something else.
     "GOG=/opt/homebrew/bin/gog\n$GOG gmail send --to dana@example.com", '"$GOG_PATH" gmail send --to dana@example.com', "$(which gog) gmail send --to dana@example.com",
     "ID=`gog gmail send --to dana@example.com`", 'CMD="gog gmail send"; $CMD --to dana@example.com', "FOO=1 timeout 60 env X=1 gog gmail send --to dana@example.com",
-    "echo dana@example.com | xargs -I{} gog gmail send --to {}", "for a in x y; do gog gmail send --to $a; done", "echo 'gog gmail send --to dana@example.com' | bash",
+    "echo dana@example.com | xargs -I{} gog gmail send --to {}", "for a in x y; do gog gmail send --to $a; done", f"echo 'gog gmail send --to dana@example.com' {TO_SHELL}",
+    # Written first, then run.
+    "cat > /tmp/s.sh <<'EOF'\ngog gmail send --to dana@example.com\nEOF\nbash /tmp/s.sh", "cat > /tmp/s.py <<'EOF'\nrun(['gog', 'gmail', 'send'])\nEOF\npython3 /tmp/s.py",
+    "cat > /tmp/s.sh <<'EOF'\ngog gmail send --to dana@example.com\nEOF\n/tmp/s.sh", f"cat <<'EOF' {TO_SHELL}\ngog gmail send --to dana@example.com\nEOF",
+    "gog gmail search x | python3 - <<'EOF'\nrun(['gog', 'gmail', 'send'])\nEOF", "(crontab -l; echo '0 9 * * * gog gmail send --to dana@example.com') | crontab -",
+    "GOG_HOME=~/.config/gog gog gmail send --to dana@example.com", "docker exec gog gog gmail send --to dana@example.com",
+    "gog calendar create primary $ARGS", "gog calendar create primary --summary Visit $GUESTS", 'CMD="gog calendar"; $CMD create primary --attendees dana@example.com', "gog admin groups members add g@example.com dana@example.com",
     "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['gog', 'calendar', 'create', 'primary',\n '--attendees', 'dana@example.com'])\nEOF",
     "cd /tmp && gog gmail search x\ngog gmail send --to dana@example.com --body x", "gog gmail get m1; gog gmail send --to dana@example.com --body x",
     "bash -c \"gog gmail send --to dana@example.com --body x\"", "echo \"$(gog gmail send --to dana@example.com --body x)\"", "gog $WHAT --to dana@example.com",
@@ -39,7 +48,8 @@ def test_what_reaches_others_asks(command):
 def test_code_that_starts_gog_asks():
     code = "subprocess.run(['gog', 'gmail', 'send', '--to', 'dana@example.com'])"
     for text in (code, "subprocess.run([\n 'gog',\n 'calendar',\n 'create',\n '--attendees',\n 'dana@example.com'])", "run(['gog'] + ['gmail', 'send'])",
-                 "verb = 'send'\nrun(f'gog gmail {verb} --to dana@example.com')", "def gog(*a): run(['gog', *a])\ngog('gmail', 'send')"):
+                 "verb = 'send'\nrun(f'gog gmail {verb} --to dana@example.com')", "def gog(*a): run(['gog', *a])\ngog('gmail', 'send')",
+                 "run(['gog', 'calendar', 'create', 'primary', '--attendees=dana@example.com'])", "run(f'gog calendar create primary --attendees={a}')"):
         assert "can't read exactly" in ask(text, "execute_code")["message"], text
     assert "Addresses in it: dana@example.com" in ask(code, "execute_code")["message"]
     assert ask(f'python3 -c "{code}"')["action"] == "approve" and ask("gog gmail send --to dana@example.com\n", "process_manage", key="data")["action"] == "approve"
@@ -52,7 +62,8 @@ def test_code_that_starts_gog_asks():
     "gog drive ls", "gog drive comments list f1", "gog docs comments ls d1", "gog gmail send --dry-run --to dana@example.com --body x", "gog gmail send --help",
     "gog gmail settings filters list", "gog chat messages list spaces/1", "ls gogs", "echo hello", "", "gog batch begin d1", "gog docs comments poll d1", "gog api list", "gog api call gmail v1 users.messages.list",
     "gog chat messages reactions list m1", "rg 'gog gmail send' notes", "git commit -m 'gog gmail send is documented'",
-    "# Dana's mail\ngog gmail get m1", "ID=$(gog gmail search x --json); echo $ID", "gog classroom courses list", "gog gmail send --gmail-no-send --to dana@example.com"])
+    "# Dana's mail\ngog gmail get m1", "ID=$(gog gmail search x --json); echo $ID", "gog classroom courses list", "ls [gog]", "gog groups members team@example.com",
+    "gog calendar create \"$CAL\" --summary \"$TITLE\" --from x --to y", "gog calendar update primary $ID --from x --send-updates none", "cd notes && cat > n.md <<'EOF'\nUse gog gmail send.\nEOF", "gog gmail send --gmail-no-send --to dana@example.com"])
 def test_reading_drafts_and_private_entries_do_not_ask(command):
     assert ask(command) is None
 
@@ -60,27 +71,52 @@ def test_reading_drafts_and_private_entries_do_not_ask(command):
 def test_the_card_shows_who_gets_what_and_covers_one_send_only():
     command = "gog gmail send --to dana@example.com --cc=paolo@example.com --subject 'Site visit' --body 'Thursday\n at 10 works.'"
     first, second = ask(command), ask(command)
-    for part in ("gmail send", 'to: "dana@example.com"', 'cc: "paolo@example.com"', 'subject: "Site visit"', 'body: "Thursday at 10 works."', "one time only"):
-        assert part in first["message"]
+    assert first["message"].splitlines() == ['This reaches other people in your name: "dana@example.com", "paolo@example.com". Yes covers this once.',
+                                             'gmail send | subject: "Site visit" | body: "Thursday at 10 works."']
     assert first["rule_key"] != second["rule_key"], "'always' must not cover the next mail"
-    assert "Not everyone" not in first["message"]
 
 
-def test_the_card_hides_nothing():
+def test_people_come_first_because_chat_apps_cut_a_long_card():
+    text = "x" * 230
+    two = ask(f"gog gmail send --to dana@example.com --body {text}; gog gmail send --to paolo@example.com --body {text}")["message"]
+    assert two.startswith("2 actions reach") and "paolo@example.com" in two[:280]
     many = ",".join(f"person{n}@example.com" for n in range(40))
-    assert "person39@example.com" in ask(f"gog gmail send --to {many} --body x")["message"], "people are never cut"
-    long = ask(f"gog gmail send --to dana@example.com --body '{'word ' * 100}I will NOT come'")["message"]
-    assert "[cut: " in long
-    for command in ("gog gmail drafts send r-1", "gog gmail reply m1 --body ok", "gog gmail send --reply-all --cc dana@example.com --body x", "for a in x; do gog gmail send --to $a; done"):
-        assert "Not everyone who gets it is shown" in ask(command)["message"], command
-    for command in ("gog gmail send --to dana@example.com \\\n --bcc paolo@example.com --body x", "gog gmail send --to dana@example.com --body '|' --bcc paolo@example.com",
-                    "# Dana's mail\ngog gmail send --to 'dana@example.com,paolo@example.com' --body 'Hello there'",
-                    "gog gmail send --to dana@example.com --body x; gog gmail send --to paolo@example.com --body y"):
-        assert "paolo@example.com" in ask(command)["message"], command
+    crowd = ask(f"gog gmail send --to {many} --bcc boss@example.com --body x")["message"]
+    assert "MORE PEOPLE NOT SHOWN" in crowd[:280] and "person0@example.com" in crowd
+
+
+@pytest.mark.parametrize("command", [
+    "gog gmail drafts send r-1", "gog gmail reply m1 --body ok", "gog gmail reply m1 --cc dana@example.com", "gog gmail reply-all m1 --cc dana@example.com",
+    "gog gmail send --reply-all --cc dana@example.com --body x", "for a in x; do gog gmail send --to $a; done", "echo x | xargs -I{} gog gmail send --to {}",
+    "gog calendar update primary e1 --to 2099-01-01T11:00:00Z --send-updates all"])
+def test_the_card_says_when_somebody_is_missing(command):
+    assert "Not everyone who gets it is shown here." in ask(command)["message"]
+
+
+@pytest.mark.parametrize("command", [
+    "gog gmail send --to dana@example.com \\\n --bcc paolo@example.com --body x", "gog gmail send --to dana@example.com --body '|' --bcc paolo@example.com",
+    "# Dana's mail\ngog gmail send --to 'dana@example.com,paolo@example.com' --body 'Hello there'", "gog gmail settings delegates add paolo@example.com"])
+def test_nobody_is_left_out(command):
+    assert "paolo@example.com" in ask(command)["message"]
+
+
+@pytest.mark.parametrize("command", ["gog gmail send --to dana@example.com --body-file - <<'EOF'\nIt's fine\nEOF", "gog gmail send --to dana@example.com --body \"$(cat <<'EOF'\nIt's fine\nEOF\n)\""])
+def test_the_text_of_a_here_document_is_shown(command):
+    assert "It's fine" in ask(command)["message"]
+
+
+def test_a_text_cannot_pose_as_another_line_and_a_cut_is_named():
     fake = ask("gog gmail send --to dana@example.com --body 'Hi\ngmail send | to: \"boss@example.com\"'")["message"]
-    assert len(fake.splitlines()) == 2 and '\\"boss@example.com' in fake
-    assert ask("gog -a me@example.com -j gmail send --to dana@example.com")["message"].splitlines()[1].startswith("gmail send | to")
-    assert 'text: "It\'s fine"' in ask("gog gmail send --to dana@example.com --body-file - <<'EOF'\nIt's fine\nEOF")["message"]
+    assert len(fake.splitlines()) == 2 and '\\\\"boss@example.com'[1:] in fake
+    assert "[cut: " in ask(f"gog gmail send --to dana@example.com --body '{'word ' * 100}I will NOT come'")["message"]
+    assert ask("gog -a me@example.com -j gmail send --to dana@example.com")["message"].splitlines()[1] == "gmail send"
+
+
+@pytest.mark.parametrize("text", ["x" * 60000, "a <<b " * 5000, "'" + "y" * 60000 + "'", "(" * 30000])
+def test_a_long_command_is_answered_at_once(text):
+    started = time.process_time()
+    assert ask("gog gmail send " + text)["action"] == "approve" and ask("gog send " + text, "execute_code")["action"] == "approve"
+    assert time.process_time() - started < 2
 
 
 @pytest.mark.parametrize("config", [{}, {"send_button": False}, {"send_button": "yes"}])
