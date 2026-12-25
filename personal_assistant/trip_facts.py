@@ -92,7 +92,8 @@ def undecided(segment):
 
 
 def cautious(data, at=None):
-    """The flights as plans, wakes and leave times count them: from the earliest departure that was reported, until it is settled. Too early does no harm, too late misses the flight.
+    """The flights as plans, wakes and leave times count them until it is settled: from the earliest departure that was reported, to the latest landing. Too early does no harm at the start,
+    but would make what comes after the flight look reachable.
 
     Once such a time has passed, the flight may still leave at the saved one, so that counts again. A leg reported to leave before the one that brings the owner there
     keeps its place: `disruption` tells that."""
@@ -105,8 +106,13 @@ def cautious(data, at=None):
                     key=lambda row: _time(row['scheduled_departure']), default=None)
         if first and _time(first['scheduled_departure']) < _time(segment.get('estimated_departure') or segment['scheduled_departure']):
             early.append(first['scheduled_departure'])
-            segment = {**{k: v for k, v in segment.items() if k not in {'reported', 'estimated_departure', 'estimated_arrival'}}, 'not_settled': undecided(segment),
-                       'saved_departure': segment['scheduled_departure'], **{k: first[k] for k in ('scheduled_departure', 'scheduled_arrival')}}
+            segment = {**{k: v for k, v in segment.items() if k != 'estimated_departure'}, 'not_settled': undecided(segment),
+                       'saved_departure': segment['scheduled_departure'], 'scheduled_departure': first['scheduled_departure']}
+        lands = segment.get('estimated_arrival') or segment['scheduled_arrival']
+        latest = max([lands, *(row['scheduled_arrival'] for row in reports(segment, at) if row['status'] != 'cancelled')], key=_time)
+        if latest != lands:
+            early.append(latest)
+            segment = {**segment, 'not_settled': undecided(segment), 'estimated_arrival': latest}
         segments.append(segment)
     return {**data, 'segments': segments, 'digest': '+'.join([data['digest'], *early])} if early else data
 
@@ -267,7 +273,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                 merged['source'] = old['source']
                 if any(abs(_time(seg[k]) - _time(old[k])) > dt.timedelta(minutes=5) for k in ('scheduled_departure', 'scheduled_arrival')):
                     merged.update(keep(old, seg, 'stronger_source'))
-                    for k in ('estimated_departure', 'estimated_arrival'):  # The estimate belongs to the time that was refused.
+                    for k in ('estimated_departure', 'estimated_arrival') if _apart(old, seg, route=False) > dt.timedelta(minutes=5) else ():  # The estimate belongs to the time that was refused.
                         if k in seg:
                             merged.pop(k)
                             merged.update({k: old[k]} if k in old else {})
@@ -287,7 +293,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                 asked = merged.get('reported') if old else None
                 word_given = source == 'user' and owner_said
                 # The owner decides, or a report that PA follows: a real move, or the very time that was reported.
-                if old and (word_given or asked and (_apart(old, seg, route=False) >= NEAR or any(_apart(row, seg, route=False) <= dt.timedelta(minutes=5) for row in (asked, *asked.get('also', []))))):
+                if old and (word_given or asked and (_apart(old, seg, route=False) >= NEAR or any(_apart(row, seg, route=False) <= dt.timedelta(minutes=5) < _apart(row, old, route=False) for row in (asked, *asked.get('also', []))))):
                     merged.pop('reported', None)
                     if word_given:
                         over = [*merged.get('refuted', []), *(both(row) for row in ((asked, *asked.get('also', [])) if asked else ())), both(old)]

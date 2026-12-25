@@ -436,3 +436,43 @@ def test_the_leave_line_with_another_day_a_landing_or_a_cancellation(root):
     tomorrow = {key: (dt.datetime.fromisoformat(leg("05:00")[key]) + dt.timedelta(days=1)).isoformat() for key in ("scheduled_departure", "scheduled_arrival")}
     send({**leg("05:00"), **tomorrow})
     assert f"{DAY:%d %b} 12:00" in line() and f"{DAY + dt.timedelta(days=1):%d %b} 05:00" in line()
+
+
+@pytest.mark.parametrize("landing", ["13:10", "13:40"])
+def test_a_delay_reaches_the_saved_flight_whatever_the_landing(root, landing):
+    send = lambda row, source: dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": source, "segments": [row]}})
+    send({**leg("14:30"), "number": "45", "origin": "OPO", "destination": "MAD", "destination_timezone": "Europe/Madrid"}, "user")
+    send({**leg("12:00", status="delayed", estimated_departure=at("14:00"), estimated_arrival=at("15:10")), "scheduled_arrival": at(landing)}, "inbox")
+    assert stored(root)["estimated_departure"] == at("14:00") and stored(root)["estimated_arrival"] == at("15:10")
+    [changed] = dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "disruption", "trip_id": "porto"}})["changed_legs"]
+    assert changed["reason"] == "delayed" and changed["connection_at_risk"]
+
+
+@pytest.mark.parametrize("reported,meeting,reachable", [("10:00", "14:00", False), ("15:00", "15:30", False), ("10:00", "19:00", True)])
+def test_what_comes_after_the_flight_counts_from_the_latest_landing(root, reported, meeting, reachable):
+    tw.plan(Ledger(root), "porto", airport_lead_minutes=120, airport_transfer_minutes=30, commitments=[{"title": "Meeting", "at": at(meeting)}], hb2_timezone="UTC")
+    record(root, reported, "inbox")
+    for again in (False, True):
+        if again:
+            tw.plan(Ledger(root), "porto")
+        look = tw.status(Ledger(root), "porto")
+        [first] = [m for m in look["moments"] if m["key"] == "first_commitment"]
+        assert first["feasibility"]["reachable"] is reachable
+
+
+def test_a_known_time_doesnt_settle_a_question_about_another(tmp_path):
+    ledger = Ledger(tmp_path)
+    tf.record_facts(ledger, "porto", [leg("12:00")], "inbox", observed_at=AGO(5))
+    record(tmp_path, "10:00", "calendar")
+    dispatch(tmp_path, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "calendar", "segments": [{**leg("12:00"), "scheduled_arrival": at("13:40")}]}})
+    record(tmp_path, "12:00", "inbox")
+    assert "10:00" in tf.undecided(stored(tmp_path))
+
+
+def test_news_says_that_armed_wakes_need_a_new_plan(root):
+    assert "plan_outdated" not in record(root, "10:00", "inbox")  # Nothing is armed.
+    planned = tw.plan(Ledger(root), "porto")
+    moment = next(iter(planned["arms"]))
+    tw.record_wake(Ledger(root), "porto", wake_id="w_1", armed=True, moment=moment)
+    assert "plan_outdated" not in record(root, "10:00", "inbox")  # Planned with it.
+    assert "action=plan" in record(root, "12:00", "user")["plan_outdated"]

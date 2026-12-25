@@ -519,6 +519,22 @@ def _journey(facts, current, planned):
     return live[0], trip_math.last_leg(live)
 
 
+def _plan_outdated(ledger, trip_id):
+    """Wakes that are already armed keep their old times until somebody plans again."""
+    from .trip_facts import cautious
+    if not _plan_row(ledger, trip_id):
+        return {}
+    try:
+        planned = status(ledger, trip_id)
+        first, _ = _journey(cautious(planned["facts"]), _time(now()), _planned(planned["inputs"]))
+        if (not any(arm.get("armed") for arm in planned["arms"].values()) or not first or first.get("status") == "cancelled"
+                or abs(_time(first["scheduled_departure"]) - _time(planned["inputs"]["departure_at"])) < dt.timedelta(minutes=45)):
+            return {}
+    except (KeyError, TypeError, ValueError):
+        return {}  # A hint must not hide what was saved.
+    return {"plan_outdated": "This trip's wakes still count from the times before this news. Run trip_watch_plan action=plan with this trip_id, set the wakes it returns, and cancel those in stale_wakes."}
+
+
 def _open_departure(first):
     """What the day plan says beside the time to leave."""
     from .trip_facts import reports, undecided
@@ -1055,5 +1071,6 @@ def dispatch(ledger, data):
         from .booking_follow_through import outdated_reminders
         if reminders := outdated_reminders(ledger, data["trip_id"]):
             result = {**result, "outdated_reminders": reminders}
+        result = {**result, **_plan_outdated(ledger, data["trip_id"])}
     hint = offer_hint(ledger, data["trip_id"]) if action == "record_facts" else None
     return {**result, "next_step": hint} if hint else result

@@ -113,6 +113,8 @@ def flight_changes(watch, facts, state, settings, now, is_quiet):
         for key, scheduled, estimated, threshold, zone in (
             ("out", "scheduled_departure", "estimated_departure", float(settings.get("delay_minutes", 20)), "origin_timezone"),
             ("in", "scheduled_arrival", "estimated_arrival", 30, "destination_timezone")):
+            if key == "in" and segment.get("not_settled"):
+                continue  # A question, told with the departure.
             baseline = notified[key].setdefault(sid, segment[scheduled])
             current = segment.get(estimated) or segment[scheduled]
             delta = abs((instant(current) - instant(baseline)).total_seconds()) / 60
