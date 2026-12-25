@@ -41,7 +41,7 @@ class WakeDirector(Director):
 
 class ConciergeRig:
     def __init__(self, pin, director=None, toolsets=(), *, hb2_settings=None,
-                 observe_settings=None, weather=False, live_auth=None, python_token=False):
+                 observe_settings=None, pa_settings=None, weather=False, live_auth=None, python_token=False):
         assert pin == REPO_ROOT.resolve() and ".hermes" not in pin.parts
         dest = Path(os.environ["PA_E2E_RESULTS"])
         dest.mkdir(parents=True, exist_ok=True)
@@ -58,7 +58,7 @@ class ConciergeRig:
         self.driver.start()
         self.llm.start()
         try:
-            self._build(toolsets, hb2_settings or {}, observe_settings or {}, python_token)
+            self._build(toolsets, hb2_settings or {}, observe_settings or {}, pa_settings or {}, python_token)
         except BaseException:
             self.llm.stop()
             self.driver.stop()
@@ -66,7 +66,7 @@ class ConciergeRig:
                 self.weather.close()
             raise
 
-    def _build(self, toolsets, hb2_settings, observe_settings, python_token):
+    def _build(self, toolsets, hb2_settings, observe_settings, pa_settings, python_token):
         runtime = Path(tempfile.mkdtemp(prefix="pa-rig-", dir="/private/tmp")).resolve()
         observer = runtime / "home/.hermes/plugins/personal-assistant/scripts/pa_observe.py"
         self.observer_command = ("{python} " + shlex.quote(str(observer)) if python_token
@@ -80,7 +80,7 @@ class ConciergeRig:
                 "owner_silent_checkin": False, **hb2_settings,
                 "probe_commands": self.observer_command}},
             "personal-assistant": {"enabled": True, "settings": {
-                "setup_offer": True, "observe": observe_settings}}}},
+                "setup_offer": True, "observe": observe_settings, **pa_settings}}}},
             "display": {"tool_progress": "off", "show_reasoning": False,
                         "platforms": {"telegram": {"tool_progress": "off", "streaming": False}}},
             "streaming": {"enabled": False}, "compression": {"enabled": False},

@@ -27,7 +27,8 @@ def pa(operation, **data):
 
 
 def result(record):
-    return json.loads(record["body"]["messages"][-1]["content"])
+    # Newer Hermes versions add a note after the answer when a round of calls repeats.
+    return json.JSONDecoder().raw_decode(record["body"]["messages"][-1]["content"])[0]
 
 
 def fields(rig, identity):
@@ -211,7 +212,7 @@ def test_weather_offer_then_decline(rig):
 
     visible_before = rig.texts()
     rig.director.actions = [notice_check(rig, occurrences, "weather_leave_early", ("thunderstorm",)),
-                            silence, Text("")]
+                            silence, Text("[SILENT]")]
     rig.weather.code = 95
     rig.wait(lambda: rig.director.errors or len(occurrences) == 2 and not rig.director.actions,
              "declined thunderstorm notice handled silently")
@@ -263,7 +264,7 @@ def test_never_replies_hold(rig):
     def silent_end(record):
         # Every re-emission is a new silent model turn for the same unacked notice.
         rig.director.actions.append(route_turn)
-        return Text("")
+        return Text("[SILENT]")  # An empty answer makes newer Hermes versions ask again.
 
     def owner_check(record):
         return check_notice(record, reserve=True)
@@ -277,7 +278,7 @@ def test_never_replies_hold(rig):
 
     def owner_end(record):
         assert result(record)["fields"]["outcome"] == "offered", result(record)
-        return Text("")
+        return Text("That is all the news.")
 
     def route_turn(record):
         messages = record["body"]["messages"]
