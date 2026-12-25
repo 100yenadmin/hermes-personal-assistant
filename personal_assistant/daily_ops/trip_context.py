@@ -120,8 +120,9 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
     watched = []
     for item in departures:
         try:
-            watched.append((dt.datetime.fromisoformat(item["departure_at"].replace("Z", "+00:00")),
-                            dt.datetime.fromisoformat((item.get("leave_by_at") or item["at_airport_by_at"]).replace("Z", "+00:00")), bool(item.get("leave_by_at"))))
+            times = [dt.datetime.fromisoformat(item[key].replace("Z", "+00:00")) for key in ("departure_at", "reported_departure_at") if item.get(key)]
+            leave = dt.datetime.fromisoformat((item.get("leave_by_at") or item["at_airport_by_at"]).replace("Z", "+00:00"))
+            watched += [(at, leave, bool(item.get("leave_by_at")), times if len(times) > 1 else []) for at in times]  # The calendar may show either.
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     if travel.get("leave_by") is not True or (not watched and (geocoder.get("consent") is not True or not base)):
@@ -146,7 +147,7 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
         delta = starts - now_utc
         if delta < dt.timedelta(0) or delta > dt.timedelta(hours=6):
             continue
-        matched = sorted((abs((starts - departure).total_seconds()), leave, known) for departure, leave, known in watched
+        matched = sorted((abs((starts - departure).total_seconds()), leave, known, times) for departure, leave, known, times in watched
                          if departure.tzinfo and leave.tzinfo and abs((starts - departure).total_seconds()) <= 90 * 60)
         if matched:
             leave_at = matched[0][1]  # The flight closest to the event, not the earliest leave time.
@@ -184,6 +185,9 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
                 f"at {local} · {int(minutes)}m drive + {buffer_min}m buffer · from {label}")
         if matched and not matched[0][2]:
             line = f"✈️ airport by {airport_time} — {title} (transfer time unknown)"
+        if matched and matched[0][3]:
+            saved, reported = (at.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).strftime("%H:%M") for at in matched[0][3])
+            line += f" · departure not settled: saved {saved}, newer report {reported}; check the airline"
         alerts.append({
             "line": line,
             "key": stable_id(occurrence, phase),

@@ -535,7 +535,7 @@ def departures(ledger, at=None):
             pass
         result.append({"trip_id": trip_id, "departure_at": first.get("scheduled_departure", inputs["departure_at"]),
                        "at_airport_by_at": airport, **({"leave_by_at": leave} if leave else {}),
-                       **({"not_settled": text} if (text := undecided(first)) else {}), "airport_lead_minutes": inputs["airport_lead_minutes"]})
+                       **({"not_settled": text, "reported_departure_at": first["reported"]["scheduled_departure"]} if (text := undecided(first)) else {}), "airport_lead_minutes": inputs["airport_lead_minutes"]})
     return result
 
 
