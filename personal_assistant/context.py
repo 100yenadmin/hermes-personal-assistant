@@ -83,6 +83,22 @@ def _trip_summary(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _flights(ledger, trip_id: str) -> dict[str, Any]:
+    """The stored flights. An entry keeps the time it was booked with, so on its own it hides a move."""
+    from .trip_facts import facts
+    shown = []
+    for flight in facts(ledger, trip_id).get("segments") or []:
+        try:
+            local = lambda key, end: dt.datetime.fromisoformat(flight[key].replace("Z", "+00:00")).astimezone(ZoneInfo(flight[end + "_timezone"])).isoformat()
+            times = {key: local(key, "origin" if "departure" in key else "destination") for key in (
+                "scheduled_departure", "estimated_departure", "scheduled_arrival", "estimated_arrival") if flight.get(key)}
+            shown.append({"flight": f"{flight['carrier']} {flight['number']}", "from": flight["origin"], "to": flight["destination"], **times, "status": flight.get("status")})
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    return {"flights": shown, "flights_note": "What PA last saved about these flights. If an entry shows another time for the same flight, this one is normally "
+            "newer: go by it, and tell the owner both. Check that the reminders for it fit."} if shown else {}
+
+
 ALARM = ("PA can't see whether this rings. Before you mention it to the owner, look in pulse list, which shows only this chat's wakes, for an "
          "active wake whose note names this action_id and this due_at; one for another time stays silent. If only a cancelled, paused or proposed "
          "one is there, ask before you set it again. If there is none and the booking still stands, pass the wakes of operation context, kind "
@@ -407,7 +423,7 @@ def retrieve(ledger, data: dict[str, Any]) -> dict[str, Any]:
         events = list(row.get("fields", {}).get("events", []))
         event_page = _page(events, limit, offset)
         bounded, cut = _bounded(event_page["items"])
-        return {"kind": kind, "trip": _trip_summary(row), "events": bounded,
+        return {"kind": kind, "trip": _trip_summary(row), **_flights(ledger, trip_id), "events": bounded,
                 "count": len(bounded), "total": len(events), "limit": limit, "offset": offset,
                 "truncated": event_page["truncated"] or cut, "next_offset": event_page["next_offset"]}
     if kind == "action":
@@ -506,9 +522,10 @@ def next_actions(ledger, data: dict[str, Any] | None = None,
         if action.get("action_type") not in _COMMITMENT_TYPES:
             continue
         unlinked_waiting = False
-        if data.get("trip_id") and action.get("trip_id") != data["trip_id"]:
+        linked = action.get("trip_id") or action.get("fields", {}).get("trip_ref")  # A booking reminder names its trip in trip_ref.
+        if data.get("trip_id") and linked != data["trip_id"]:
             # A prepared action with no trip link may be this trip's; hiding it led PA to prepare a second one (#315).
-            if action.get("trip_id") or action.get("status") not in _UNLINKED_KEPT:
+            if linked or action.get("status") not in _UNLINKED_KEPT:
                 continue
             unlinked_waiting = True
         fields = action.get("fields", {})

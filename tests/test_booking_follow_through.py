@@ -711,3 +711,18 @@ def test_a_ringing_alarm_reads_that_its_flight_is_off(tmp_path):
     fly(status="cancelled")
     ledger.put("action", "b1:reminder:1", {"due_at": "2020-01-01T10:00:00+00:00"})
     assert "is off" in look()["alarm"]
+
+
+def test_a_look_at_the_trip_shows_the_moved_flight_and_its_reminder(tmp_path):
+    """PA told the owner the old departure and a reminder an hour after the new one: it had only read the trip's entry."""
+    ledger, call, fly, _ = flight_trip(tmp_path)
+    look = lambda: call("context", kind="trip", trip_id="T1")
+    assert "flights" not in look()
+    fly()
+    fly("2099-03-02T03:06:00+00:00", "2099-03-02T07:00:00+00:00")
+    [flight] = look()["flights"]
+    assert (flight["flight"], flight["scheduled_departure"], flight["status"]) == ("ZZ 143", "2099-03-02T10:06:00+07:00", "scheduled")
+    assert "newer" in look()["flights_note"] and look()["events"][0]["start"] == FLIGHT_AT
+    ledger.put("trip", "T2", {"events": []}, title="Other", status="active")
+    named = lambda trip: [item["action_id"] for item in call("next_action", trip_id=trip)["candidates"]]
+    assert named("T1") == ["b1:reminder:1"] and named("T2") == []
