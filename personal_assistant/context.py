@@ -143,7 +143,7 @@ ALARM = ("PA can't see whether this rings. Before you mention it to the owner, l
 
 def _alarm(row: dict[str, Any], ledger, *, wakes: bool = False) -> dict[str, Any]:
     """A booking reminder is only a row; its alarm is a separate pulse. Once its time has come, only its own row still says that its booking changed."""
-    from .booking_follow_through import outdated, reminder_wake
+    from .booking_follow_through import open_question, outdated, reminder_wake
     fields = row.get("fields", {})
     if fields.get("reminder_kind") != "booking" or row.get("status") != "pending":
         return {}
@@ -153,9 +153,10 @@ def _alarm(row: dict[str, Any], ledger, *, wakes: bool = False) -> dict[str, Any
         return {"alarm": "This has no usable time, so nothing will ring: tell the owner, and set due_at with its offset."}
     if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking" and (problem := outdated(ledger, row)):
         return {"alarm": problem}  # The wake reads its row before it speaks.
+    both = {"not_settled": text} if (text := open_question(ledger, row)) else {}  # Said when it rings, too.
     if not wake:
-        return {}
-    return {"alarm": ALARM, **({"wakes": [wake]} if wakes else {})}
+        return both
+    return {"alarm": ALARM, **both, **({"wakes": [wake]} if wakes else {})}
 
 
 def _action_summary(row: dict[str, Any], ledger) -> dict[str, Any]:

@@ -182,7 +182,7 @@ def reminder_wake(reminder_id, due_at):
 
 BOOKING_OFF = ("The booking for this reminder is off, so set no alarm. Set the reminder to cancelled with action_upsert (and fields auto_off false if the owner wants it off even if the booking comes back), and cancel its wake if pulse list "
                "shows one. If it is ringing now, tell the owner nothing but that. If the owner says that the booking is still on, correct that first: a stored flight "
-               "with trip_watch_plan action=record_facts and source user, an entry of the trip with action=mark_entry.")
+               "with trip_watch_plan action=record_facts, source user and status scheduled, an entry of the trip with action=mark_entry.")
 
 
 def _apart(event, flight, raw):
@@ -235,7 +235,7 @@ def outdated(ledger, reminder):
                 flights = facts(ledger, trip["trip_id"]).get("segments", [])
                 for flight, raw in zip(flights, stored):
                     leaves, zone = time(flight["scheduled_departure"]), ZoneInfo(flight["origin_timezone"])
-                    times = [leaves, *map(time, raw.get("moved_from") or [])]
+                    times = [leaves, *map(time, raw.get("moved_from") or []), *(time(pair.split("/")[0]) for pair in raw.get("refuted") or [])]
                     if (apart := _apart(event, flight, raw)) is not None:
                         since = raw.get("timed_at") or raw.get("observed_at") or ""
                         late = any(abs(at - leaves) > near for at in (*times, *([] if event.get("all_day") else [start]))) and bool(since) and time(reminder["updated_at"]) <= time(since)
@@ -268,6 +268,26 @@ def outdated(ledger, reminder):
         return (f"This flight now leaves at {moved}, and the reminder is older than that news, so its time may be wrong: set no alarm for it yet. Work out the right "
                 "time, save it as due_at with status pending, with action_upsert (the same one if it still fits), pass the wakes to pulse that it returns, or that this action shows when you read it again, and tell the owner. "
                 "If it is ringing now, tell the owner the new departure time with it.")
+    return ""
+
+
+def open_question(ledger, reminder):
+    """Both departure times, if the flight of this booking reminder has a report that the owner hasn't decided about."""
+    from .trip_facts import facts, undecided
+    identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))
+    if not identity or _other(ledger, identity):
+        return ""
+    for trip in filter(None, [ledger.get("trip", trip_id)] if trip_id else ledger.list("trip")):
+        stored = (ledger.get("action", "pa:trip-facts:" + trip["trip_id"]) or {}).get("fields", {}).get("segments") or []
+        for event in trip["fields"].get("events") or []:
+            try:
+                if event.get("booking_action_id") == identity:
+                    near = [(apart, flight["segment_id"], undecided(flight)) for flight, raw in zip(facts(ledger, trip["trip_id"]).get("segments", []), stored)
+                            if (apart := _apart(event, flight, raw)) is not None]
+                    if near:
+                        return min(near)[2]
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue  # An odd row proves nothing.
     return ""
 
 

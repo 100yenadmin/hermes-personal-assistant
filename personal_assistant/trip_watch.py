@@ -201,7 +201,7 @@ def _resolve(ledger, event_id, moment, outcome, proof):
 
 
 def status(ledger, trip_id, at=None, *, unplanned_ok=False):
-    from .trip_facts import facts
+    from .trip_facts import cautious, facts
     if unplanned_ok and not _plan_row(ledger, trip_id):
         hint = offer_hint(ledger, trip_id, at)
         return {"planned": False, "trip_id": trip_id, **({"next_step": hint} if hint else {})}
@@ -241,8 +241,9 @@ def status(ledger, trip_id, at=None, *, unplanned_ok=False):
         if ends is not None and ends > current:
             stale.append(w["wake_id"])
     flight_facts = facts(ledger, trip_id)
+    counted = cautious(flight_facts)
     try:  # Timing is advisory; it must never break the status every trip-watch operation returns.
-        timing = _timing(ledger, trip_id, payload, flight_facts, current)
+        timing = _timing(ledger, trip_id, payload, counted, current)
     except (KeyError, TypeError, ValueError):
         timing = {"at_airport_by": None, "leave_by": None, "moments": _moments(payload), "notices": [], "timing_error": True}
     argv = inputs.get("watch_argv")
@@ -251,7 +252,7 @@ def status(ledger, trip_id, at=None, *, unplanned_ok=False):
             **timing,
             "moments": [{**m, "armed": arms.get(m["key"], {}).get("armed", False), "wake_id": arms.get(m["key"], {}).get("wake_id")} for m in timing["moments"]],
             "wake_id": arrival.get("wake_id"), "armed": arrival.get("armed", False), "stale_wakes": list(dict.fromkeys(stale)),
-            "facts": flight_facts, "facts_stale": bool(flight_facts and flight_facts["digest"] != payload["inputs"].get("facts_digest")),
+            "facts": flight_facts, "facts_stale": bool(counted and counted["digest"] != payload["inputs"].get("facts_digest")),
             "watch_allowlist_entry": observer_allowlist_entry(argv or observer_argv(_watch_id(trip_id), root=ledger.root)),
             "watch_command_form": ("python_token" if token_form else "interpreter_path") if argv else None,
             "interpreter_drift": bool(argv and not token_form and (argv[0] != sys.executable or not Path(argv[0]).is_file()))}
@@ -298,9 +299,9 @@ def _missed(first, onward):
 
 def disruption(ledger, trip_id, at=None):
     """Read changed flight legs and their booking consequences without updating the plan."""
-    from .trip_facts import facts
+    from .trip_facts import cautious, facts, open_report, undecided
     current = _time(at or now())
-    segments = sorted(facts(ledger, trip_id).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
+    segments = sorted(cautious(facts(ledger, trip_id)).get("segments", []), key=lambda s: _time(s["scheduled_departure"]))
     result = {"trip_id": trip_id, "at": current.isoformat(), "changed_legs": [], "affected": [], "unlinked": [], "reminders": [], "next_step": ""}
     from .trips import is_flight, is_stored_flight, names_flight, names_several, still_planned
     events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []
@@ -337,6 +338,10 @@ def disruption(ledger, trip_id, at=None):
         live_segments = [s for s in segments[index + 1:] if s["status"] != "cancelled" and (
             segment["status"] == "cancelled" or (s["origin"], s["destination"]) != (segment["origin"], segment["destination"]))]
         onward = live_segments[0] if live_segments else None
+        # Not settled: if the report is right, this flight may land after the onward one has left.
+        report = open_report(segment)
+        lands = max([segment.get("estimated_arrival") or arrival, *([report["scheduled_arrival"]] if report else [])], key=_time)
+        doubtful = {**segment, "estimated_arrival": lands}
         # Somebody who missed the evening's last flight still needs the warning the next morning.
         hours = 24 if onward and _missed(segment, onward) else 6
         if segment["status"] == "landed" and current - _time(segment.get("estimated_arrival") or segment["scheduled_arrival"]) > dt.timedelta(hours=hours):
@@ -347,8 +352,8 @@ def disruption(ledger, trip_id, at=None):
             reason, detail = "delayed", {"delay_minutes": max(0, delay) if delay is not None else None}
         elif shift >= 2700:
             reason, detail = "rescheduled", {"shift_minutes": shift / 60}
-        elif onward and _missed(segment, onward):  # Also after a new plan, which takes the new times as given.
-            reason, detail = "missed_connection", {}
+        elif onward and _missed(doubtful, onward):  # Also after a new plan, which takes the new times as given.
+            reason, detail = "missed_connection", {} if _missed(segment, onward) else {"only_if_the_newer_report_is_right": True}
         else:
             continue
         leg = {k: segment[k] for k in ("segment_id", "origin", "destination", "scheduled_departure",
@@ -362,7 +367,7 @@ def disruption(ledger, trip_id, at=None):
             and onward["destination"] != segment["origin"]
             and _time(onward["scheduled_departure"]) - _time(arrival) <= dt.timedelta(hours=24)
             and not any(trip_math.replaces(s, segment) and not _misses(s, onward) for s in segments)
-            or reason in {"delayed", "rescheduled", "missed_connection"} and _time(segment.get("estimated_arrival") or arrival)
+            or reason in {"delayed", "rescheduled", "missed_connection"} and _time(lands)
             >= _time(onward.get("estimated_departure") or onward["scheduled_departure"])))
         window_end = next_departure
         if connection_at_risk:
@@ -436,6 +441,9 @@ def disruption(ledger, trip_id, at=None):
             result["next_step"] += (" missed_flight is the flight the owner can't reach. If they already have another one for it, save that "
                                     "and record missed_flight, not this leg, with status cancelled. If they replaced this leg instead, record "
                                     "this leg as cancelled. Until then the warning stays.")
+    if unsettled := [text for text in map(undecided, segments) if text]:
+        result["not_settled"] = unsettled
+        result["next_step"] = " ".join(filter(None, ["Settle what is in not_settled first, and say what depends on it.", result["next_step"]]))
     if off:
         result["next_step"] += (" The entries in cancelled_entries are off. Name every entry listed here that depends on one of them, "
                                 "and say what can be kept, moved or cancelled. Change nothing until the owner picks.")
@@ -473,15 +481,13 @@ def _timing(ledger, trip_id, payload, facts, current):
     from .trips import called_off
     if first.get("status") == "cancelled" or not first and departure and called_off(ledger, trip_id, departure):
         departure = None  # A flight that is off has no time to leave for it.
-    transfer, estimated = _transfer(inputs, first), first.get("estimated_departure")
-    from .trip_facts import open_report, undecided
-    if departure and (report := open_report(first)) and _time(report["scheduled_departure"]) < min(_time(departure), _time(estimated or departure)):
-        departure, estimated = report["scheduled_departure"], None  # Not settled: too early does no harm, too late misses the flight.
-    airport = trip_math.at_airport_by(departure, inputs["airport_lead_minutes"], origin, estimated=estimated,
+    transfer = _transfer(inputs, first)
+    from .trip_facts import undecided
+    airport = trip_math.at_airport_by(departure, inputs["airport_lead_minutes"], origin, estimated=first.get("estimated_departure"),
                                severity=trip_math.recent_severity(observer.get("weather", {}), current),
                                included_minutes=inputs.get("weather_included_minutes", 0)) if departure and origin and "airport_lead_minutes" in inputs else None
     leave = trip_math.leave_by(departure, inputs["airport_lead_minutes"], origin, transfer,
-        estimated=estimated, severity=airport["severity"], included_minutes=inputs.get("weather_included_minutes", 0)) if airport and transfer is not None else None
+        estimated=first.get("estimated_departure"), severity=airport["severity"], included_minutes=inputs.get("weather_included_minutes", 0)) if airport and transfer is not None else None
     moments = [m for m in _moments(payload) if departure or m["key"] not in {"leave_by", "at_airport_by"}]
     for moment in moments:
         if moment["key"] == "first_commitment" and arrival:
@@ -511,7 +517,7 @@ def _journey(facts, current, planned):
 
 def departures(ledger, at=None):
     """Read-only airport departures for Daily Ops, with the same leave-by that status() computes."""
-    from .trip_facts import facts as flight_facts, undecided
+    from .trip_facts import cautious, facts as flight_facts, undecided
     from .trips import called_off
     current = _time(at or now())
     with ledger.connect() as conn:
@@ -521,7 +527,7 @@ def departures(ledger, at=None):
     result = []
     for row in rows:
         trip_id, payload = row["source_id"], json.loads(row["payload_json"])
-        inputs, flight = payload["inputs"], flight_facts(ledger, row["source_id"])
+        inputs, flight = payload["inputs"], cautious(flight_facts(ledger, row["source_id"]))
         first, _ = _journey(flight, current, _planned(inputs))
         if first.get("status") == "cancelled" or not first and called_off(ledger, trip_id, inputs["departure_at"]):
             continue  # No live leg: nothing to leave for.
@@ -533,9 +539,9 @@ def departures(ledger, at=None):
             airport, leave = (timing["at_airport_by"] or {}).get("at", airport), (timing["leave_by"] or {}).get("at", leave)
         except (KeyError, TypeError, ValueError):
             pass
-        result.append({"trip_id": trip_id, "departure_at": first.get("scheduled_departure", inputs["departure_at"]),
+        result.append({"trip_id": trip_id, "departure_at": first.get("saved_departure") or first.get("scheduled_departure", inputs["departure_at"]),
                        "at_airport_by_at": airport, **({"leave_by_at": leave} if leave else {}),
-                       **({"not_settled": text, "reported_departure_at": first["reported"]["scheduled_departure"]} if (text := undecided(first)) else {}), "airport_lead_minutes": inputs["airport_lead_minutes"]})
+                       **({"not_settled": text, "reported_departure_at": (first.get("reported") or first)["scheduled_departure"]} if (text := undecided(first)) else {}), "airport_lead_minutes": inputs["airport_lead_minutes"]})
     return result
 
 
@@ -596,7 +602,8 @@ def record_wake(ledger, trip_id, moment, wake_id, armed=True, expires_at=None, s
         _resolve(ledger, event["event_id"], moment, "confirmed", {k: current[k] for k in ("wake_id", "arm_key", "carried_from") if current.get(k)})
         if moment == "watch":
             i = event["payload"]["inputs"]
-            current_facts = status(ledger, trip_id)["facts"]
+            from .trip_facts import cautious
+            current_facts = cautious(status(ledger, trip_id)["facts"])
             # The observer reads the stored flights as they are, so its baseline must not carry a mark from the trip.
             flight = (ledger.get("action", "pa:trip-facts:" + trip_id) or {}).get("fields", {}).get("segments", [])
             planned_ids = _planned(i)
@@ -687,10 +694,10 @@ def plan(ledger, trip_id, departure_at=None, arrival_at=None, arrival_timezone=N
          commitments=None, airport_lead_minutes=None, at=None, check_in_lead_minutes=None,
          hb2_quiet_hours=None, hb2_timezone=None, arm=None, check_in_window_hours=None,
          night_alerts=None, weather=None, _arm_epoch=None, weather_included_minutes=None, airport_transfer_minutes=None):
-    from .trip_facts import facts
+    from .trip_facts import cautious, facts
     prior = _plan_row(ledger, trip_id)
     previous = json.loads(prior["payload_json"]) if prior else {}
-    saved, flight = previous.get("inputs", {}), facts(ledger, trip_id)
+    saved, flight = previous.get("inputs", {}), cautious(facts(ledger, trip_id))
     restored = departure_at is None and arrival_at is None
     defaults = saved if restored else {}
     facts_mode = restored and bool(flight)

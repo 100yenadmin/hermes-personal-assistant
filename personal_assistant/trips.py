@@ -212,10 +212,14 @@ def _trip_days(row):
 
 def _unsettled(ledger, trip_id):
     from .trip_facts import facts, open_report
-    zoned = lambda at, flight: dt.datetime.fromisoformat(at).astimezone(ZoneInfo(flight["origin_timezone"])).strftime("%Y-%m-%d %H:%M")
-    found = [f"{flight['carrier']} {flight['number']} saved for {zoned(flight['scheduled_departure'], flight)}, newer report says {zoned(report['scheduled_departure'], flight)}"
-             for flight in facts(ledger, trip_id).get("segments") or [] if (report := open_report(flight))]
-    return f"DEPARTURE NOT SETTLED, name both times: {'; '.join(found[:2])}" if found else ""
+    found = []
+    for flight in facts(ledger, trip_id).get("segments") or []:
+        if report := open_report(flight):
+            zoned = lambda row, key, end: dt.datetime.fromisoformat(row[key]).astimezone(ZoneInfo(flight[end + "_timezone"])).strftime("%Y-%m-%d %H:%M")
+            saved, new = ([zoned(row, "scheduled_departure", "origin"), "landing " + zoned(row, "scheduled_arrival", "destination")] for row in (flight, report))
+            shown = slice(0, 1) if saved[0] != new[0] else slice(0, 2)
+            found.append(f"{flight['carrier']} {flight['number']} saved for {', '.join(saved[shown])}, newer report says {', '.join(new[shown])}")
+    return f"TIMES NOT SETTLED, name both: {'; '.join(found[:2])}" if found else ""
 
 
 def session_note(ledger):

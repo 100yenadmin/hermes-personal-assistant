@@ -73,7 +73,8 @@ def test_the_owner_keeps_the_saved_time_and_the_same_mail_doesnt_ask_again(root)
     record(root, "10:00", "inbox")
     record(root, "12:00", "user")
     assert "reported" not in stored(root) and tw.status(Ledger(root), "porto")["leave_by"]["local_time"] == "09:30"
-    assert "both times" in record(root, "10:00", "inbox")["tell_owner"] and "reported" not in stored(root)
+    again = record(root, "10:00", "inbox")
+    assert "already decided" in again["tell_owner"] and "beside" not in again["tell_owner"] and "reported" not in stored(root)
     record(root, "10:00", "inbox", observed_at=dt.datetime.now(dt.timezone.utc).isoformat())  # A mail that is newer than their word.
     assert stored(root)["reported"]["scheduled_departure"] == at("10:00")
 
@@ -122,7 +123,11 @@ def test_the_old_booking_mail_doesnt_move_a_flight_back(tmp_path):
 
 def test_a_calendar_that_shows_the_old_time_opens_no_question(root):
     record(root, "10:00", "user")
-    assert "tell_owner" in record(root, "12:00", "calendar") and "reported" not in stored(root)
+    ledger = Ledger(root)
+    row = ledger.get("action", "pa:trip-facts:porto")["fields"]["segments"][0]
+    assert "decided" in record(root, "12:00", "calendar")["tell_owner"] and "reported" not in stored(root)
+    ledger.put("action", "pa:trip-facts:porto", {"segments": [{key: value for key, value in row.items() if key != "refuted"}]})  # Moved by a mail, not by the owner.
+    assert "calendar still shows" in record(root, "12:00", "calendar")["tell_owner"] and "reported" not in stored(root)
 
 
 def cancel(root):
@@ -214,3 +219,70 @@ def test_the_day_plans_leave_line_names_both_times(root, shown):
     assert "leave-by 07:30" in line and "saved 12:00, newer report 10:00" in line
     record(root, shown, "user")
     assert all("not settled" not in line for line in lines())
+
+
+def test_only_another_landing_is_named_as_that(root):
+    mail = {**leg("12:00"), "scheduled_arrival": at("13:40")}
+    send = lambda source: dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": source, "segments": [mail]}})
+    send("inbox")
+    note = trips.session_note(Ledger(root))
+    assert "13:00" in note and "13:40" in note
+    record(root, "12:00", "user")
+    send("inbox")
+    assert "NOT SETTLED" not in trips.session_note(Ledger(root))  # They have decided; the same mail doesn't open it again.
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "inbox", "segments": [{**leg("12:00"), "scheduled_arrival": at("13:10")}]}})
+    assert "reported" not in stored(root)  # Ten minutes need no decision.
+
+
+@pytest.mark.parametrize("reported,due", [("15:00", "09:00"), ("10:00", "07:00")])
+def test_the_ringing_reminder_names_both_times(root, reported, due):
+    record(root, reported, "inbox")
+    dispatch(root, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "pending", "fields": {"due_at": at(due)}}})
+    shown = str(dispatch(root, {"operation": "context", "data": {"kind": "action", "action_id": "fly:reminder:1"}}))
+    assert "12:00" in shown and reported in shown and "NOT SETTLED" in shown
+
+
+def test_a_reminder_moved_for_a_time_that_was_wrong_is_moved_back(root):
+    record(root, "10:00", "inbox")
+    dispatch(root, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "pending", "fields": {"due_at": at("07:00")}}})
+    [stale] = record(root, "12:00", "user")["outdated_reminders"]
+    assert "12:00" in stale["problem"] and "Work out the right" in stale["problem"]
+
+
+def test_plan_wakes_and_status_count_from_the_same_time(root):
+    ledger = Ledger(root)
+    assert not tw.status(ledger, "porto")["facts_stale"]
+    record(root, "10:00", "inbox")
+    assert tw.status(ledger, "porto")["facts_stale"]
+    planned = tw.plan(ledger, "porto")
+    leave = {m["key"]: m["at"][11:16] for m in planned["moments"]}["leave_by"]
+    assert leave == planned["leave_by"]["local_time"] == "07:30" and not planned["facts_stale"] and planned["not_settled"]
+    record(root, "12:00", "user")
+    assert tw.status(ledger, "porto")["facts_stale"]
+    assert {m["key"]: m["at"][11:16] for m in tw.plan(ledger, "porto")["moments"]}["leave_by"] == "09:30"
+
+
+@pytest.mark.parametrize("first,second", [("14:00", None), (None, "12:30")])
+def test_a_report_that_would_break_the_connection_is_told(root, first, second):
+    onward = lambda clock: {**leg(clock), "number": "45", "origin": "OPO", "destination": "MAD", "destination_timezone": "Europe/Madrid"}
+    send = lambda row, source: dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": source, "segments": [row]}})
+    send(onward("14:30"), "user")
+    send(leg(first) if first else onward(second), "inbox")
+    answer = dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "disruption", "trip_id": "porto"}})
+    assert any(changed.get("connection_at_risk") for changed in answer["changed_legs"]) and answer["next_step"].startswith("Settle") and answer["not_settled"]
+
+
+def test_a_question_ends_with_the_flight(root):
+    record(root, "10:00", "inbox")
+    row = stored(root)
+    past = lambda text: (dt.datetime.fromisoformat(text) - dt.timedelta(days=22)).isoformat()
+    row = {**row, **{key: past(row[key]) for key in ("scheduled_departure", "scheduled_arrival")}, "reported": {**row["reported"], **{key: past(row["reported"][key]) for key in ("scheduled_departure", "scheduled_arrival")}}}
+    assert tf.undecided(stored(root)) and not tf.undecided(row) and tf.cautious({"digest": "d", "segments": [row]})["digest"] == "d"
+
+
+def test_on_again_without_a_status(root):
+    record(root, "12:00", "inbox", status="cancelled")
+    cancel(root)
+    assert "status scheduled" in record(root, "12:00", "user")["tell_owner"]
+    record(root, "15:00", "user")  # A new time from the owner says enough.
+    assert "CANCELLED" not in trips.session_note(Ledger(root)) and outdated(Ledger(root), reminder(root)).startswith("This flight now leaves at")
