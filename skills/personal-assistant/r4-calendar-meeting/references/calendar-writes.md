@@ -43,12 +43,14 @@ Google through `gog` first, in its own tool call and only after the owner's yes.
 
 - **Private event** (no attendees, nobody notified): run the command without
   `--dry-run`, then read it back.
-- **Anything on an event with guests, or that notifies someone** (an invite, an
+- **A meeting: anything on an event with guests, or that notifies someone** (an invite, an
   update, a cancellation or removal, a decline, a reschedule): call `pa.action_prepare` with
   `enforcement_profile: "exact_action"` and the complete terminal tool
   arguments, including the full `gog` command string. The frozen command may
   name `--send-updates all`; no calendar call carries it until the owner's yes
   and `pa.action_confirm`. Then invoke that exact command once.
+  This is for meetings. When a flight, hotel or other booking moves, leave its
+  event alone if it has guests or is on a shared or work calendar, and say so.
 
 Command shapes (check `gog calendar <command> --help` on the installed build):
 

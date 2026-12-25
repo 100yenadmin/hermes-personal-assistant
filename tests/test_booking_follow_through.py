@@ -760,7 +760,7 @@ def test_a_look_at_the_trip_shows_the_moved_flight_and_its_reminder(tmp_path):
     fly("2099-03-02T03:06:00+00:00", "2099-03-02T07:00:00+00:00")
     [flight] = look()["flights"]
     assert (flight["flight"], flight["scheduled_departure"], flight["status"]) == ("ZZ 143", "2099-03-02T10:06:00+07:00", "scheduled")
-    assert "Moved since the booking: Flight ZZ 143" in look()["flights_note"] and "differ" not in look()["flights_note"]
+    assert "Moved since the booking: "Flight ZZ 143" in look()["flights_note"] and "differ" not in look()["flights_note"]
     # The entry is the newer one here (a rebooking, or a calendar read in again): PA doesn't know that, so it takes no side.
     [event] = ledger.get("trip", "T1")["fields"]["events"]
     ledger.put("trip", "T1", {"events": [{**event, "start": "2099-03-02T06:00:00+07:00"}]})

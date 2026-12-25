@@ -448,7 +448,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
                              f"Use its uid if the owner said that all of them are {mark}, or if it is one flight after all (two airlines' numbers, a gate, a date). For one of them, leave the entry and save that flight's status with "
                              "trip_watch_plan action=record_facts; tell the owner that the entry still shows both")
     if any(_repeats(events[i]) for i in found) and len({events[i].get("uid") for i in found}) == 1:
-        raise ValueError("this entry repeats, and a mark would take every date off; change that date in the calendar it came from")
+        raise ValueError("this entry repeats, and a mark would take every date off. Tell the owner: that date has to be changed in the calendar it came from, and ask before you change it there")
     copies = _copies(events, events[found[0]]) if found else []
     if not found and number and asked:
         from .trip_facts import facts

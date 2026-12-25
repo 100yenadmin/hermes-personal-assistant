@@ -102,7 +102,7 @@ logic and canonical destinations. PA owns deterministic source revisions,
 projection claims, receipts, unknown-outcome fencing, and caller-declared
 freshness state; registering an event or claim never grants destination-write
 authority.
-Keep routine itinerary events on the calendar. Put actionable commitments on native
+Itinerary events belong on the calendar, within the calendar rules below. Put actionable commitments on native
 Hermes Kanban, with the stable ledger action ID in the task. Store the returned
 task ID exactly as `data.fields.kanban_task_id` in `action_upsert`; use
 `data.fields.kanban_board` only when a named board was explicitly selected.

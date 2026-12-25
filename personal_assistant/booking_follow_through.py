@@ -203,6 +203,15 @@ def _other(ledger, identity):
     return isinstance(booked, dict) and booked.get("kind", "flight") != "flight"
 
 
+def _twin(flight, flights, events, identity):
+    """Another stored flight that is on, with this one's number and route, up to two days away: saved twice, or moved far. Not one that has its own booking."""
+    from .trip_facts import _apart as gap, _same_route
+    from .trips import is_stored_flight
+    return next((other for other in flights if other is not flight and other.get("status") != "cancelled" and _same_route(flight, other) and flight["origin"] == other["origin"]
+                 and gap(flight, other, route=False) <= dt.timedelta(hours=48)
+                 and not any(event.get("booking_action_id") not in {None, identity} and is_stored_flight(event, other) for event in events if isinstance(event, dict))), None)
+
+
 def outdated(ledger, reminder):
     """Why a booking reminder may be wrong: its booking is off, or its flight moved after the reminder was last saved. Empty if neither is known."""
     from .trip_facts import facts, open_report, undecided
@@ -213,7 +222,7 @@ def outdated(ledger, reminder):
     booking = ledger.get("action", identity) or {}
     other = _other(ledger, identity)
     off = booking.get("status") == "cancelled" or bool(booking.get("fields", {}).get("replaced_by"))
-    moved, unsettled, time, near = "", "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
+    moved, unsettled, twin, time, near = "", "", "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
     for trip in filter(None, [ledger.get("trip", trip_id)] if trip_id else ledger.list("trip")):
         events = [event for event in trip["fields"].get("events") or [] if isinstance(event, dict) and event.get("booking_action_id") == identity]
         off |= any(map(_cancelled, events))
@@ -223,7 +232,8 @@ def outdated(ledger, reminder):
         for event in events:
             try:
                 start, found = _start(event), []
-                for flight, raw in zip(facts(ledger, trip["trip_id"]).get("segments", []), stored):
+                flights = facts(ledger, trip["trip_id"]).get("segments", [])
+                for flight, raw in zip(flights, stored):
                     leaves, zone = time(flight["scheduled_departure"]), ZoneInfo(flight["origin_timezone"])
                     times = [leaves, *map(time, raw.get("moved_from") or [])]
                     if (apart := _apart(event, flight, raw)) is not None:
@@ -232,9 +242,14 @@ def outdated(ledger, reminder):
                         report = open_report(flight)
                         # Only an earlier departure makes the reminder too late, and only until it has been set anew.
                         early = bool(report) and time(report["scheduled_departure"]) < leaves and time(reminder["updated_at"]) <= time(report.get("since") or report["observed_at"])
-                        found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat(), undecided(flight) if early else ""))
+                        found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat(), undecided(flight) if early else "", flight["segment_id"]))
                 if found:
-                    _, cancelled, late, leaves, early = min(found)
+                    _, cancelled, late, leaves, early, name = min(found)
+                    gone = next(flight for flight in flights if flight["segment_id"] == name)
+                    if cancelled and (other := _twin(gone, flights, trip["fields"].get("events") or [], identity)):
+                        goes = time(other["scheduled_departure"]).astimezone(ZoneInfo(other["origin_timezone"])).isoformat()
+                        twin = f"{leaves} is saved as cancelled, but {other['carrier']} {other['number']} at {goes} is saved as on"
+                        cancelled = False
                     off |= cancelled
                     unsettled = early or unsettled
                     moved = leaves if late else moved
@@ -242,6 +257,10 @@ def outdated(ledger, reminder):
                 continue  # An odd row proves nothing.
     if off:
         return BOOKING_OFF
+    if twin:
+        return (f"This reminder's flight at {twin}. That may be the same flight, moved or saved twice. Don't cancel the reminder for that: tell the owner both and ask which one they take. If it is the one that is on, "
+                "work out the reminder's time for it and save it as due_at with status pending, with action_upsert, and pass the wakes it returns to pulse. If neither, set the reminder to cancelled. "
+                "If it is ringing now, tell the owner exactly this.")
     if unsettled:
         return (unsettled + " This reminder is older than that report, so it may ring too late: work out its time for the earlier departure, save it as due_at with status pending, with action_upsert, "
                 "pass the wakes to pulse that it returns, and tell the owner. If it is ringing now, tell the owner both departure times with it.")
