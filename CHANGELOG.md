@@ -19,7 +19,9 @@ If an airline's mail and the saved time of a flight differ, PA names both until 
 
 **Hermes (#467).** PA reads where a message came from through Hermes's public name only. The answer is the same on six Hermes versions.
 
-**Tests (repository only; #466, #476).** Two gateway proofs, for a forgotten booking alarm and for the desk in watching mode, are part of the repository. The install check no longer fails when git tidies up in the background.
+**In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8, the guided setup up to the first trip offer, all five flight and weather alert tests, a booking reminder whose alarm had been forgotten, and the desk hooks in watching mode all worked with made-up data.
+
+**Tests (repository only; #466, #476).** The gateway proofs for the forgotten alarm and for the desk are part of the repository. The install check no longer fails when git tidies up in the background.
 
 **Known limits**
 
@@ -31,6 +33,10 @@ If an airline's mail and the saved time of a flight differ, PA names both until 
 - In 1 of 22 test chats the assistant said that no reminder to leave was set, although one was, and offered another.
 - A question that `pa_desk` recorded, or one saved without its trip, isn't named after the owner's decision.
 - Not tried: a real airline mail, a real Telegram chat on this version, and a weaker model on the new texts.
+
+Python files change, so the gateway needs a restart.
+
+**No lab result in this release.** The scorecard in `releases/0.40.0-rc.1/` is CI-only, so every lab cell reads unproven.
 
 ## 0.39.0-rc.1 — 2026-12-26
 
