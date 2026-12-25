@@ -204,6 +204,12 @@ def test_two_flights_with_their_own_bookings_are_two(root):
     complete(ledger, "fly2", item, [{"label": "Leave for the airport", "due_at": at(7, "09:00")}], "porto")
     record(root, "inbox", leg(7))
     assert questions(root) == 0 and outdated_reminders(Ledger(root), "porto") == []
+    record(root, "user", leg(0, "13:00"))  # One of them moves: its booking still shows the old time.
+    assert questions(root) == 0
+    [doubt] = outdated_reminders(Ledger(root), "porto")
+    assert f"now leaves at {at(0, '13:00')}" in doubt["problem"]
+    record(root, "user", leg(0, "13:00", status="cancelled"))
+    assert ["booking" in row["problem"] and "which one" not in row["problem"] for row in outdated_reminders(Ledger(root), "porto")] == [True]
 
 
 def lines(root, clock, *events):

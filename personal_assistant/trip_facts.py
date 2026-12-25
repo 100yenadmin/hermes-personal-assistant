@@ -65,8 +65,8 @@ def _twice(segments, raw, apart, events):
     """Mark two flights that can hardly both be right: one number and route on different days within a week, both ahead, and nothing in between that brings the owner back.
     The airline may have moved the flight by a day or more. Only the owner knows; `apart` holds those they said they take both of.
     Two flights that each have their own booking are two."""
-    from .trips import is_stored_flight
-    booked = {row['segment_id']: {event['booking_action_id'] for event in events if isinstance(event, dict) and event.get('booking_action_id') and is_stored_flight(event, row)} for row in segments}
+    from .trips import was_stored_flight
+    booked = {row['segment_id']: {event['booking_action_id'] for event in events if isinstance(event, dict) and event.get('booking_action_id') and was_stored_flight(event, row, stored)} for row, stored in zip(segments, raw)}
     leaves = lambda row: _time(row['scheduled_departure'])
     ahead = sorted((row for row in segments if row.get('status') not in {'cancelled', 'departed', 'landed'} and leaves(row) > dt.datetime.now(dt.timezone.utc)), key=leaves)
     pairs = {}
