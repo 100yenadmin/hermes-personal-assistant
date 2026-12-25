@@ -30,6 +30,7 @@ If an airline's mail gives another time for a flight than the one saved as the o
 - A flight moved by exactly a day, or by 18 hours or more to another day, is still saved as a second flight. PA doesn't ask about it, and the old time to leave stays until the old flight is recorded as cancelled. Then, if the two are at most two days apart, PA asks which one the owner takes before it touches the reminder. If they are further apart, the old reminder goes off with the old flight, so ask for a new one.
 - If a flight was saved from a mail and the owner said that it is cancelled, a mail with a new time still puts it on again without a word, while the trip's entry stays cancelled (#472).
 - A reminder that was cancelled with its flight before this update is only asked about when the flight is on again. In 1 of 3 test chats with a flight on again at its old time, the assistant set the alarm only in the next chat.
+- If the saved departure has passed and the owner still hasn't answered, PA goes on counting from it when the reported one is later. It names both times, but works out no new time to leave until the owner decides.
 - A departure reported less than 45 minutes earlier doesn't move the alarms of an existing trip plan, as with moves that PA accepts. The time to leave does count it.
 - In 1 of 22 test chats the assistant said that no reminder to leave was set, although one was, and offered another.
 - A question recorded on the desk, or saved without its trip, isn't named after the owner's decision, so PA may ask it again.
