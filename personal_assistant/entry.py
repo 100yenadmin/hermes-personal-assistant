@@ -406,7 +406,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             if existing["status"] != "cancelled":  # A reminder of a cancelled booking comes back only when asked for.
                 data.setdefault("status", "pending")
             return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake)
-        if booked and existing["status"] == "cancelled" and data.get("status") == "pending":
+        if booked and existing["fields"].get("due_at") and existing["status"] == "cancelled" and data.get("status") == "pending":
             wake = reminder_wake(identity, existing["fields"]["due_at"])
             return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake, back=True)
         return _call_with_supported_data(ledger.put, "action", identity, fields, data=data)

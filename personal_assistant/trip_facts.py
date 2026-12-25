@@ -211,7 +211,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         result.update(not_applied=not_applied, tell_owner=' '.join(text for reason, text in (
             ('stronger_source', 'The saved flight keeps its scheduled time and stays cancelled if it was, because it came from a stronger source than this report. Tell the owner '
                                 'both times and the reported status. If the owner says that the report is right, record it again with source user.'),
-            ('still_cancelled', 'This flight is saved as cancelled, and the report may only be the old booking read again, so it stays cancelled. Tell the owner. If they say '
+            ('still_cancelled', 'This flight is saved as cancelled, and the report may only be the old booking read again, so it changes nothing. Unless the owner has said since that the flight is on, tell them. If they say '
                                 'that it is on again, record it with source user, and if its entry in the trip is cancelled too, mark that confirmed.'),
             ('old_time', 'This cancellation names the time before the flight was moved, so the flight stays on at kept_departure. Tell the owner what was reported. '
                          'If it is cancelled altogether, record that with its current time.')) if reason in reasons))

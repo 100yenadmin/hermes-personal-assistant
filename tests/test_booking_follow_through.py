@@ -821,6 +821,11 @@ def test_reminders_are_known_by_what_they_say_not_by_their_place(tmp_path):
         told = record(*again)
         assert state()["Check in"] == "cancelled" and "still off: Check in" in told["next_step"] and state()["Leave"] == "pending"
     assert len(record({**check, "due_at": "2099-03-02T09:00:00+07:00"}, leave)["wakes"]) == 2
+    # All three places taken: a new one can get the place of the one left out, so only the time tells their wakes apart.
+    record(pack, {**check, "due_at": "2099-03-02T09:00:00+07:00"}, leave)
+    swapped = record(pack, {"label": "Taxi", "due_at": "2099-03-02T09:30:00+07:00"}, leave)
+    [gone] = swapped["dropped_reminders"]
+    assert gone["title"] == "Check in" and gone["action_id"] in swapped["reminders"] and "names that due_at" in swapped["next_step"]
 
 
 def test_a_reminder_put_on_again_hands_out_its_alarm_and_an_owners_no_outlives_a_readback(tmp_path):
@@ -833,6 +838,8 @@ def test_a_reminder_put_on_again_hands_out_its_alarm_and_an_owners_no_outlives_a
     on = put("pending")
     assert on["wakes"][0]["trigger"]["at"] == reminder["due_at"] and "pulse list" in on["next_step"]
     assert "wakes" not in put("pending")
+    ledger.put("action", "b1:reminder:9", {"reminder_kind": "booking", "title": "No time"}, action_type="commitment", status="cancelled")
+    assert call("action_upsert", action_id="b1:reminder:9", action_type="commitment", status="pending", fields={})["status"] == "pending"
     complete(ledger, "b1", item, [], "T1")
     put("cancelled")  # Told that it was left out, the owner says: yes, off.
     again = complete(ledger, "b1", item, [reminder], "T1")

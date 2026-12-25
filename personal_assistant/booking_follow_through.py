@@ -399,7 +399,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         result["next_step"] = (f"Cancelled earlier, so still off: {'; '.join(left_off)}. Tell the owner, and set one again only if they want it: status pending with action_upsert, then pass its wakes to pulse. " + result["next_step"]).strip()
     if dropped:
         result["dropped_reminders"] = dropped
-        result["next_step"] = ("This readback left out dropped_reminders, so they are cancelled now: cancel each one's wake if pulse list shows one, and tell the owner. "
+        result["next_step"] = ("This readback left out dropped_reminders, so they are cancelled now: tell the owner, and cancel each one's wake if pulse list shows one whose note names that due_at. A wake with another time belongs to a reminder that is on. "
                                "If that wasn't meant, record the readback again with them. " + result["next_step"]).strip()
     if wakes:
         result["next_step"] = ("Nothing reminds the owner yet: " + ARM + " " + result["next_step"]).strip()
