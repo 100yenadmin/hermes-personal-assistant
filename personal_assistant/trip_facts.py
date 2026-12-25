@@ -102,11 +102,19 @@ def _names_old_time(segment, seg):
     return _same_route(segment, seg) and _apart(segment, seg, route=False) >= NEAR and any(abs(_time(old) - at) < NEAR for old in segment.get('moved_from', []))
 
 
+def _questions(ledger, trip_id):
+    """Questions to the owner about this trip that the assistant filed itself and that are still open."""
+    from .context import _cancelled, _confirmed
+    rows = [(row, row.get('fields') or {}) for row in ledger.list('action') if row.get('action_type') == 'commitment' and row.get('trip_id') == trip_id and row.get('status') not in ('cancelled', 'dismissed')]
+    return [{'action_id': row['action_id'], 'title': str(row.get('title') or fields.get('title') or '')[:120]} for row, fields in rows
+            if fields.get('loop_kind') == 'ask_owner' and not _confirmed(fields) and not _cancelled(fields)][-5:]
+
+
 def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expected_digest=None, owner_said=True):
     if source not in SOURCES or not isinstance(segments, list) or not 1 <= len(segments) <= 8:
         raise ValueError('invalid flight source or segments (1-8 required)')
     stamp, incoming, dated, word, unsaid = _time(observed_at or now()).isoformat(), [], set(), [], []
-    was, heard = {}, {}  # The departure of each flight before this call; and when the owner said that it is on, if that was followed.
+    was, heard, decided = {}, {}, set()  # The departure of each flight before this call; when the owner said that it is on, if that was followed; flights whose open report the owner settled.
     for raw in segments:
         if not isinstance(raw, dict) or set(raw) - set(SEG_SCHEMA['properties']) - {'reported'} or any(k not in raw for k in SCHEDULE):
             raise ValueError('invalid segment fields')
@@ -245,6 +253,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                         rest = [{k: v for k, v in row.items() if k != 'also'} for row in (asked, *asked.get('also', [])) if both(row) != both(seg)]
                         merged.update({'reported': {**rest[0], **({'also': rest[1:]} if rest[1:] else {})}} if rest else {})
                     if word_given:
+                        decided.update([seg['segment_id']] if asked else [])
                         over = [*merged.get('refuted', []), *(both(row) for row in ((asked, *asked.get('also', [])) if asked else ())), both(old)]
                         merged['refuted'] = [times for times in dict.fromkeys(over) if times != both(seg)][-5:]
                     if asked and any(_time(row['scheduled_departure']) < _time(old['scheduled_departure']) for row in (asked, *asked.get('also', []))):
@@ -277,6 +286,9 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
               'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': facts(ledger, trip_id)['segments']}
     if touched:
         result['calendar'] = CALENDAR
+    if decided and (questions := _questions(ledger, trip_id)):
+        result.update(open_questions=questions, next_step="The owner has just decided this flight's time. Close each of open_questions that this answers, so that nobody asks them again: "
+                      'action_upsert with its action_id and fields.confirmation {by, at, evidence}, or pa_desk for a desk row. Leave the others open.')
     if on_again:
         result.update(on_again)
     for seg in unsaid:

@@ -610,3 +610,15 @@ def test_the_arrival_wake_names_the_meeting_that_may_be_out_of_reach(root):
     planned = tw.plan(Ledger(root), "porto", airport_lead_minutes=120, commitments=[{"title": "Meeting", "at": at("14:40")}, {"title": "Dinner", "at": at("19:00")}], hb2_timezone="UTC")
     [wake] = [pulse for pulse in planned["wakes"] if "arrival plan" in pulse["title"]] if planned.get("wakes") else [tw._arrival_pulse({"inputs": planned["inputs"], "moments": planned["moments"], "late_arrival": False})]
     assert '"Meeting"' in wake["note"] and "slack -20 minutes" in wake["note"] and "Dinner" not in wake["note"]
+
+
+@pytest.mark.parametrize("decision", ["12:00", "10:00"])
+def test_the_owners_decision_names_the_questions_that_the_assistant_filed(root, decision):
+    ask = lambda name, **extra: dispatch(root, {"operation": "action_upsert", "data": {"action_id": name, "action_type": "commitment", "status": "pending", "trip_id": "porto", "fields": {
+        "title": "Confirm ZZ 143: 10:00 or 12:00", "loop_kind": "ask_owner", "counterparty": "owner", "next_actor": "owner", "opened_at": AGO(1), "next_step": "Save the time", **extra}}})
+    ask("porto:zz143-time-check"), ask("porto:answered", confirmation={"by": "owner", "at": AGO(0), "evidence": "chat"}), ask("porto:promise", loop_kind="our_promise")
+    assert "open_questions" not in record(root, "10:00", "inbox")
+    answer = record(root, decision, "user")
+    assert [row["action_id"] for row in answer["open_questions"]] == ["porto:zz143-time-check"] and "fields.confirmation" in answer["next_step"]
+    ask("porto:zz143-time-check", confirmation={"by": "owner", "at": AGO(0), "evidence": "chat"})
+    assert "open_questions" not in record(root, decision, "user")
