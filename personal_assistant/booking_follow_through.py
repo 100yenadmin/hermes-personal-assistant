@@ -180,6 +180,62 @@ def reminder_wake(reminder_id, due_at):
         "trigger": {"kind": "at", "at": due_at}, "owner_asked": True}
 
 
+def outdated(ledger, reminder):
+    """Why a booking reminder may be wrong: its booking is off, or its flight moved after the reminder was last saved. Empty if neither is known."""
+    from .trip_facts import facts
+    from .trips import _cancelled, _codes, _start, is_flight, names_flight
+    identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))
+    if not identity:
+        return ""
+    booking = ledger.get("action", identity) or {}
+    booked = booking.get("fields", {}).get("booked_item")
+    other = isinstance(booked, dict) and booked.get("kind", "flight") != "flight"  # "Car for ZZ 143" isn't the flight.
+    off = booking.get("status") == "cancelled" or bool(booking.get("fields", {}).get("replaced_by"))
+    moved, time, near = "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
+    for trip in filter(None, [ledger.get("trip", trip_id)] if trip_id else ledger.list("trip")):
+        events = [event for event in trip["fields"].get("events") or [] if isinstance(event, dict) and event.get("booking_action_id") == identity]
+        off |= any(map(_cancelled, events))
+        if not events or other:
+            continue
+        stored = (ledger.get("action", "pa:trip-facts:" + trip["trip_id"]) or {}).get("fields", {}).get("segments") or []
+        for event in events:
+            try:
+                start, found = _start(event), []
+                for flight, raw in zip(facts(ledger, trip["trip_id"]).get("segments", []), stored):
+                    leaves, zone = time(flight["scheduled_departure"]), ZoneInfo(flight["origin_timezone"])
+                    times = [leaves, *map(time, raw.get("moved_from") or [])]
+                    apart = min(abs(at - start) for at in times)
+                    # A number names the flight on its day; without one, only the time does. Another day's flight with this number is another flight.
+                    if apart <= near and (names_flight(event, flight) or is_flight(event) and not _codes(event)) or (
+                            names_flight(event, flight) and leaves.astimezone(zone).date() == start.astimezone(zone).date()):
+                        since = raw.get("timed_at") or raw.get("observed_at") or ""
+                        late = any(abs(at - leaves) > near for at in (*times, *([] if event.get("all_day") else [start]))) and bool(since) and time(reminder["updated_at"]) <= time(since)
+                        found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat()))
+                if found:
+                    _, cancelled, late, leaves = min(found)
+                    off |= cancelled
+                    moved = leaves if late else moved
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue  # An odd row proves nothing.
+    if off:
+        return ("The booking for this reminder is off, so set no alarm. Set the reminder to cancelled with action_upsert, and cancel its wake if pulse list "
+                "shows one. If it is ringing now, tell the owner nothing but that. If the owner says that the booking is still on, correct that first.")
+    if moved:
+        return (f"This flight now leaves at {moved}, and the reminder is older than that news, so its time may be wrong: set no alarm for it yet. Work out the right "
+                "time, save it as due_at with action_upsert (the same one if it still fits), pass the wakes to pulse that it returns, or that this action shows when you read it again, and tell the owner. "
+                "If it is ringing now, tell the owner the new departure time with it.")
+    return ""
+
+
+def outdated_reminders(ledger, trip_id):
+    """The open booking reminders of a trip that its latest flight news makes doubtful."""
+    booked = {str(event.get("booking_action_id")) for event in ((ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []) if isinstance(event, dict)} - {"None"}
+    return [{"action_id": row["action_id"], "title": row["fields"].get("title"), "due_at": row["fields"].get("due_at"), "problem": problem}
+            for row in (ledger.list("action") if booked else ())
+            if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking" and str(row["fields"].get("booking_action_id")) in booked
+            and (problem := outdated(ledger, row))]
+
+
 def moves_reminder(existing, fields):
     """Whether this write gives a booking reminder a new time."""
     old = (existing or {}).get("fields", {})
@@ -290,11 +346,11 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         "loop_id": loop_id, "expense_id": expense_id,
         "replaced": replaces, "cancelled_reminders": cancelled_reminders,
         "next_step": (
-            "If this booking, or the old one it replaces, is on their calendar and theirs alone to change, add nothing here. Otherwise, if the owner said yes to a calendar entry, or this is "
+            "If this booking, or the old one it replaces, is on their calendar and theirs alone to change, add nothing here. Otherwise, if the owner said yes to this calendar entry, or this is "
             "a flight or hotel time of a trip and one of calendar_ids is their own private calendar, create one private event there with only title, times and place (no booking "
             "reference, attendees or notifications), read it back, then record it with action_upsert. Otherwise say that it is not on their calendar yet and offer to add it."
             if allowed else
-            "No calendar is set for writing here. If the owner said yes to a calendar entry and you have a calendar tool, put one private event on "
+            "No calendar is set for writing here. If the owner said yes to this calendar entry and you have a calendar tool, put one private event on "
             "their own calendar, never a shared or work one, with no attendees and no notifications, and read it back; if this booking is already there, add nothing and ask before you change that event, unless they already said yes to that change. "
             "Otherwise say that it is not on their calendar yet and offer to add it, or the calendar file if you have no such tool. If they want the file, send it with a "
             "line MEDIA:<ics_path>; only where files can't be sent, such as a terminal, give the path instead. It holds the booking reference: "
@@ -305,6 +361,8 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         result["next_step"] = ""
     if replaces is not None:
         result["next_step"] = (OLD_EVENT + " " + result["next_step"]).strip()
+        if (item or {}).get("kind") == "flight" and trip_id and (ledger.get("action", "pa:trip-facts:" + trip_id) or {}).get("fields", {}).get("segments"):
+            result["next_step"] += " This trip has stored flights, which still show the old one: save the new flight, and the old one's status if it changed, with trip_watch_plan action=record_facts."
     if wakes:
         result["next_step"] = ("Nothing reminds the owner yet: " + ARM + " " + result["next_step"]).strip()
     if tracked:

@@ -86,5 +86,5 @@ The synthetic cases under `tests/test_booking_email_proof*` validate this docume
 
 For hotels near meetings, search calendar events inside the trip date window, prefer physical locations, choose the earliest high-priority physical meeting, and ask if locations conflict.
 
-Safe writes are minimal private events. Ask before adding booking references, confirmation ids, seat numbers, manage links, refund notes, room details, attendees, shared/work calendar visibility, or notifications to other people.
+Adding a minimal private event is a safe write. Changing or removing an event needs the owner's yes to exactly that. Ask before adding booking references, confirmation ids, seat numbers, manage links, refund notes, room details, attendees, shared/work calendar visibility, or notifications to other people.
 

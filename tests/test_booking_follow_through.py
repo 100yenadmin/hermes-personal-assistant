@@ -635,3 +635,148 @@ def test_a_booking_that_is_off_hands_out_no_alarm(tmp_path, booking, status, han
                action_type="commitment", status="pending")
     row = dispatch(tmp_path, {"operation": "context", "data": {"kind": "action", "action_id": "b1:reminder:1"}})["action"]
     assert len(row.get("wakes", [])) == handed and "pulse list" in row["alarm"]
+
+
+FLIGHT_AT = "2099-03-02T14:06:00+07:00"
+
+
+def flight_trip(tmp_path, title="Flight ZZ 143 AAA-BBB", kind="flight"):
+    """A booked flight with a "leave" reminder, and the same flight in the trip's stored facts."""
+    from personal_assistant.booking_follow_through import complete
+    ledger = Ledger(tmp_path)
+    ledger.put("trip", "T1", {"events": [], "timezone": "Asia/Bangkok"}, title="Trip", status="active")
+    ledger.put("action", "b1", {"title": title, "verified_at": "2099-01-01T00:00:00+00:00"}, action_type="commitment", status="verified", trip_id="T1")
+    complete(ledger, "b1", {"kind": kind, "title": title, "start": FLIGHT_AT, "timezone": "Asia/Bangkok", "location": "AAA"},
+             [{"label": "Leave for the airport", "due_at": "2099-03-02T11:06:00+07:00"}], "T1")
+    call = lambda operation, **data: dispatch(tmp_path, {"operation": operation, "data": data})
+    fly = lambda leaves=FLIGHT_AT, arrives="2099-03-02T18:00:00+07:00", **more: call(
+        "trip_watch_plan", action="record_facts", trip_id="T1", source="user", segments=[{
+            "segment_id": "s1", "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": leaves,
+            "scheduled_arrival": arrives, "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok", **more}])
+    look = lambda: call("context", kind="action", action_id="b1:reminder:1")["action"]
+    return ledger, call, fly, look
+
+
+@pytest.mark.parametrize("title", ["Flight ZZ 143 AAA-BBB", "Flight to Bangkok"])
+@pytest.mark.parametrize("leaves,arrives", [("2099-03-02T10:06:00+07:00", "2099-03-02T14:00:00+07:00"), ("2099-03-02T20:06:00+07:00", "2099-03-02T23:59:00+07:00")])
+def test_a_moved_flight_hands_out_no_alarm_for_its_old_time(tmp_path, title, leaves, arrives):
+    """PA would have set "leave at 11:06" for a flight that by then had left at 10:06, and called it a reminder."""
+    _, call, fly, look = flight_trip(tmp_path, title)
+    assert "outdated_reminders" not in fly() and len(look()["wakes"]) == 1
+    assert [item["action_id"] for item in fly(leaves, arrives)["outdated_reminders"]] == ["b1:reminder:1"]
+    row = look()
+    assert "wakes" not in row and "set no alarm" in row["alarm"] and "may be wrong" in row["alarm"]
+    assert leaves in row["alarm"], "in the zone of the airport"
+    listed = [*call("next_action")["candidates"], *call("context", kind="action")["items"]]
+    assert [item["alarm"] == row["alarm"] for item in listed if item["action_id"] == "b1:reminder:1"] == [True, True]
+    # Moved, or saved again with the same time because it still fits: then the alarm can be set.
+    for due in ("2099-03-02T07:06:00+07:00", "2099-03-02T07:06:00+07:00"):
+        call("action_upsert", action_id="b1:reminder:1", fields={"due_at": due})
+        assert [wake["trigger"]["at"] for wake in look()["wakes"]] == [due]
+        # Later news that leaves the departure as it is doesn't make the corrected reminder old again.
+        assert "outdated_reminders" not in fly(leaves, arrives, status="delayed") and len(look()["wakes"]) == 1
+    # Moved back to the first time: the reminder now has the time of the move.
+    assert "outdated_reminders" in fly() and "wakes" not in look()
+
+
+@pytest.mark.parametrize("how", ["facts", "entry"])
+def test_a_cancelled_flight_hands_out_no_alarm(tmp_path, how):
+    _, call, fly, look = flight_trip(tmp_path)
+    fly()
+    if how == "facts":
+        assert "is off" in fly(status="cancelled")["outdated_reminders"][0]["problem"]
+    else:
+        call("trip_watch_plan", action="mark_entry", trip_id="T1", entry="ZZ 143", mark="cancelled", quote="it's cancelled")
+    assert "wakes" not in look() and "is off" in look()["alarm"]
+
+
+@pytest.mark.parametrize("title", ["Flight ZZ 143 AAA-BBB", "Flight to Bangkok", "ZZ 143 AAA-BBB, then ZZ 45 BBB-CCC"])
+def test_another_flight_keeps_its_alarm(tmp_path, title):
+    """The same number a day later is cancelled, the onward flight moves, and a change of a few minutes is no move."""
+    _, _, fly, look = flight_trip(tmp_path, title)
+    fly()
+    fly("2099-03-02T14:16:00+07:00")
+    fly("2099-03-03T14:06:00+07:00", "2099-03-03T18:00:00+07:00", segment_id="s3", status="cancelled")
+    assert len(look()["wakes"]) == 1
+    for leaves in ("2099-03-02T19:00:00+07:00", "2099-03-02T21:00:00+07:00"):
+        fly(leaves, "2099-03-02T23:00:00+07:00", segment_id="s4", number="45", origin="BBB", destination="CCC")
+    fly("2099-03-02T14:16:00+07:00")
+    fly("2099-03-09T14:06:00+07:00", "2099-03-09T18:00:00+07:00", segment_id="s2", origin="BBB", destination="AAA", status="cancelled")
+    assert len(look()["wakes"]) == 1
+
+
+@pytest.mark.parametrize("kind,title", [
+    ("transfer", "Car to the airport for ZZ 143"), ("restaurant", "Dinner after ZZ 143"), (None, "Taxi for ZZ 143"), (None, "Hotel Papillon")])
+def test_what_is_booked_around_a_flight_keeps_its_alarm(tmp_path, kind, title):
+    """The car is still booked when its flight is off; whether the owner needs it is their decision."""
+    ledger, _, fly, look = flight_trip(tmp_path, title)
+    if kind:
+        ledger.put("action", "b1", {"booked_item": {"kind": kind, "title": title}})
+    fly()
+    fly(status="cancelled")
+    assert len(look()["wakes"]) == 1
+
+
+def test_a_cancelled_entry_and_an_odd_row_need_no_stored_flight(tmp_path):
+    ledger, call, _, look = flight_trip(tmp_path)
+    [event] = ledger.get("trip", "T1")["fields"]["events"]
+    for odd in ({"segment_id": "odd", "carrier": "ZZ", "number": "143"}, "odd"):
+        ledger.put("action", "pa:trip-facts:T1", {"segments": [odd]}, action_type="trip_facts", status="active")
+        assert len(look()["wakes"]) == 1 and call("context", kind="trip", trip_id="T1")["count"] == 1
+    ledger.put("trip", "T1", {"events": [{**event, "status": "CANCELLED"}]})
+    assert "is off" in look()["alarm"]
+
+
+@pytest.mark.parametrize("source,status", [("inbox", "cancelled"), ("user", "scheduled")])
+def test_the_booking_mail_read_again_does_not_bring_a_cancelled_flight_back(tmp_path, source, status):
+    _, call, fly, look = flight_trip(tmp_path)
+    fly()
+    assert "name that event and ask" in fly(status="cancelled")["calendar"]
+    again = call("trip_watch_plan", action="record_facts", trip_id="T1", source=source, segments=[{
+        "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": FLIGHT_AT, "scheduled_arrival": "2099-03-02T18:00:00+07:00",
+        "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}])
+    assert again["segments"][0]["status"] == status and ("If the owner says" in again.get("tell_owner", "")) == (source == "inbox")
+    assert ("wakes" in look()) == (source == "user") and ("calendar" in again) == (source == "user")
+
+
+def test_a_ringing_alarm_reads_that_its_flight_is_off(tmp_path):
+    """The wake reads the row before it speaks, also when its time has come."""
+    ledger, _, fly, look = flight_trip(tmp_path)
+    fly(status="cancelled")
+    ledger.put("action", "b1:reminder:1", {"due_at": "2020-01-01T10:00:00+00:00"})
+    assert "is off" in look()["alarm"]
+
+
+def test_a_look_at_the_trip_shows_the_moved_flight_and_its_reminder(tmp_path):
+    """PA told the owner the old departure and a reminder an hour after the new one: it had only read the trip's entry."""
+    ledger, call, fly, _ = flight_trip(tmp_path)
+    look = lambda: call("context", kind="trip", trip_id="T1")
+    assert "flights" not in look()
+    fly()
+    fly("2099-03-02T03:06:00+00:00", "2099-03-02T07:00:00+00:00")
+    [flight] = look()["flights"]
+    assert (flight["flight"], flight["scheduled_departure"], flight["status"]) == ("ZZ 143", "2099-03-02T10:06:00+07:00", "scheduled")
+    assert "Moved since the booking: Flight ZZ 143" in look()["flights_note"] and "differ" not in look()["flights_note"]
+    # The entry is the newer one here (a rebooking, or a calendar read in again): PA doesn't know that, so it takes no side.
+    [event] = ledger.get("trip", "T1")["fields"]["events"]
+    ledger.put("trip", "T1", {"events": [{**event, "start": "2099-03-02T06:00:00+07:00"}]})
+    assert "Times differ: Flight ZZ 143" in look()["flights_note"] and "Moved" not in look()["flights_note"] and "change no reminder" in look()["flights_note"]
+    ledger.put("trip", "T1", {"events": [event]})
+    ledger.put("trip", "T2", {"events": []}, title="Other", status="active")
+    named = lambda trip: [item["action_id"] for item in call("next_action", trip_id=trip)["candidates"]]
+    assert named("T1") == ["b1:reminder:1"] and named("T2") == []
+
+
+def test_a_reminder_corrected_under_an_older_version_stays_right_when_a_mail_repeats_the_flight(tmp_path):
+    ledger, call, fly, look = flight_trip(tmp_path)
+    fly()
+    fly("2099-03-02T10:06:00+07:00", "2099-03-02T14:00:00+07:00")
+    call("action_upsert", action_id="b1:reminder:1", action_type="commitment", status="pending", fields={"due_at": "2099-03-02T07:06:00+07:00"})
+    facts = ledger.get("action", "pa:trip-facts:T1")["fields"]
+    [flight] = facts["segments"]
+    flight.pop("timed_at")  # As 0.38 saved it.
+    ledger.put("action", "pa:trip-facts:T1", {"segments": [flight]})
+    call("trip_watch_plan", action="record_facts", trip_id="T1", source="inbox", segments=[{
+        "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": "2099-03-02T10:06:00+07:00",
+        "scheduled_arrival": "2099-03-02T14:00:00+07:00", "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}])
+    assert len(look()["wakes"]) == 1
