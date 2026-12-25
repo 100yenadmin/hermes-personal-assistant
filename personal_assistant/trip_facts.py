@@ -278,7 +278,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             ('earlier_time', 'This mail names the time before the flight was moved: the old booking read again, or the airline has moved it back. The saved time stays for now, with the reported one '
                              'beside it. Tell the owner both times, check the airline if you can, and record the right time with source user once they have decided.'),
             ('still_cancelled', 'This flight is saved as cancelled, and the report may only be the old booking read again, so it stays cancelled. Tell the owner. If they say '
-                                'that it is on again, record it with source user, and if its entry in the trip is cancelled too, mark that confirmed.'),
+                                'that it is on again, record it with source user and status scheduled; that puts its entry in the trip on again too.'),
             ('old_time', 'This cancellation names the time before the flight was moved, so the flight stays on at kept_departure. Tell the owner what was reported. '
                          'If it is cancelled altogether, record that with its current time.')) if reason in reasons)])))
     now_seen = {row['segment_id']: row for row in result['segments']}
