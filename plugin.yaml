@@ -44,7 +44,7 @@ config_schema:
   send_button:
     type: bool
     default: false
-    description: Ask with Hermes's approval card before a gog command reaches other people (mail, invitations, shares). Skipped while Hermes's approvals are off.
+    description: Ask with Hermes's approval card before a gog command reaches other people (mail, invitations, shares). Hermes skips the card when approvals are off or in yolo mode, and where scheduled, unattended or subagent runs are set to approve by themselves.
   setup_offer:
     type: bool
     default: true
