@@ -3,9 +3,11 @@ from pathlib import Path
 import json
 import logging
 import threading
+import time
 
 
 logger = logging.getLogger(__name__)
+LEDGER_RETRY_SECONDS = 300  # A locked ledger costs ten seconds per try, so host tools don't each try again.
 
 
 def _input_error(operation, allowed_operations, exc):
@@ -41,7 +43,8 @@ def register(ctx):
         NativeActionAuthorizationStore,
         NativeGateway,
     )
-    from .personal_assistant.state import Ledger
+    from .personal_assistant.scope_record import ScopeRecord
+    from .personal_assistant.state import Ledger, ledger_path
     from .personal_assistant.conversation_delivery import register_if_enabled
     from .personal_assistant.modes import cos_enabled
     from .personal_assistant.schema_compat import HAS_JSONSCHEMA
@@ -59,12 +62,18 @@ def register(ctx):
     policy = GatewayPolicy.load(policy_path)
     gateway_lock = threading.RLock()
     gateway = None
+    record = ScopeRecord(ledger_path(root))
+    ledger_failed_at = None
 
     def runtime_gateway():
-        nonlocal gateway
+        nonlocal gateway, ledger_failed_at
         with gateway_lock:
             if gateway is None:
-                store = NativeActionAuthorizationStore(Ledger(root), root.name)
+                try:
+                    store = NativeActionAuthorizationStore(Ledger(root), root.name)
+                except Exception:
+                    ledger_failed_at = time.monotonic()
+                    raise
                 gateway = NativeGateway(store, policy)
             return gateway
 
@@ -117,12 +126,21 @@ def register(ctx):
         # the ledger is touched and stay usable when durable state is broken.
         if NativeGateway.is_diagnostic_call(policy, tool_name, args):
             return None
+        def ungoverned():
+            return NativeGateway.passes_without_state(policy, record, tool_name, args, kwargs.get("session_id"), kwargs.get("task_id"))
+
+        if gateway is None and ledger_failed_at is not None and time.monotonic() - ledger_failed_at < LEDGER_RETRY_SECONDS and ungoverned():
+            return None
         try:
             active_gateway = runtime_gateway()
         except Exception as exc:
-            # Construction failures are not cached; a later call retries and
-            # self-heals once storage is readable again.
-            return NativeGateway.state_unavailable_block(tool_name, exc)
+            # A call that would be blocked always tries again, so PA heals itself
+            # once storage is readable; the host's other tools try now and then.
+            if ungoverned():
+                logger.warning("PA's ledger can't be opened (%s); PA's own and governed calls stay blocked, other tools pass",
+                               NativeGateway.state_failure_kind(exc))
+                return None
+            return NativeGateway.state_unavailable_block(tool_name, exc, scopes_known=record.read() is not None)
         try:
             return active_gateway.evaluate({
                 "hook_event_name": "pre_tool_call",
