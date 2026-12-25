@@ -251,6 +251,6 @@ def cautious(data, at=None):
         latest = max([lands, *(row.get('estimated_arrival') or row['scheduled_arrival'] for row in open_ones)], key=_time)
         if latest != lands:
             early.append(latest)
-            segment = {**segment, 'not_settled': asked, 'estimated_arrival': latest}
+            segment = {**segment, 'not_settled': asked, 'saved_arrival': lands, 'estimated_arrival': latest}
         segments.append(segment)
     return {**data, 'segments': segments, 'digest': '+'.join([data['digest'], *early])} if early else data

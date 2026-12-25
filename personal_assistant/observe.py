@@ -112,8 +112,6 @@ def flight_changes(watch, facts, state, settings, now, is_quiet):
         for key, scheduled, estimated, threshold, zone in (
             ("out", "scheduled_departure", "estimated_departure", float(settings.get("delay_minutes", 20)), "origin_timezone"),
             ("in", "scheduled_arrival", "estimated_arrival", 30, "destination_timezone")):
-            if key == "in" and segment.get("not_settled"):
-                continue  # A question, told with the departure.
             if key == "out":
                 opened = notified.setdefault("open", {})
                 if segment.get("saved_departure") and sid not in notified[key]:  # The question is older than this watch's first look.
@@ -121,7 +119,7 @@ def flight_changes(watch, facts, state, settings, now, is_quiet):
                 elif not segment.get("saved_departure") and (opened.get(sid) or {}).get("report") == segment[scheduled]:
                     opened[sid] = None  # The reported time is the flight's own now.
             baseline = notified[key].setdefault(sid, segment[scheduled])
-            current = segment.get(estimated) or segment[scheduled]
+            current = key == "in" and segment.get("saved_arrival") or segment.get(estimated) or segment[scheduled]  # A reported landing is a question, told with the departure.
             delta = abs((instant(current) - instant(baseline)).total_seconds()) / 60
             delay = (instant(current) - instant(segment[scheduled])).total_seconds() / 60
             urgent = delay >= 60 and abs((instant(segment["scheduled_departure"]) - now).total_seconds()) <= 12 * 3600

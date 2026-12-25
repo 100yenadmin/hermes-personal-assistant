@@ -538,12 +538,13 @@ def _plan_outdated(ledger, trip_id):
 def _open_departure(first):
     """What the day plan says beside the time to leave."""
     from .trip_facts import reports, undecided
-    if first.get("saved_departure"):
-        return {"not_settled": undecided(first), "reported_departure_at": first["scheduled_departure"]}
     open_ones = reports(first)
+    off = {"reported_cancelled": True} if any(row["status"] == "cancelled" for row in open_ones) else {}
+    if first.get("saved_departure"):
+        return {"not_settled": undecided(first), "reported_departure_at": first["scheduled_departure"], **off}
     other = next((row["scheduled_departure"] for row in open_ones if row["status"] != "cancelled" and row["scheduled_departure"] != first["scheduled_departure"]), None)
     return {**({"not_settled": undecided(first)} if open_ones else {}), **({"reported_departure_at": other} if other else {}),
-            **({"reported_cancelled": True} if any(row["status"] == "cancelled" for row in open_ones) else {})}
+            **off}
 
 
 def departures(ledger, at=None):
@@ -759,6 +760,8 @@ def plan(ledger, trip_id, departure_at=None, arrival_at=None, arrival_timezone=N
             arrival_at = _time(arrival_at).astimezone(ZoneInfo(arrival_timezone)).isoformat()
         elif estimate and airborne is last:
             arrival_at = _time(estimate).astimezone(ZoneInfo(arrival_timezone)).isoformat()
+        if last.get("saved_arrival"):  # Not settled: what comes after the flight waits for the latest landing.
+            arrival_at = _time(last["estimated_arrival"]).astimezone(ZoneInfo(arrival_timezone)).isoformat()
     else:
         departure_at, arrival_at = departure_at or saved.get("departure_at"), arrival_at or saved.get("arrival_at")
         arrival_timezone = arrival_timezone or (saved.get("arrival_timezone") if restored else None)
@@ -890,7 +893,9 @@ def plan(ledger, trip_id, departure_at=None, arrival_at=None, arrival_timezone=N
         logistics = (start - dt.timedelta(minutes=30)).astimezone(origin)
     add("arrival_logistics", logistics, origin, "Offer an arrival plan before departure.")
     add("landing_followup", arrival.astimezone(dt.timezone.utc) + dt.timedelta(minutes=30), destination, "Check arrival needs.")
-    first = next((c for c in entries if _time(c["at"]) > arrival), None)
+    # Between the saved landing and a reported later one, a commitment is still the first one: it may be out of reach.
+    landed = min(arrival, _time(last["saved_arrival"])) if facts_mode and last.get("saved_arrival") else arrival
+    first = next((c for c in entries if _time(c["at"]) > landed), None)
     if first:
         add("first_commitment", _time(first["at"]), destination, first["title"])
         moments[-1]["slack_minutes"] = (_time(first["at"]) - arrival).total_seconds() / 60

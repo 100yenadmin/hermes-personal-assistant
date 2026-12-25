@@ -106,7 +106,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
     if source not in SOURCES or not isinstance(segments, list) or not 1 <= len(segments) <= 8:
         raise ValueError('invalid flight source or segments (1-8 required)')
     stamp, incoming, dated, word, unsaid = _time(observed_at or now()).isoformat(), [], set(), [], []
-    was = {}  # The departure of each flight before this call.
+    was, heard = {}, {}  # The departure of each flight before this call; and when the owner said that it is on, if that was followed.
     for raw in segments:
         if not isinstance(raw, dict) or set(raw) - set(SEG_SCHEMA['properties']) - {'reported'} or any(k not in raw for k in SCHEDULE):
             raise ValueError('invalid segment fields')
@@ -199,10 +199,13 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             told[seg['segment_id']] = seg
             if old:
                 was[seg['segment_id']] = old['scheduled_departure']
+            theirs = [said for said in word if (said['carrier'], said['number'], said['scheduled_departure']) == (seg['carrier'], seg['number'], seg['scheduled_departure'])]
             if old and _time(seg['observed_at']) < _time(old['observed_at']):
                 continue
             if old and _apart(old, seg, route=False) >= NEAR and any(row['scheduled_departure'] == seg['scheduled_departure'] for row in unsaid):
-                word.append(seg)  # A new time from the owner says that the flight is on.
+                theirs = [seg]  # A new time from the owner says that the flight is on.
+            if theirs:
+                heard[seg['segment_id']] = max((said['observed_at'] for said in theirs), key=_time)
             merged = {**(old or {}), **seg}
             if old and 'timed_at' not in old:  # Saved by an older version.
                 merged['timed_at'] = old['observed_at']
@@ -236,7 +239,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                 asked = merged.get('reported') if old else None
                 word_given = source == 'user' and owner_said
                 # The owner decides, or a report that PA follows: a real move, or the very time that was reported.
-                if old and (word_given or asked and (_apart(old, seg, route=False) >= NEAR or any(_apart(row, seg, route=False) <= dt.timedelta(minutes=5) < _apart(row, old, route=False) for row in (asked, *asked.get('also', []))))):
+                if old and (word_given or asked and (_apart(old, seg, route=False) >= NEAR or any(_apart(row, seg, route=False) <= dt.timedelta(minutes=5) < _apart(row, old, route=False) or both(row) == both(seg) != both(old) for row in (asked, *asked.get('also', []))))):
                     merged.pop('reported', None)
                     if word_given:
                         over = [*merged.get('refuted', []), *(both(row) for row in ((asked, *asked.get('also', [])) if asked else ())), both(old)]
@@ -266,7 +269,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                     history=(data.get('history', []) + [{'digest': digest, 'source': source, 'observed_at': stamp}])[-20:])
     data = _mutate(ledger, 'pa:trip-facts:' + trip_id, update)
     from .trips import flight_is_on
-    on_again = flight_is_on(ledger, trip_id, [{**row, 'observed_at': max(when, key=_time)} for row in data['segments'] if (when := [said['observed_at'] for said in word if _same_flight([row], said)])], was, {name for name, status in seen.items() if status == 'cancelled'}) if word else {}
+    on_again = flight_is_on(ledger, trip_id, [{**row, 'observed_at': heard[row['segment_id']]} for row in data['segments'] if row['segment_id'] in heard], was, {name for name, status in seen.items() if status == 'cancelled'}) if heard else {}
     result = {'trip_id': trip_id, 'digest': data['digest'], 'revision': data['revision'],
               'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': facts(ledger, trip_id)['segments']}
     if touched:

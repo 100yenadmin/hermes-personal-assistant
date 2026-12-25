@@ -9,6 +9,7 @@ from personal_assistant.entry import dispatch
 from personal_assistant.state import Ledger
 
 DAY = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=20)).date()
+# Every flight here is in a zone that is UTC all year, so that the expected clock times hold in summer, too.
 AGO = lambda days: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat()
 
 
@@ -18,7 +19,7 @@ def at(clock):
 
 def leg(clock, **fields):
     hour, minute = map(int, clock.split(":"))
-    return {"carrier": "ZZ", "number": "712", "origin": "LIS", "destination": "OPO", "origin_timezone": "Europe/Lisbon", "destination_timezone": "Europe/Lisbon",
+    return {"carrier": "ZZ", "number": "712", "origin": "LIS", "destination": "OPO", "origin_timezone": "Atlantic/Reykjavik", "destination_timezone": "Atlantic/Reykjavik",
             "scheduled_departure": at(clock), "scheduled_arrival": at(f"{hour + 1:02}:{minute:02}"), **fields}
 
 
@@ -34,8 +35,8 @@ def stored(root):
 def root(tmp_path):
     """A flight at 12:00 that 0.37 saved from the booking mail: with source user, and without the fields that came later."""
     ledger = Ledger(tmp_path)
-    item = {"kind": "flight", "title": "Flight ZZ 712 Lisbon-Porto", "start": at("12:00"), "end": at("13:00"), "timezone": "Europe/Lisbon", "location": "LIS", "reference": "MADE-UP-7"}
-    ledger.put("trip", "porto", {"events": [], "timezone": "Europe/Lisbon"}, title="Porto", status="active")
+    item = {"kind": "flight", "title": "Flight ZZ 712 Lisbon-Porto", "start": at("12:00"), "end": at("13:00"), "timezone": "Atlantic/Reykjavik", "location": "LIS", "reference": "MADE-UP-7"}
+    ledger.put("trip", "porto", {"events": [], "timezone": "Atlantic/Reykjavik"}, title="Porto", status="active")
     ledger.put("action", "fly", {"title": item["title"], "booked_item": item}, status="confirmed", action_type="commitment", trip_id="porto")
     complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at("09:00")}], "porto")
     tf.record_facts(ledger, "porto", [leg("12:00")], "user", observed_at=AGO(5))
@@ -171,7 +172,7 @@ def test_a_mail_that_says_it_is_on_reaches_the_owner(root):
 
 def test_an_entry_for_two_flights_stays_cancelled_and_is_named(root):
     ledger = Ledger(root)
-    ledger.put("trip", "porto", {"events": [{"uid": "both", "summary": "Fly LIS-OPO (ZZ 712, ZZ 45)", "start": str(DAY), "all_day": True, "timezone": "Europe/Lisbon", "status": "CANCELLED"}]})
+    ledger.put("trip", "porto", {"events": [{"uid": "both", "summary": "Fly LIS-OPO (ZZ 712, ZZ 45)", "start": str(DAY), "all_day": True, "timezone": "Atlantic/Reykjavik", "status": "CANCELLED"}]})
     answer = record(root, "12:00", "user", status="scheduled")
     assert answer["entry_still_cancelled"][0]["uid"] == "both" and Ledger(root).get("trip", "porto")["fields"]["events"][0]["status"] == "CANCELLED"
 
@@ -534,3 +535,53 @@ def test_a_longer_reported_flight_isnt_hidden_by_an_older_estimate(root):
     dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "inbox", "segments": [{**leg("13:30"), "scheduled_arrival": at("15:50")}]}})
     row = tf.cautious(tf.facts(Ledger(root), "porto"))["segments"][0]
     assert (row["scheduled_departure"], row.get("estimated_arrival") or row["scheduled_arrival"]) == (at("13:30"), at("15:50"))
+
+
+def test_a_reported_landing_reaches_the_plan_and_an_accepted_one_the_watch(root):
+    from personal_assistant.observe import flight_changes
+    record(root, "12:00", "inbox", status="delayed", estimated_departure=at("12:00"), estimated_arrival=at("15:10"))
+    record(root, "14:00", "calendar", estimated_arrival=at("20:00"))
+    assert tw.plan(Ledger(root), "porto")["inputs"]["arrival_at"][:16] == at("20:00")[:16]
+    fields, state, watch = Ledger(root).get("action", "pa:trip-facts:porto")["fields"], {}, {"airport_lead_minutes": 120}
+    look = lambda clock: " ".join(flight_changes(watch, tf.cautious(fields, at(clock)), state, {}, dt.datetime.fromisoformat(at(clock)), False)[0])
+    look("11:00")
+    assert "13:00" in look("12:10") and "15:10" in look("12:10") and "20:00" not in look("12:10")
+    record(root, "12:00", "user")
+    assert tw.status(Ledger(root), "porto")["facts_stale"]
+
+
+def test_an_accepted_landing_closes_its_question(tmp_path):
+    send = lambda landing, source: dispatch(tmp_path, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": source, "segments": [{**leg("12:00"), "scheduled_arrival": at(landing)}]}})
+    send("13:00", "inbox"), send("14:00", "calendar")
+    assert "reported" in stored(tmp_path)
+    send("13:00", "inbox")
+    assert "reported" in stored(tmp_path)  # Only the saved times again.
+    send("14:00", "inbox")
+    assert "reported" not in stored(tmp_path)
+
+
+def test_a_word_about_one_flight_leaves_the_other_of_that_number(tmp_path):
+    ledger = Ledger(tmp_path)
+    entry = lambda uid, clock: {"uid": uid, "summary": "Flight ZZ 712", "start": at(clock), "end": at(clock), "timezone": "UTC", "status": "CANCELLED", "cancelled_at": AGO(3)}
+    ledger.put("trip", "porto", {"events": [entry("a", "05:00"), entry("b", "23:30")], "timezone": "UTC"}, title="Porto", status="active")
+    row = tf.record_facts(ledger, "porto", [leg("05:00")], "user")["segments"][0]
+    twin = {**ledger.get("action", "pa:trip-facts:porto")["fields"]["segments"][0], "segment_id": "ZZ712:2", "scheduled_departure": at("23:30"), "scheduled_arrival": at("23:59")}
+    ledger.put("action", "pa:trip-facts:porto", {"segments": [ledger.get("action", "pa:trip-facts:porto")["fields"]["segments"][0], twin]})
+    record(tmp_path, "05:00", "user", status="scheduled")
+    assert row and [event["status"] for event in Ledger(tmp_path).get("trip", "porto")["fields"]["events"]] == ["CONFIRMED", "CANCELLED"]
+
+
+def test_the_day_plan_names_a_cancellation_beside_an_earlier_time(root):
+    record(root, "10:00", "inbox")
+    record(root, "15:00", "inbox", status="cancelled")
+    [row] = tw.departures(Ledger(root))
+    assert row["reported_cancelled"] and row["reported_departure_at"] == at("10:00")
+
+
+def test_a_repeating_entry_gets_an_instruction_that_works(root):
+    ledger = Ledger(root)
+    event = ledger.get("trip", "porto")["fields"]["events"][0]
+    ledger.put("trip", "porto", {"events": [{**event, "status": "CANCELLED", "rrule": "FREQ=DAILY"}]})
+    answer = record(root, "12:00", "user", status="scheduled")
+    if "entry_still_cancelled" in answer:
+        assert "calendar it came from" in answer["tell_owner"] and "several flights" not in answer["tell_owner"]

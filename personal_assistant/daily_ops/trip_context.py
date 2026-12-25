@@ -146,7 +146,8 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
             continue
         delta = starts - now_utc
         # With a time that isn't settled, the hour to leave can come long before the event.
-        if delta < dt.timedelta(0) or delta > dt.timedelta(hours=6) and not any(times and min(times) - now_utc <= dt.timedelta(hours=6) for *_, times, _ in watched):
+        if delta < dt.timedelta(0) or delta > dt.timedelta(hours=6) and not any(
+                times and min(times) - now_utc <= dt.timedelta(hours=6) and abs((starts - departure).total_seconds()) <= 90 * 60 for departure, _, _, times, _ in watched):
             continue
         matched = sorted((abs((starts - departure).total_seconds()), leave, known, times, off) for departure, leave, known, times, off in watched
                          if departure.tzinfo and leave.tzinfo and abs((starts - departure).total_seconds()) <= 90 * 60)
