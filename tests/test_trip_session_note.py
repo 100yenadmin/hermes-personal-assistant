@@ -19,7 +19,7 @@ def day(offset):
 
 @pytest.fixture
 def ask(tmp_path, monkeypatch):
-    for module in ("agent.session_source", "gateway.session_context"):
+    for module in ("gateway.session_context",):
         monkeypatch.setitem(sys.modules, module, None)
     for key in ("HERMES_SESSION_SOURCE", "HERMES_SINGLE_QUERY_SESSION", "HERMES_KANBAN_TASK"):
         monkeypatch.delenv(key, raising=False)

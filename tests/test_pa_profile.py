@@ -569,7 +569,6 @@ def test_sop_changelog_bounds_change_text(tmp_path, length):
 
 @pytest.fixture
 def human_hook(tmp_path, monkeypatch):
-    monkeypatch.setitem(sys.modules, "agent.session_source", None)
     monkeypatch.setitem(sys.modules, "gateway.session_context", None)
     for key in ("HERMES_SESSION_SOURCE", "HERMES_SINGLE_QUERY_SESSION", "HERMES_KANBAN_TASK"):
         monkeypatch.delenv(key, raising=False)
