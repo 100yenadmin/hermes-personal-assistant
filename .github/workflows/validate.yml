@@ -144,8 +144,11 @@ jobs:
           export HOME="$RUNNER_TEMP/scan-user" HERMES_HOME="$RUNNER_TEMP/scan-user/.hermes"
           mkdir -p "$HERMES_HOME"
           # Git tidies a fresh clone in the background; Hermes deletes its temporary clone meanwhile and can fail on it.
-          git config --global gc.auto 0
-          git config --global maintenance.auto false
+          # Hermes ignores the user's git config here, so the setting comes with the template of a new clone.
+          export GIT_TEMPLATE_DIR="$RUNNER_TEMP/git-template"
+          mkdir -p "$GIT_TEMPLATE_DIR"
+          git config --file "$GIT_TEMPLATE_DIR/config" gc.auto 0
+          git config --file "$GIT_TEMPLATE_DIR/config" maintenance.auto false
           printf 'plugins:\n  enabled: []\n  scan_on_install: true\n' > "$HERMES_HOME/config.yaml"
           # Hermes can report an enablement race while it prepares the install and asks for a retry (#377).
           # Retry once on that exact message; every other failure fails the job.
@@ -195,8 +198,11 @@ jobs:
           export HOME="$RUNNER_TEMP/scan-user" HERMES_HOME="$RUNNER_TEMP/scan-user/.hermes"
           mkdir -p "$HERMES_HOME"
           # Git tidies a fresh clone in the background; Hermes deletes its temporary clone meanwhile and can fail on it.
-          git config --global gc.auto 0
-          git config --global maintenance.auto false
+          # Hermes ignores the user's git config here, so the setting comes with the template of a new clone.
+          export GIT_TEMPLATE_DIR="$RUNNER_TEMP/git-template"
+          mkdir -p "$GIT_TEMPLATE_DIR"
+          git config --file "$GIT_TEMPLATE_DIR/config" gc.auto 0
+          git config --file "$GIT_TEMPLATE_DIR/config" maintenance.auto false
           printf 'plugins:\n  enabled: []\n  scan_on_install: true\n' > "$HERMES_HOME/config.yaml"
           test "$(command -v hermes)" = "$RUNNER_TEMP/hermes-venv/bin/hermes"
           # Hermes can report an enablement race while it prepares the install and asks for a retry (#377).
@@ -257,9 +263,6 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/scan-user" HERMES_HOME="$RUNNER_TEMP/scan-user/.hermes"
           mkdir -p "$HERMES_HOME"
-          # Git tidies a fresh clone in the background; Hermes deletes its temporary clone meanwhile and can fail on it.
-          git config --global gc.auto 0
-          git config --global maintenance.auto false
           printf 'plugins:\n  enabled: []\n  scan_on_install: true\n' > "$HERMES_HOME/config.yaml"
           test "$(command -v hermes)" = "$RUNNER_TEMP/hermes-v1-venv/bin/hermes"
           # Hermes can report an enablement race while it prepares the install and asks for a retry (#377).
