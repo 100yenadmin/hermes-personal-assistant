@@ -234,14 +234,21 @@ def outdated(ledger, reminder):
             try:
                 start, found = _start(event), []
                 flights = facts(ledger, trip["trip_id"]).get("segments", [])
+
+                def news(flight, raw, *booked):
+                    """Whether the flight moved after the reminder was saved, and what isn't settled about an earlier departure."""
+                    leaves = time(flight["scheduled_departure"])
+                    times = [*booked, *map(time, raw.get("moved_from") or []), *(time(pair.split("/")[0]) for pair in raw.get("refuted") or [])]
+                    since = raw.get("timed_at") or raw.get("observed_at") or ""
+                    late = any(abs(at - leaves) > near for at in times) and bool(since) and time(reminder["updated_at"]) <= time(since)
+                    # Only an earlier departure makes the reminder too late, and only until it has been set anew.
+                    early = any(row["status"] != "cancelled" and dt.datetime.now(dt.timezone.utc) < time(row["scheduled_departure"]) < leaves and time(reminder["updated_at"]) <= time(row.get("since") or row["observed_at"]) for row in reports(flight))
+                    return late, early
+
                 for flight, raw in zip(flights, stored):
                     leaves, zone = time(flight["scheduled_departure"]), ZoneInfo(flight["origin_timezone"])
-                    times = [leaves, *map(time, raw.get("moved_from") or []), *(time(pair.split("/")[0]) for pair in raw.get("refuted") or [])]
                     if (apart := _apart(event, flight, raw)) is not None:
-                        since = raw.get("timed_at") or raw.get("observed_at") or ""
-                        late = any(abs(at - leaves) > near for at in (*times, *([] if event.get("all_day") else [start]))) and bool(since) and time(reminder["updated_at"]) <= time(since)
-                        # Only an earlier departure makes the reminder too late, and only until it has been set anew.
-                        early = any(row["status"] != "cancelled" and dt.datetime.now(dt.timezone.utc) < time(row["scheduled_departure"]) < leaves and time(reminder["updated_at"]) <= time(row.get("since") or row["observed_at"]) for row in reports(flight))
+                        late, early = news(flight, raw, *([] if event.get("all_day") else [start]))
                         # Saved for an earlier day, too: what counts is whether the reminder rings before that one leaves.
                         early |= bool(flight.get("twice")) and dt.datetime.now(dt.timezone.utc) < time(flight["twice"]["scheduled_departure"]) < min(leaves, time(reminder["fields"]["due_at"]))
                         found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat(), undecided(flight) if early else "", flight["segment_id"]))
@@ -254,7 +261,9 @@ def outdated(ledger, reminder):
                         # Its own time says for which day it is, not when it was last saved.
                         if not rings or not time(rings) < goes or time(leaves) < goes and time(rings) < time(leaves):
                             twin = f"{leaves} is saved as cancelled, but {taken['carrier']} {taken['number']} at {goes.isoformat()} is saved as on"
-                        cancelled = late = False
+                        # From now on, what happens to the flight taken is what counts.
+                        late, early = news(taken, next(raw for flight, raw in zip(flights, stored) if flight is taken))
+                        cancelled, leaves, early = False, goes.isoformat(), undecided(taken) if early else ""
                     off |= cancelled
                     unsettled = early or unsettled
                     moved = leaves if late else moved
@@ -287,10 +296,12 @@ def open_question(ledger, reminder):
         for event in trip["fields"].get("events") or []:
             try:
                 if event.get("booking_action_id") == identity:
-                    near = [(apart, flight["segment_id"], undecided(flight)) for flight, raw in zip(facts(ledger, trip["trip_id"]).get("segments", []), stored)
-                            if (apart := _apart(event, flight, raw)) is not None]
+                    flights = facts(ledger, trip["trip_id"]).get("segments", [])
+                    near = [(apart, flight["segment_id"], flight) for flight, raw in zip(flights, stored) if (apart := _apart(event, flight, raw)) is not None]
                     if near:
-                        return min(near)[2]
+                        flight = min(near, key=lambda item: item[:2])[2]
+                        # The owner may have taken the same flight on another day.
+                        return undecided(flight["status"] == "cancelled" and _twin(flight, flights, trip["fields"].get("events") or [], identity) or flight)
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue  # An odd row proves nothing.
     return ""

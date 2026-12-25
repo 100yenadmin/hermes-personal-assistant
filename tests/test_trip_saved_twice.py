@@ -155,6 +155,33 @@ def test_both_taken_and_one_cancelled_calls_its_reminder_off(root):
     assert "which one they take" not in doubt["problem"]
 
 
+@pytest.mark.parametrize("day", [1, 3, -1])
+def test_a_new_time_for_the_day_taken_still_reaches_its_reminder(root, day):
+    record(root, "inbox", leg(day))
+    record(root, "user", leg(0, status="cancelled"))
+    remind(root, day)
+    assert outdated_reminders(Ledger(root), "porto") == []
+    record(root, "inbox", leg(day, "10:00"))
+    [doubt] = outdated_reminders(Ledger(root), "porto")
+    assert f"now leaves at {at(day, '10:00')}" in doubt["problem"]
+    remind(root, day)
+    assert outdated_reminders(Ledger(root), "porto") == []
+
+
+def test_an_open_time_for_the_day_taken_is_told_at_its_reminder(root):
+    from personal_assistant.booking_follow_through import open_question
+    record(root, "inbox", leg(1))
+    record(root, "user", leg(0, status="cancelled"))
+    record(root, "user", leg(1))
+    remind(root, 1)
+    record(root, "inbox", leg(1, "10:00"))
+    [doubt] = outdated_reminders(Ledger(root), "porto")
+    assert "NOT SETTLED" in doubt["problem"] and "earliest departure" in doubt["problem"]
+    remind(root, 1)
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    assert outdated_reminders(Ledger(root), "porto") == [] and "NOT SETTLED" in open_question(Ledger(root), row)
+
+
 def test_a_reminder_saved_again_for_another_reason_is_still_checked(root):
     record(root, "inbox", leg(-1))
     record(root, "user", leg(0, status="cancelled"))
