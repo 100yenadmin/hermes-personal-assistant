@@ -43,7 +43,7 @@ def maybe_one(one, other, rows):
     """Whether two stored flights can hardly both be right."""
     first, second = sorted((one, other), key=lambda row: _time(row["scheduled_departure"]))
     leaves, again = _time(first["scheduled_departure"]), _time(second["scheduled_departure"])
-    return (all(one[k] == other[k] for k in ("carrier", "number", "origin", "destination")) and dt.timedelta(0) < again - leaves <= MAYBE_ONE
+    return (all(one.get(k) == other.get(k) is not None for k in ("carrier", "number", "origin", "destination")) and dt.timedelta(0) < again - leaves <= MAYBE_ONE
             and not any(row["destination"] == one["origin"] and row.get("status") != "cancelled" and leaves < _time(row["scheduled_departure"]) < again for row in rows))
 
 
