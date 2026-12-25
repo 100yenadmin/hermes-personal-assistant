@@ -996,9 +996,27 @@ def test_a_reminder_that_went_off_with_its_booking_is_told_apart_from_one_the_ow
     put("cancelled")  # Said twice: the same.
     [off] = mark("confirmed")["still_off"]
     assert off["went_off_with_booking"] is not owners
+    # "Leave it off, even if the flight is back": said while the booking is off, also after it went off by itself.
+    mark("cancelled")
+    put("cancelled")
+    put("cancelled", auto_off=False)
+    put("cancelled")
+    assert mark("confirmed")["still_off"][0]["went_off_with_booking"] is False
     # On again and then taken off while the booking is on: that is the owner's word, also after the next cancellation.
     put("pending")
     put("cancelled")
     mark("cancelled")
     put("cancelled")
     assert mark("confirmed")["still_off"][0]["went_off_with_booking"] is False
+
+
+@pytest.mark.parametrize("before", ["pending", "cancelled"])
+def test_a_readback_with_a_new_time_sets_no_alarm_while_the_booking_is_off(tmp_path, before):
+    from personal_assistant.booking_follow_through import complete
+    ledger, call, fly, look = flight_trip(tmp_path)
+    call("action_upsert", action_id="b1:reminder:1", action_type="commitment", status=before, fields={})
+    fly()
+    fly(status="cancelled")
+    told = complete(ledger, "b1", {"kind": "flight", "title": "Flight ZZ 143 AAA-BBB", "start": FLIGHT_AT, "timezone": "Asia/Bangkok"},
+                    [{"label": "Leave for the airport", "due_at": "2099-03-02T11:00:00+07:00"}], "T1")
+    assert told["wakes"] == [] and "The booking for this reminder is off" in told["next_step"] and look()["status"] == before

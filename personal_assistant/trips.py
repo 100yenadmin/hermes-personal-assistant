@@ -471,7 +471,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
                                and row["fields"].get("booking_action_id") in bookings]
         if result["reminders"]:
             result["next_step"] += (" reminders still belong to this booking: set each one's status to cancelled with action_upsert, and cancel its "
-                                    "pulse wake if it has one.")
+                                    "pulse wake if it has one. If the owner wants one off even if the booking comes back, add fields auto_off false.")
         from .trip_facts import facts
         segments = facts(ledger, trip_id).get("segments")
         if segments and not any(saved_word([event], segment) for segment in segments):

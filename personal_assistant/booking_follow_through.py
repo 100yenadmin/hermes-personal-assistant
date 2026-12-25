@@ -180,7 +180,7 @@ def reminder_wake(reminder_id, due_at):
         "trigger": {"kind": "at", "at": due_at}, "owner_asked": True}
 
 
-BOOKING_OFF = ("The booking for this reminder is off, so set no alarm. Set the reminder to cancelled with action_upsert, and cancel its wake if pulse list "
+BOOKING_OFF = ("The booking for this reminder is off, so set no alarm. Set the reminder to cancelled with action_upsert (and fields auto_off false if the owner wants it off even if the booking comes back), and cancel its wake if pulse list "
                "shows one. If it is ringing now, tell the owner nothing but that. If the owner says that the booking is still on, correct that first: a stored flight "
                "with trip_watch_plan action=record_facts and source user, an entry of the trip with action=mark_entry.")
 
@@ -324,7 +324,7 @@ def with_wake(row, wake, back=False):
     if row["status"] != "pending":
         return row
     if back and wake:
-        return {**row, "wakes": [wake], "next_step": "It may have no alarm any more: if pulse list shows none for it, " + ARM}
+        return {**row, "wakes": [wake], "next_step": "It may have no alarm any more: if pulse list shows no active wake whose note names this action_id and this due_at, " + ARM}
     if not wake:
         return {**row, "next_step": "That time has already passed, so nothing will ring: tell the owner now."}
     return {**row, "wakes": [wake], "next_step": "Nothing rings at the new time yet, and the old wake now stays silent: " + ARM}
@@ -383,8 +383,8 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         off = same and old["status"] == "cancelled" and not old["fields"].get("auto_off")
         renamed = old and " ".join(str(old["fields"].get("title") or "").split()).casefold() != " ".join(reminder["label"].split()).casefold()
         keep = off or same and old["status"] in _HANDLED
-        if same and (old["status"] == "pending" or old["fields"].get("auto_off")) and (problem := outdated(ledger, old)):
-            # Its flight has news since: the old readback, recorded again, doesn't make this time right.
+        if old and not keep and (problem := outdated(ledger, old)) and (same or problem == BOOKING_OFF):
+            # Its booking is off, or its flight has news since: the old readback, recorded again, doesn't make this time right.
             doubtful.append(f"{reminder['label']} ({reminder_id}): {problem}")
             reminder_ids.append(reminder_id)
             continue

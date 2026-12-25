@@ -401,9 +401,9 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         if booked:
             before = existing["fields"].get("auto_off")
-            if data.get("status") == "cancelled" and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
-                fields = {**fields, "auto_off": True}  # It goes off with its booking, not because the owner didn't want it.
-            elif before:  # Whatever the owner says now counts.
+            if data.get("status") == "cancelled" and fields.get("auto_off") is not False and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
+                fields = {**fields, "auto_off": True}  # It goes off with its booking, unless the caller says that the owner wants it off for good.
+            elif before and "auto_off" not in fields:  # Whatever the owner says now counts.
                 data["remove"] = [*(data.get("remove") or []), "auto_off"]
         if moves_reminder(existing, fields):
             wake = reminder_wake(identity, fields["due_at"])  # Refuses a time without an offset before anything is written.
