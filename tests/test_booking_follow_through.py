@@ -800,3 +800,58 @@ def test_a_reminder_corrected_under_an_older_version_stays_right_when_a_mail_rep
         "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": "2099-03-02T10:06:00+07:00",
         "scheduled_arrival": "2099-03-02T14:00:00+07:00", "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}])
     assert len(look()["wakes"]) == 1
+
+
+def test_reminders_are_known_by_what_they_say_not_by_their_place(tmp_path):
+    from personal_assistant.booking_follow_through import complete
+    ledger, call, _, look = flight_trip(tmp_path)
+    item = {"kind": "flight", "title": "Flight ZZ 143 AAA-BBB", "start": FLIGHT_AT, "timezone": "Asia/Bangkok"}
+    check, leave, pack = ({"label": label, "due_at": f"2099-03-02T{at}:00+07:00"} for label, at in (("Check in", "10:00"), ("Leave", "11:06"), ("Pack", "08:00")))
+    record = lambda *reminders: complete(ledger, "b9", item, list(reminders), "T1")
+    state = lambda: {row["fields"]["title"]: row["status"] for n in range(1, 4) if (row := ledger.get("action", f"b9:reminder:{n}"))}
+    record(check, leave)
+    # The first one left out: that one is named, and the other keeps its row.
+    without = record(leave)
+    assert [row["title"] for row in without["dropped_reminders"]] == ["Check in"] and without["reminders"] == ["b9:reminder:2"]
+    assert state() == {"Check in": "cancelled", "Leave": "pending"}
+    record(check, leave)
+    call("action_upsert", action_id="b9:reminder:1", action_type="commitment", status="cancelled", fields={})
+    # The owner took "Check in" off: another order, a new one before it, or the same moment written differently doesn't bring it back.
+    for again in ((leave, check), (pack, check, leave), ({**check, "due_at": "2099-03-02T03:00:00+00:00"}, leave)):
+        told = record(*again)
+        assert state()["Check in"] == "cancelled" and "still off: Check in" in told["next_step"] and state()["Leave"] == "pending"
+    assert len(record({**check, "due_at": "2099-03-02T09:00:00+07:00"}, leave)["wakes"]) == 2
+
+
+def test_a_reminder_put_on_again_hands_out_its_alarm_and_an_owners_no_outlives_a_readback(tmp_path):
+    from personal_assistant.booking_follow_through import complete
+    ledger, call, _, look = flight_trip(tmp_path)
+    item = {"kind": "flight", "title": "Flight ZZ 143 AAA-BBB", "start": FLIGHT_AT, "timezone": "Asia/Bangkok"}
+    reminder = {"label": "Leave for the airport", "due_at": "2099-03-02T11:06:00+07:00"}
+    put = lambda status: call("action_upsert", action_id="b1:reminder:1", action_type="commitment", status=status, fields={})
+    put("cancelled")
+    on = put("pending")
+    assert on["wakes"][0]["trigger"]["at"] == reminder["due_at"] and "pulse list" in on["next_step"]
+    assert "wakes" not in put("pending")
+    complete(ledger, "b1", item, [], "T1")
+    put("cancelled")  # Told that it was left out, the owner says: yes, off.
+    again = complete(ledger, "b1", item, [reminder], "T1")
+    assert again["wakes"] == [] and look()["status"] == "cancelled"
+
+
+def test_the_booking_mail_read_again_overrules_neither_the_owner_nor_an_earlier_time(tmp_path):
+    ledger, call, fly, look = flight_trip(tmp_path)
+    seg = {"carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": FLIGHT_AT, "scheduled_arrival": "2099-03-02T16:00:00+07:00",
+           "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}
+    mail = lambda **more: call("trip_watch_plan", action="record_facts", trip_id="T1", source="inbox", segments=[{**seg, **more}])
+    mail()
+    mail(status="cancelled")
+    call("trip_watch_plan", action="mark_entry", trip_id="T1", entry="ZZ 143", mark="confirmed", quote="It is on again")
+    assert "wakes" in look()
+    mail()
+    assert "wakes" in look()
+    later = {"scheduled_departure": "2099-03-02T15:06:00+07:00", "scheduled_arrival": "2099-03-02T19:00:00+07:00"}
+    mail(**later)
+    mail(**later, status="cancelled")
+    told = mail()
+    assert told["segments"][0]["status"] == "cancelled" and "tell_owner" in told

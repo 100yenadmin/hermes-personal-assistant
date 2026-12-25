@@ -242,10 +242,39 @@ def moves_reminder(existing, fields):
     return old.get("reminder_kind") == "booking" and isinstance(fields.get("due_at"), str) and fields["due_at"] != old.get("due_at")
 
 
-def with_wake(row, wake):
-    """A moved reminder's row, with the wake its new time needs."""
+def _instant(text):
+    try:
+        due = dt.datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    return due if due.utcoffset() is not None else text
+
+
+def _slots(ledger, identity, reminders):
+    """Which saved reminder each new one is, by what it says and when, never by its place in the list: (slot per new one, the saved rows found again, all saved rows)."""
+    saved = {n: row for n in range(1, 4) if (row := ledger.get("action", f"{identity}:reminder:{n}"))}
+    label = lambda text: " ".join(str(text or "").split()).casefold()
+    found, free = {}, dict(saved)
+    for alike in (lambda old, new: label(old["title"]) == label(new["label"]) and _instant(old["due_at"]) == _instant(new["due_at"]),
+                  lambda old, new: label(old["title"]) == label(new["label"]),
+                  lambda old, new: _instant(old["due_at"]) == _instant(new["due_at"])):
+        for i, new in enumerate(reminders):
+            n = next((n for n, row in free.items() if alike({"title": None, "due_at": None, **row["fields"]}, new)), None) if i not in found else None
+            if n:
+                found[i] = n
+                del free[n]
+    # A new one takes an empty place first, and the place of one the owner cancelled last.
+    rank = lambda n: 0 if n not in saved else 3 if saved[n]["status"] == "cancelled" and not saved[n]["fields"].get("left_out") else 2 if saved[n]["status"] in _HANDLED else 1
+    places = sorted((n for n in range(1, 4) if n not in found.values()), key=rank)
+    return [found[i] if i in found else places.pop(0) for i in range(len(reminders))], {n: saved[n] for n in found.values()}, saved
+
+
+def with_wake(row, wake, back=False):
+    """A moved reminder's row, or one that is on again, with the wake it needs."""
     if row["status"] != "pending":
         return row
+    if back and wake:
+        return {**row, "wakes": [wake], "next_step": "It may have no alarm any more: if pulse list shows none for it, " + ARM}
     if not wake:
         return {**row, "next_step": "That time has already passed, so nothing will ring: tell the owner now."}
     return {**row, "wakes": [wake], "next_step": "Nothing rings at the new time yet, and the old wake now stays silent: " + ARM}
@@ -287,32 +316,29 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
                 cancelled_reminders.append(reminder_id)
     trip_item = add_booked_item(ledger, trip_id, item, identity) if item is not None and trip_id else None
     reminder_ids, wakes, left_off, dropped = [], [], [], []
-    for n in (range(1, 4) if item is not None else ()):
-        reminder_id = f"{identity}:reminder:{n}"
-        if n <= len(reminders):
-            reminder = reminders[n - 1]
-            fields = {"title": reminder["label"], "due_at": reminder["due_at"],
-                      "timezone": item["timezone"], "booking_action_id": identity, "reminder_kind": "booking"}
-            if trip_id:
-                fields["trip_ref"] = trip_id
-            old = ledger.get("action", reminder_id)
-            # A reminder the owner already handled stays handled unless its time changed.
-            same = old and old["fields"].get("due_at") == reminder["due_at"]
-            # Cancelled by the owner is handled too; cancelled here, because a readback left it out, is not.
-            off = same and old["status"] == "cancelled" and not old["fields"].get("left_out")
-            keep = off or same and old["status"] in _HANDLED
-            ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
-                       remove=["left_out", *([] if trip_id else ["trip_ref"])])
-            if off:
-                left_off.append(reminder["label"])
-            reminder_ids.append(reminder_id)
-            if not keep and (wake := reminder_wake(reminder_id, reminder["due_at"])):
-                wakes.append(wake)
-        else:
-            old = ledger.get("action", reminder_id)
-            if old and old["status"] not in _HANDLED | {"cancelled"}:
-                ledger.put("action", reminder_id, {"left_out": True}, status="cancelled")
-                dropped.append({"action_id": reminder_id, "title": old["fields"].get("title"), "due_at": old["fields"].get("due_at")})
+    slots, known, saved = _slots(ledger, identity, reminders) if item is not None else ([], {}, {})
+    for n, old in saved.items():
+        if n not in known and old["status"] not in _HANDLED | {"cancelled"}:
+            ledger.put("action", f"{identity}:reminder:{n}", {"left_out": True}, status="cancelled")
+            dropped.append({"action_id": f"{identity}:reminder:{n}", "title": old["fields"].get("title"), "due_at": old["fields"].get("due_at")})
+    for n, reminder in zip(slots, reminders):
+        reminder_id, old = f"{identity}:reminder:{n}", known.get(n)
+        fields = {"title": reminder["label"], "due_at": reminder["due_at"],
+                  "timezone": item["timezone"], "booking_action_id": identity, "reminder_kind": "booking"}
+        if trip_id:
+            fields["trip_ref"] = trip_id
+        # A reminder the owner already handled stays handled unless its time changed.
+        same = old and _instant(old["fields"].get("due_at")) == _instant(reminder["due_at"])
+        # Cancelled by the owner is handled too; cancelled here, because a readback left it out, is not.
+        off = same and old["status"] == "cancelled" and not old["fields"].get("left_out")
+        keep = off or same and old["status"] in _HANDLED
+        ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
+                   remove=["left_out", *([] if trip_id else ["trip_ref"])])
+        if off:
+            left_off.append(reminder["label"])
+        reminder_ids.append(reminder_id)
+        if not keep and (wake := reminder_wake(reminder_id, reminder["due_at"])):
+            wakes.append(wake)
     ics_path = export_booked_item(ledger, identity, item) if item is not None else None
     try:
         # pa-setup writes daily_ops.config.json in the profile; the plugin process does not run from there.
@@ -368,9 +394,9 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
     if replaces is not None:
         result["next_step"] = (OLD_EVENT + " " + result["next_step"]).strip()
         if (item or {}).get("kind") == "flight" and trip_id and (ledger.get("action", "pa:trip-facts:" + trip_id) or {}).get("fields", {}).get("segments"):
-            result["next_step"] += " This trip has stored flights, which still show the old one. Save the new flight with trip_watch_plan action=record_facts, and the old one as cancelled for this trip, unless it is the same flight at a new time."
+            result["next_step"] += " This trip has stored flights, which still show the old one. Save the new flight with trip_watch_plan action=record_facts, and the old one as cancelled for this trip, unless it is the same flight."
     if left_off:
-        result["next_step"] = (f"Cancelled earlier, so still off: {'; '.join(left_off)}. Tell the owner, and set one again only if they want it: status pending with action_upsert. " + result["next_step"]).strip()
+        result["next_step"] = (f"Cancelled earlier, so still off: {'; '.join(left_off)}. Tell the owner, and set one again only if they want it: status pending with action_upsert, then pass its wakes to pulse. " + result["next_step"]).strip()
     if dropped:
         result["dropped_reminders"] = dropped
         result["next_step"] = ("This readback left out dropped_reminders, so they are cancelled now: cancel each one's wake if pulse list shows one, and tell the owner. "

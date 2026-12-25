@@ -165,7 +165,8 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             if old and 'timed_at' not in old:  # Saved by an older version.
                 merged['timed_at'] = old['observed_at']
             # The booking mail, read again, looks like news. Only the owner brings a flight back that is off at this very time.
-            again = bool(old) and source != 'user' and old['status'] == 'cancelled' and seg['status'] in {'scheduled', 'unknown'} and exact(seg)
+            again = bool(old) and source != 'user' and old['status'] == 'cancelled' and seg['status'] in {'scheduled', 'unknown'} and (
+                exact(seg) or any(_time(at) == _time(seg['scheduled_departure']) for at in old.get('moved_from', [])))
             away = bool(old) and _apart(old, seg, route=False) >= NEAR
             moved = bool(old) and any(abs(_time(seg[k]) - _time(old[k])) >= NEAR for k in ('scheduled_departure', 'scheduled_arrival'))
             if old and SOURCE_RANK[old['source']] > SOURCE_RANK[source]:
@@ -176,10 +177,10 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                     if away and 'cancelled' in (old['status'], seg['status']):  # News about another time neither cancels this one nor brings it back.
                         merged['status'] = old['status']
                 if old['status'] == 'cancelled' and seg['status'] in {'scheduled', 'unknown'}:  # The booking mail, read again, doesn't bring a cancelled flight back.
-                    merged['status'] = 'cancelled'
+                    merged.update(status='cancelled', observed_at=old['observed_at'])
                     refuse(old, seg, 'stronger_source')
             elif again:
-                merged = {**old, 'timed_at': merged['timed_at'], 'observed_at': seg['observed_at']}
+                merged = {**old, 'timed_at': merged['timed_at']}  # Not newer than before: the owner may have said since that it is on.
                 refuse(old, seg, 'still_cancelled')
             else:
                 before_move = [*merged.get('moved_from', []), *dropped, *([old['scheduled_departure']] if old else [])]
@@ -211,7 +212,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             ('stronger_source', 'The saved flight keeps its scheduled time and stays cancelled if it was, because it came from a stronger source than this report. Tell the owner '
                                 'both times and the reported status. If the owner says that the report is right, record it again with source user.'),
             ('still_cancelled', 'This flight is saved as cancelled, and the report may only be the old booking read again, so it stays cancelled. Tell the owner. If they say '
-                                'that it is on again, record it with source user.'),
+                                'that it is on again, record it with source user, and if its entry in the trip is cancelled too, mark that confirmed.'),
             ('old_time', 'This cancellation names the time before the flight was moved, so the flight stays on at kept_departure. Tell the owner what was reported. '
                          'If it is cancelled altogether, record that with its current time.')) if reason in reasons))
     return result
