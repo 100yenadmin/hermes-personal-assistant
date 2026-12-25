@@ -342,7 +342,7 @@ def disruption(ledger, trip_id, at=None):
             segment["status"] == "cancelled" or (s["origin"], s["destination"]) != (segment["origin"], segment["destination"]))]
         onward = live_segments[0] if live_segments else None
         # Not settled: if the report is right, this flight may land after the onward one has left.
-        lands = max([segment.get("estimated_arrival") or arrival, *(row["scheduled_arrival"] for row in reports(segment) if row["status"] != "cancelled")], key=_time)
+        lands = max([segment.get("estimated_arrival") or arrival, *(row.get("estimated_arrival") or row["scheduled_arrival"] for row in reports(segment) if row["status"] != "cancelled")], key=_time)
         doubtful = {**segment, "estimated_arrival": lands}
         leaves = onward and {**onward, "estimated_departure": min([onward.get("estimated_departure") or onward["scheduled_departure"], *(
             row["scheduled_departure"] for row in reports(onward) if row["status"] != "cancelled")], key=_time)}

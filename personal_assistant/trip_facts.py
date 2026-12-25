@@ -266,7 +266,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                     history=(data.get('history', []) + [{'digest': digest, 'source': source, 'observed_at': stamp}])[-20:])
     data = _mutate(ledger, 'pa:trip-facts:' + trip_id, update)
     from .trips import flight_is_on
-    on_again = flight_is_on(ledger, trip_id, [row for row in data['segments'] if any(_same_flight([row], said) for said in word)], was, {name for name, status in seen.items() if status == 'cancelled'}) if word else {}
+    on_again = flight_is_on(ledger, trip_id, [{**row, 'observed_at': max(when, key=_time)} for row in data['segments'] if (when := [said['observed_at'] for said in word if _same_flight([row], said)])], was, {name for name, status in seen.items() if status == 'cancelled'}) if word else {}
     result = {'trip_id': trip_id, 'digest': data['digest'], 'revision': data['revision'],
               'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': facts(ledger, trip_id)['segments']}
     if touched:

@@ -511,3 +511,26 @@ def test_an_old_entry_beside_it_doesnt_stop_on_again(root):
     record(root, "15:00", "user", status="cancelled")
     assert record(root, "15:00", "user", status="scheduled")["entries_on_again"]
     assert tf.facts(Ledger(root), "porto")["segments"][0]["status"] == "scheduled" and tw.status(Ledger(root), "porto")["leave_by"]["local_time"] == "12:30"
+
+
+def test_an_old_word_replayed_after_other_news_stays_old(root):
+    cancel(root)
+    record(root, "12:00", "inbox", terminal_departure="1")  # Makes the stored row newer than the cancellation.
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "user", "segments": [leg("12:00", status="scheduled", observed_at=AGO(2))]}})
+    assert "CANCELLED" in trips.session_note(Ledger(root))
+
+
+def test_a_reported_estimate_counts_for_what_comes_after(root):
+    onward = {**leg("17:00"), "number": "45", "origin": "OPO", "destination": "MAD", "destination_timezone": "Europe/Madrid"}
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "user", "segments": [onward]}})
+    record(root, "15:00", "inbox", estimated_arrival=at("19:00"))
+    [changed] = dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "disruption", "trip_id": "porto"}})["changed_legs"]
+    assert changed["connection_at_risk"] and changed["only_if_the_newer_report_is_right"]
+    assert tf.cautious(tf.facts(Ledger(root), "porto"))["segments"][0]["estimated_arrival"] == at("19:00")
+
+
+def test_a_longer_reported_flight_isnt_hidden_by_an_older_estimate(root):
+    record(root, "12:00", "inbox", status="delayed", estimated_departure=at("14:00"), estimated_arrival=at("15:00"))
+    dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "inbox", "segments": [{**leg("13:30"), "scheduled_arrival": at("15:50")}]}})
+    row = tf.cautious(tf.facts(Ledger(root), "porto"))["segments"][0]
+    assert (row["scheduled_departure"], row.get("estimated_arrival") or row["scheduled_arrival"]) == (at("13:30"), at("15:50"))
