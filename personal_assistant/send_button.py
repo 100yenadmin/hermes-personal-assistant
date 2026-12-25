@@ -1,6 +1,7 @@
 """Off by default: Hermes shows the owner a card before a command reaches other people in their name. Only a press lets it run.
 
 What can't be read clearly raises the card too: a needless press costs a second, a mail without one can't be taken back."""
+import html
 import json
 import re
 import uuid
@@ -231,13 +232,13 @@ def _card(calls):
     people = list(dict.fromkeys(people))
     head = f"{len(calls)} actions reach" if len(calls) > 1 else "This reaches"
     note = "Not everyone who gets it is shown here. " if unsure else ""
-    shown = []
+    shown, plain = [], lambda name: name if ADDRESS.fullmatch(name) else json.dumps(name, ensure_ascii=False)
     for name in people:
-        if sum(len(json.dumps(part, ensure_ascii=False)) + 2 for part in [*shown, name]) > ROOM - len(head) - len(note) - 70:
+        if sum(len(html.escape(plain(part))) + 2 for part in [*shown, name]) > ROOM - len(head) - len(note) - 70:
             break
         shown.append(name)
     more = f" and {len(people) - len(shown)} MORE PEOPLE NOT SHOWN" if len(people) > len(shown) else ""
-    listed = ", ".join(json.dumps(name, ensure_ascii=False) for name in shown)
+    listed = ", ".join(map(plain, shown))
     return "\n".join([f"{head} other people in your name: {listed or 'nobody is named'}{more}. {note}Yes covers this once.", *whats])
 
 

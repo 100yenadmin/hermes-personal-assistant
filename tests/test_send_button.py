@@ -71,7 +71,7 @@ def test_reading_drafts_and_private_entries_do_not_ask(command):
 def test_the_card_shows_who_gets_what_and_covers_one_send_only():
     command = "gog gmail send --to dana@example.com --cc=paolo@example.com --subject 'Site visit' --body 'Thursday\n at 10 works.'"
     first, second = ask(command), ask(command)
-    assert first["message"].splitlines() == ['This reaches other people in your name: "dana@example.com", "paolo@example.com". Yes covers this once.',
+    assert first["message"].splitlines() == ['This reaches other people in your name: dana@example.com, paolo@example.com. Yes covers this once.',
                                              'gmail send | subject: "Site visit" | body: "Thursday at 10 works."']
     assert first["rule_key"] != second["rule_key"], "'always' must not cover the next mail"
 
