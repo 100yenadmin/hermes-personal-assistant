@@ -127,9 +127,10 @@ def test_after_the_choice_the_reminder_and_the_leave_time_belong_to_the_day_take
         remind(root, day)
         assert outdated_reminders(Ledger(root), "porto") == []  # Set for the earlier day: in time for both.
     record(root, "user", leg(0, status="cancelled"))
-    [doubt] = outdated_reminders(Ledger(root), "porto")
-    assert "Don't cancel the reminder" in doubt["problem"]
-    remind(root, day)
+    if day > 0:  # Set for the earlier day already: nothing to ask.
+        [doubt] = outdated_reminders(Ledger(root), "porto")
+        assert "Don't cancel the reminder" in doubt["problem"]
+        remind(root, day)
     assert outdated_reminders(Ledger(root), "porto") == []  # Not asked again.
     assert tw.status(Ledger(root), "porto")["leave_by"]["at"][:10] == at(day)[:10]
     assert [row["departure_at"][:10] for row in tw.departures(Ledger(root))] == [at(day)[:10]] and "saved twice" not in trips.session_note(Ledger(root))
@@ -140,7 +141,8 @@ def test_the_booked_day_stays_if_the_mail_was_wrong(root, day):
     record(root, "inbox", leg(day))
     record(root, "user", leg(day, status="cancelled"))
     assert outdated_reminders(Ledger(root), "porto") == [] and tw.status(Ledger(root), "porto")["leave_by"]["at"][:10] == at(0)[:10]
-    assert tw.disruption(Ledger(root), "porto")["changed_legs"] == []  # Nothing depended on the other day.
+    told = tw.disruption(Ledger(root), "porto")
+    assert told["changed_legs"][0]["also_saved_for"] == at(0) and "they need no other flight" in told["next_step"]
 
 
 def test_both_taken_and_one_cancelled_calls_its_reminder_off(root):
@@ -149,6 +151,52 @@ def test_both_taken_and_one_cancelled_calls_its_reminder_off(root):
     record(root, "user", leg(0, status="cancelled"))
     [doubt] = outdated_reminders(Ledger(root), "porto")
     assert "which one they take" not in doubt["problem"]
+
+
+def test_a_reminder_saved_again_for_another_reason_is_still_checked(root):
+    record(root, "inbox", leg(-1))
+    record(root, "user", leg(0, status="cancelled"))
+    remind(root, 0)  # Saved after the answer, but for the wrong day.
+    [doubt] = outdated_reminders(Ledger(root), "porto")
+    assert "which one they take" in doubt["problem"]
+
+
+def test_a_real_cancellation_is_never_hidden_from_a_weekly_traveller(root):
+    record(root, "inbox", leg(7))
+    record(root, "inbox", leg(0, status="cancelled"), leg(7))
+    told = tw.disruption(Ledger(root), "porto")
+    assert [row["reason"] for row in told["changed_legs"]] == ["cancelled"] and told["changed_legs"][0]["also_saved_for"] == at(7)
+
+
+def test_two_flights_with_their_own_bookings_are_two(root):
+    ledger = Ledger(root)
+    item = {"kind": "flight", "title": "Flight ZZ 712 Lisbon-Porto", "start": at(7), "end": at(7, "13:00"), "timezone": "Atlantic/Reykjavik", "location": "LIS", "reference": "MADE-UP-8"}
+    ledger.put("action", "fly2", {"title": item["title"], "booked_item": item}, status="confirmed", action_type="commitment", trip_id="porto")
+    complete(ledger, "fly2", item, [{"label": "Leave for the airport", "due_at": at(7, "09:00")}], "porto")
+    record(root, "inbox", leg(7))
+    assert questions(root) == 0 and outdated_reminders(Ledger(root), "porto") == []
+
+
+def lines(root, clock, *events):
+    from personal_assistant.daily_ops.trip_context import leave_by_alerts
+    now = dt.datetime.fromisoformat(clock)
+    events = [{"id": str(n), "summary": title, "start": {"dateTime": start}, "end": {"dateTime": start}} for n, (title, start) in enumerate(events)]
+    return [row["line"] for row in leave_by_alerts({"timezone": "UTC", "travel": {"leave_by": True}}, events, now, lambda *a: None, departures=tw.departures(Ledger(root), now.isoformat()))]
+
+
+def test_the_day_plan_speaks_up_without_a_calendar_entry_for_the_earlier_day(root):
+    record(root, "inbox", leg(-3))
+    [line] = lines(root, at(-3, "09:00"))
+    assert "flight ZZ 712" in line and "09:30" in line and "day not settled" in line
+    assert lines(root, at(-3, "08:00")) == [] == lines(root, at(-3, "12:30"))
+
+
+def test_the_day_plan_doesnt_take_another_entry_for_the_flight(root):
+    record(root, "inbox", leg(1))
+    [line] = lines(root, at(0, "09:00"), ("Team meeting", at(1, "12:30")))
+    assert "Team" not in line
+    [line] = lines(root, at(0, "09:00"), ("Flight ZZ 712", at(0)), ("Flight ZZ 712", at(1)))
+    assert "day not settled" in line
 
 
 @pytest.mark.parametrize("day", [1, -1])

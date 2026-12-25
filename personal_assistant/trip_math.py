@@ -48,8 +48,8 @@ def maybe_one(one, other, rows):
 
 
 def dropped(row, rows):
-    """A cancelled flight that is on again under another day: the day the owner doesn't take."""
-    return row.get("status") == "cancelled" and any(other.get("status") != "cancelled" and maybe_one(row, other, rows) for other in rows if other is not row)
+    """For a cancelled flight, the same one that is on for another day, if any. No journey starts with the cancelled one then."""
+    return next((other for other in rows if row.get("status") == "cancelled" != other.get("status") and maybe_one(row, other, rows)), None)
 
 
 def replaces(new, old):

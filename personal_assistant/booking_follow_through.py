@@ -248,13 +248,13 @@ def outdated(ledger, reminder):
                 if found:
                     _, cancelled, late, leaves, early, name = min(found)
                     gone = next(flight for flight in flights if flight["segment_id"] == name)
-                    told = next(raw for flight, raw in zip(flights, stored) if flight["segment_id"] == name)
-                    if cancelled and not told.get("separate") and time(reminder["updated_at"]) > time(told["observed_at"]) and _twin(gone, flights, trip["fields"].get("events") or [], identity):
-                        cancelled = False  # Set after the owner chose the other day.
-                    if cancelled and not told.get("separate") and (other := _twin(gone, flights, trip["fields"].get("events") or [], identity)):
-                        goes = time(other["scheduled_departure"]).astimezone(ZoneInfo(other["origin_timezone"])).isoformat()
-                        twin = f"{leaves} is saved as cancelled, but {other['carrier']} {other['number']} at {goes} is saved as on"
-                        cancelled = False
+                    separate = next(raw for flight, raw in zip(flights, stored) if flight["segment_id"] == name).get("separate")
+                    if cancelled and not separate and (taken := _twin(gone, flights, trip["fields"].get("events") or [], identity)):
+                        goes, rings = time(taken["scheduled_departure"]).astimezone(ZoneInfo(taken["origin_timezone"])), reminder["fields"].get("due_at")
+                        # Its own time says for which day it is, not when it was last saved.
+                        if not rings or not time(rings) < goes or time(leaves) < goes and time(rings) < time(leaves):
+                            twin = f"{leaves} is saved as cancelled, but {taken['carrier']} {taken['number']} at {goes.isoformat()} is saved as on"
+                        cancelled = late = False
                     off |= cancelled
                     unsettled = early or unsettled
                     moved = leaves if late else moved

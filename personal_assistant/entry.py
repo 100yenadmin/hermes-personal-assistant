@@ -62,6 +62,7 @@ SCHEMA = {
             "segments": {"anyOf": [{"type": "array", "items": SEG_SCHEMA, "minItems": 1, "maxItems": 8}, SEG_SCHEMA,
                                    {"type": "string", "description": "JSON-encoded segments; record_facts parses it."}]},
             "source": {"type": "string"},
+            "takes_both": {"type": "boolean", "description": "record_facts: the owner said that they take both of two saved days of this flight. Only with source user."},
             "ics_text": {"type": "string", "description": "trip_import: the calendar file's text; read the file with read_file first."},
             "guide_text": {"type": "string", "description": "trip_import: optional guide text, read the same way."},
             "wake_id": {"type": "string", "pattern": "^w_[A-Za-z0-9_-]+$"},

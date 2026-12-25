@@ -45,7 +45,7 @@ def facts(ledger, trip_id):
     data, apart = _shown(raw), {row['segment_id'] for row in raw.get('segments') or [] if row.get('separate')}
     events = ((ledger.get('trip', trip_id) or {}).get('fields') or {}).get('events') if data.get('segments') else None
     if not isinstance(events, list):
-        return {**data, 'segments': _twice(data['segments'], raw['segments'], apart)} if data.get('segments') else data
+        return {**data, 'segments': _twice(data['segments'], raw['segments'], apart, ())} if data.get('segments') else data
     segments = []
     for segment in data['segments']:
         word = saved_word(events, segment)
@@ -58,18 +58,22 @@ def facts(ledger, trip_id):
             elif not word['cancelled'] and status == 'cancelled' and not later:
                 segment = {**segment, 'status': 'scheduled'}
         segments.append(segment)
-    return {**data, 'segments': _twice(segments, raw['segments'], apart)}
+    return {**data, 'segments': _twice(segments, raw['segments'], apart, events)}
 
 
-def _twice(segments, raw, apart):
+def _twice(segments, raw, apart, events):
     """Mark two flights that can hardly both be right: one number and route on different days within a week, both ahead, and nothing in between that brings the owner back.
-    The airline may have moved the flight by a day or more. Only the owner knows; `apart` holds those they said they take both of."""
+    The airline may have moved the flight by a day or more. Only the owner knows; `apart` holds those they said they take both of.
+    Two flights that each have their own booking are two."""
+    from .trips import is_stored_flight
+    booked = {row['segment_id']: {event['booking_action_id'] for event in events if isinstance(event, dict) and event.get('booking_action_id') and is_stored_flight(event, row)} for row in segments}
     leaves = lambda row: _time(row['scheduled_departure'])
     ahead = sorted((row for row in segments if row.get('status') not in {'cancelled', 'departed', 'landed'} and leaves(row) > dt.datetime.now(dt.timezone.utc)), key=leaves)
     pairs = {}
     for n, one in enumerate(ahead):  # Each with the next one of its kind, so that three of them don't raise three questions.
         other = next((row for row in ahead[n + 1:] if all(one[k] == row[k] for k in ('carrier', 'number', 'origin', 'destination'))), None)
-        if other and not {one['segment_id'], other['segment_id']} <= apart and maybe_one(one, other, ahead):
+        own = other and (booked[one['segment_id']], booked[other['segment_id']])
+        if other and not {one['segment_id'], other['segment_id']} <= apart and not (all(own) and own[0].isdisjoint(own[1])) and maybe_one(one, other, ahead):
             pairs.setdefault(one['segment_id'], other), pairs.setdefault(other['segment_id'], one)
     known = {row['segment_id']: row.get('timed_at') or row.get('observed_at') or '1970-01-01T00:00:00+00:00' for row in raw}
     return [{**row, 'twice': {**{k: pairs[row['segment_id']][k] for k in ('scheduled_departure', 'scheduled_arrival')}, 'since': known[pairs[row['segment_id']]['segment_id']]}} if row['segment_id'] in pairs else row
