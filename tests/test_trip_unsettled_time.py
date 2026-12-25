@@ -487,3 +487,27 @@ def test_news_says_that_armed_wakes_need_a_new_plan(root):
     tw.record_wake(Ledger(root), "porto", wake_id="w_1", armed=True, moment=moment)
     assert "plan_outdated" not in record(root, "10:00", "inbox")  # Planned with it.
     assert "action=plan" in record(root, "12:00", "user")["plan_outdated"]
+
+
+@pytest.mark.parametrize("late,reported", [("15:00", "14:00"), ("14:00", "13:30")])
+def test_a_delay_longer_than_the_flight_and_then_a_new_time_can_be_planned(root, late, reported):
+    record(root, "12:00", "inbox", status="delayed", estimated_departure=at(late))
+    record(root, reported, "inbox")
+    planned = tw.plan(Ledger(root), "porto")
+    assert planned["inputs"]["departure_at"][:16] == at(reported)[:16] and planned["not_settled"]
+
+
+def test_another_landing_doesnt_hide_a_delay(root):
+    send = lambda **times: dispatch(root, {"operation": "trip_watch_plan", "data": {"action": "record_facts", "trip_id": "porto", "source": "inbox", "segments": [{**leg("12:00", status="delayed", estimated_departure=at("14:00")), **times}]}})
+    send(scheduled_arrival=at("13:40"))
+    assert tw.status(Ledger(root), "porto")["leave_by"]["local_time"] == "11:30"
+
+
+def test_an_old_entry_beside_it_doesnt_stop_on_again(root):
+    record(root, "15:00", "user")
+    ledger = Ledger(root)
+    old = ledger.get("trip", "porto")["fields"]["events"][0]
+    ledger.put("trip", "porto", {"events": [old, {**old, "uid": "new", "start": at("15:00"), "end": at("16:00"), "status": "CANCELLED"}]})
+    record(root, "15:00", "user", status="cancelled")
+    assert record(root, "15:00", "user", status="scheduled")["entries_on_again"]
+    assert tf.facts(Ledger(root), "porto")["segments"][0]["status"] == "scheduled" and tw.status(Ledger(root), "porto")["leave_by"]["local_time"] == "12:30"

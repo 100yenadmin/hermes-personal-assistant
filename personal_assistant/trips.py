@@ -517,7 +517,7 @@ def flight_is_on(ledger, trip_id, flights, before, off):
         mine = [event for event in events for at in {flight["scheduled_departure"], before.get(flight["segment_id"], flight["scheduled_departure"]),
                                                            *(flight.get("moved_from", []) if flight["segment_id"] in off else [])}  # Its time now and the one before this word; if it was off, any earlier one.
                 if is_stored_flight(event, {**flight, "scheduled_departure": at})]
-        if any(_still_on(event) for event in mine):
+        if any(_still_on(event) and is_stored_flight(event, flight) for event in mine):  # At its time now: an old entry beside it proves nothing.
             continue
         heard = lambda event: (event.get("said") or {}).get("at") or event.get("cancelled_at") or event.get("verified_at") or ""
         for event in (event for event in mine if _cancelled(event) and not (heard(event) and _instant(heard(event)) > _instant(flight["observed_at"]))):  # Said before that: old news.
