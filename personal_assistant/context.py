@@ -145,7 +145,7 @@ def _alarm(row: dict[str, Any], ledger, *, wakes: bool = False) -> dict[str, Any
         wake = reminder_wake(row["action_id"], fields["due_at"])
     except (AttributeError, KeyError, ValueError):  # No date, or one without an offset: nothing can ring.
         return {"alarm": "This has no usable time, so nothing will ring: tell the owner, and set due_at with its offset."}
-    if (wake or wakes) and (problem := outdated(ledger, row)):
+    if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking" and (problem := outdated(ledger, row)):
         return {"alarm": problem}  # The wake reads its row before it speaks.
     if not wake:
         return {}

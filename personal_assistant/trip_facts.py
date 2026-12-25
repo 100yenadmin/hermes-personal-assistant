@@ -162,6 +162,8 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             if old and _time(seg['observed_at']) < _time(old['observed_at']):
                 continue
             merged = {**(old or {}), **seg}
+            if old and 'timed_at' not in old:  # Saved by an older version.
+                merged['timed_at'] = old['observed_at']
             away = bool(old) and _apart(old, seg, route=False) >= NEAR
             moved = bool(old) and any(abs(_time(seg[k]) - _time(old[k])) >= NEAR for k in ('scheduled_departure', 'scheduled_arrival'))
             if old and SOURCE_RANK[old['source']] > SOURCE_RANK[source]:
@@ -179,12 +181,10 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                 merged['moved_from'] = [at for at in dict.fromkeys(before_move) if at != seg['scheduled_departure']][-5:]
                 if not old or _apart(old, seg, route=False) != dt.timedelta(0):
                     merged['timed_at'] = now()  # Since when PA knows this departure: a reminder saved before that may have the old time.
-                elif 'timed_at' not in old:  # Saved by an older version.
-                    merged['timed_at'] = old['observed_at']
                 for k in ('estimated_departure', 'estimated_arrival') if moved else ():  # An estimate belongs to the schedule it was made for.
                     if k not in seg:
                         merged.pop(k, None)
-            touched |= bool(old) and (away or merged.get('status') != old.get('status') and 'cancelled' in (merged.get('status'), old.get('status')))
+            touched |= bool(old) and (_time(merged['scheduled_departure']) != _time(old['scheduled_departure']) or merged.get('status') != old.get('status') and 'cancelled' in (merged.get('status'), old.get('status')))
             changed_fields.update(k for k in (*SCHEDULE, *OPTIONAL, 'status') if merged.get(k) != (old or {}).get(k))
             saved[seg['segment_id']] = merged
         if len(saved) > 8:

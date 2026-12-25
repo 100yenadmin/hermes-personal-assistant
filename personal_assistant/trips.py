@@ -451,7 +451,8 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"],
               "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it, unless they already asked for that calendar change. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there."}
     if len(_codes(event)) > 1 and is_flight(event):
-        result["next_step"] += f" This entry names several flights, and all of them are {mark} now. If the owner meant only one, mark it {'confirmed' if mark == 'cancelled' else 'cancelled'} again, save that flight's status with trip_watch_plan action=record_facts, and say so."
+        result["next_step"] += (f" This entry names several flights, and all of them are {mark} now: tell the owner." + (
+            " If they meant only one, mark the entry confirmed again and save that flight's status with trip_watch_plan action=record_facts." if mark == "cancelled" else ""))
     if mark == "cancelled":
         result["still_planned"] = still_planned(events, event)
         result["next_step"] += (" Tell the owner what this does to each entry in still_planned that depends on it, and the first deadline.")

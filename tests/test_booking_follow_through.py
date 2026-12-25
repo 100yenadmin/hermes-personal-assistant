@@ -736,7 +736,7 @@ def test_the_booking_mail_read_again_does_not_bring_a_cancelled_flight_back(tmp_
         "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": FLIGHT_AT, "scheduled_arrival": "2099-03-02T18:00:00+07:00",
         "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}])
     assert again["segments"][0]["status"] == status and ("If the owner says" in again.get("tell_owner", "")) == (source == "inbox")
-    assert ("wakes" in look()) == (source == "user")
+    assert ("wakes" in look()) == (source == "user") and ("calendar" in again) == (source == "user")
 
 
 def test_a_ringing_alarm_reads_that_its_flight_is_off(tmp_path):
@@ -765,3 +765,18 @@ def test_a_look_at_the_trip_shows_the_moved_flight_and_its_reminder(tmp_path):
     ledger.put("trip", "T2", {"events": []}, title="Other", status="active")
     named = lambda trip: [item["action_id"] for item in call("next_action", trip_id=trip)["candidates"]]
     assert named("T1") == ["b1:reminder:1"] and named("T2") == []
+
+
+def test_a_reminder_corrected_under_an_older_version_stays_right_when_a_mail_repeats_the_flight(tmp_path):
+    ledger, call, fly, look = flight_trip(tmp_path)
+    fly()
+    fly("2099-03-02T10:06:00+07:00", "2099-03-02T14:00:00+07:00")
+    call("action_upsert", action_id="b1:reminder:1", action_type="commitment", status="pending", fields={"due_at": "2099-03-02T07:06:00+07:00"})
+    facts = ledger.get("action", "pa:trip-facts:T1")["fields"]
+    [flight] = facts["segments"]
+    flight.pop("timed_at")  # As 0.38 saved it.
+    ledger.put("action", "pa:trip-facts:T1", {"segments": [flight]})
+    call("trip_watch_plan", action="record_facts", trip_id="T1", source="inbox", segments=[{
+        "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": "2099-03-02T10:06:00+07:00",
+        "scheduled_arrival": "2099-03-02T14:00:00+07:00", "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}])
+    assert len(look()["wakes"]) == 1
