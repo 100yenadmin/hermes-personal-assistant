@@ -397,7 +397,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import moves_reminder, outdated, reminder_wake, with_wake
+        from .booking_follow_through import BOOKING_OFF, moves_reminder, outdated, reminder_wake, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         if booked and "left_out" in existing["fields"]:  # Whatever the owner says now counts, not that a readback once left it out.
             data["remove"] = [*(data.get("remove") or []), "left_out"]
@@ -405,7 +405,8 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             wake = reminder_wake(identity, fields["due_at"])  # Refuses a time without an offset before anything is written.
             if existing["status"] != "cancelled":  # A reminder of a cancelled booking comes back only when asked for.
                 data.setdefault("status", "pending")
-            return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake)
+            row = _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
+            return {**row, "next_step": BOOKING_OFF} if row["status"] == "pending" and outdated(ledger, row) == BOOKING_OFF else with_wake(row, wake)
         if booked and existing["fields"].get("due_at") and existing["status"] == "cancelled" and data.get("status") == "pending":
             if "due_at" not in fields and (problem := outdated(ledger, existing)):
                 raise ValueError("nothing was changed. " + problem)

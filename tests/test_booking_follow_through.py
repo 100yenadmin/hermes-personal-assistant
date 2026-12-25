@@ -921,3 +921,54 @@ def test_another_reminder_at_the_time_of_a_handled_one_is_set_and_old_times_are_
     old = record(at("Drop the bags", "10:30"))
     assert old["wakes"] == [] and "now leaves at 2099-03-02T10:06" in old["next_step"]
     assert "now leaves at" in call("context", kind="action", action_id="b1:reminder:2")["action"]["alarm"]
+
+
+def test_only_the_flight_that_is_back_names_its_reminders_however_it_was_cancelled(tmp_path):
+    from personal_assistant.booking_follow_through import complete
+    ledger, call, fly, look = flight_trip(tmp_path)
+    put = lambda name, status, **fields: call("action_upsert", action_id=f"{name}:reminder:1", action_type="commitment", status=status, fields=fields)
+    at = lambda day, time: f"2099-03-{day:02}T{time}:00+07:00"
+    for name, kind, title, start in (("b2", "flight", "Flight home", at(9, "12:06")), ("b3", "flight", "Flight ZZ 143 AAA-BBB", at(9, "18:06")), ("b4", "car", "Car for ZZ 143", FLIGHT_AT)):
+        ledger.put("action", name, {"title": title, "verified_at": "2099-01-01T00:00:00+00:00", "booked_item": {"kind": kind}}, action_type="commitment", status="verified", trip_id="T1")
+        complete(ledger, name, {"kind": kind, "title": title, "start": start, "timezone": "Asia/Bangkok"}, [{"label": "Leave", "due_at": start.replace("T1", "T0")}], "T1")
+    for name in ("b1", "b2", "b3", "b4"):
+        put(name, "cancelled")
+    seg = {"carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": FLIGHT_AT, "scheduled_arrival": "2099-03-02T16:00:00+07:00",
+           "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}
+    save = lambda source, **more: call("trip_watch_plan", action="record_facts", trip_id="T1", source=source, segments=[{**seg, **more}])
+    named = lambda answer: [row["action_id"] for row in answer.get("still_off", [])]
+    save("inbox")
+    save("inbox", status="cancelled")
+    # Cancelled by a mail, on again by the owner's word on the entry, which itself was never cancelled.
+    [uid] = [event["uid"] for event in ledger.get("trip", "T1")["fields"]["events"] if event.get("booking_action_id") == "b1"]
+    assert named(call("trip_watch_plan", action="mark_entry", trip_id="T1", entry=uid, mark="confirmed", quote="It is on")) == ["b1:reminder:1"]
+    save("user", status="cancelled")
+    back = save("user")
+    assert named(back) == ["b1:reminder:1"] and "ask which ones to set again" in back["tell_owner"]
+
+
+def test_a_reminder_with_a_new_time_gets_no_alarm_while_its_booking_is_off(tmp_path):
+    from personal_assistant.booking_follow_through import complete
+    ledger, call, fly, look = flight_trip(tmp_path)
+    put = lambda status, **fields: call("action_upsert", action_id="b1:reminder:1", action_type="commitment", status=status, fields=fields)
+    fly()
+    fly(status="cancelled")
+    told = put("pending", due_at="2099-03-02T10:00:00+07:00")
+    assert "wakes" not in told and "source user" in told["next_step"]
+    put("cancelled")
+    fly("2099-03-02T10:06:00+07:00", "2099-03-02T14:00:00+07:00")
+    with pytest.raises(ValueError, match="with status pending"):
+        put("pending")
+
+
+@pytest.mark.parametrize("label,left_out", [("Head to the airport", False), ("Leave for the airport", True)])
+def test_an_old_readback_arms_no_old_time_under_another_name_or_after_it_was_left_out(tmp_path, label, left_out):
+    from personal_assistant.booking_follow_through import complete
+    ledger, _, fly, look = flight_trip(tmp_path)
+    item = {"kind": "flight", "title": "Flight ZZ 143 AAA-BBB", "start": FLIGHT_AT, "timezone": "Asia/Bangkok"}
+    fly()
+    if left_out:
+        complete(ledger, "b1", item, [], "T1")
+    fly("2099-03-02T10:06:00+07:00", "2099-03-02T14:00:00+07:00")
+    old = complete(ledger, "b1", item, [{"label": label, "due_at": "2099-03-02T11:06:00+07:00"}], "T1")
+    assert old["wakes"] == [] and f"{label} (b1:reminder:1): This flight now leaves at 2099-03-02T10:06" in old["next_step"]

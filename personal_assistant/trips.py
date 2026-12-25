@@ -444,6 +444,8 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
                          + "; ".join(f"{names[i][:60]} ({event.get('start')}, uid {event.get('uid')})" for i, event in sorted(enumerate(events), key=lambda pair: pair[0] not in (found or around))[:8]))
     event, stamp, invalid = events[found[0]], now(), {}
     was_off = any(map(_cancelled, copies))
+    from .trip_facts import facts
+    before = {row["segment_id"]: row["status"] for row in facts(ledger, trip_id).get("segments") or []}
     for copy in copies:
         if str(copy.get("status")).upper() != mark.upper() and copy.get("source_record_id"):
             invalid[copy["source_record_id"]] = ["status"]
@@ -454,9 +456,9 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     if len(_codes(event)) > 1 and is_flight(event):
         result["next_step"] += (f" This entry may name several flights, and all of them are {mark} now: tell the owner." + (
             " If they meant only one, mark the entry confirmed again and save that flight's status with trip_watch_plan action=record_facts." if mark == "cancelled" else ""))
-    if mark == "confirmed" and was_off:
-        from .booking_follow_through import STILL_OFF, silenced
-        if off := silenced(ledger, {copy["booking_action_id"] for copy in copies if copy.get("booking_action_id")}):
+    if mark == "confirmed":
+        from .booking_follow_through import STILL_OFF, back_on
+        if off := back_on(ledger, trip_id, before, {copy["booking_action_id"] for copy in copies if was_off and copy.get("booking_action_id")}):
             result["still_off"] = off
             result["next_step"] += " " + STILL_OFF
     if mark == "cancelled":

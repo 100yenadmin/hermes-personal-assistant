@@ -227,17 +227,11 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             ('old_time', 'This cancellation names the time before the flight was moved, so the flight stays on at kept_departure. Tell the owner what was reported. '
                          'If it is cancelled altogether, record that with its current time.')) if reason in reasons))
     now_seen = {row['segment_id']: row for row in result['segments']}
-    back = [row for name, row in now_seen.items() if seen.get(name) == 'cancelled' and row['status'] != 'cancelled']
     off_again = [name for name, row in now_seen.items() if row['status'] == 'cancelled' and seen.get(name, 'cancelled') != 'cancelled' and name in said_on]
     if off_again and source != 'user':
         result['tell_owner'] = ' '.join(filter(None, [result.get('tell_owner'), 'The owner had said that this flight is on, and this report says that it is cancelled. It may be the old '
-                                                      'mail read again: tell them and ask before you cancel its reminders.']))
-    if back:
-        from .booking_follow_through import STILL_OFF, silenced
-        from .trips import _codes, is_flight, names_flight
-        events = ((ledger.get('trip', trip_id) or {}).get('fields') or {}).get('events') or []
-        off = silenced(ledger, {event.get('booking_action_id') for event in events if isinstance(event, dict) and event.get('booking_action_id')
-                                and any(names_flight(event, row) or is_flight(event) and not _codes(event) for row in back)})
-        if off:
-            result.update(still_off=off, next_step=STILL_OFF)
+                                                      'mail read again: tell them and ask. Until they answer, set no alarm, but leave its reminders and wakes as they are.']))
+    from .booking_follow_through import STILL_OFF, back_on
+    if off := back_on(ledger, trip_id, seen):
+        result.update(still_off=off, tell_owner=' '.join(filter(None, [result.get('tell_owner'), STILL_OFF])))
     return result
