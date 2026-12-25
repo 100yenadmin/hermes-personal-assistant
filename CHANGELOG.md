@@ -4,39 +4,42 @@
 
 ## 0.40.0-rc.1 — 2026-12-27
 
-If an airline's mail and the saved time of a flight differ, PA names both until the owner decides, and counts from the earlier departure. A flight that is on again counts as on. PA's records can be searched by word. The install check held 0.39.0-rc.1 back for the first two, so the owner's pilot profile still runs 0.37.0-rc.1, and this version is next in line for that check. If you come from 0.37, read the notes of 0.38 and 0.39 below too: you get all three versions.
+If an airline's mail gives another time for a flight than the one saved as the owner's word, PA names both until the owner decides, and counts from the earlier departure. A flight that is on again counts as on. PA's records can be searched by word. The pilot check held 0.39.0-rc.1 back for the first two, so the owner's pilot profile still runs 0.37.0-rc.1, and this version is next in line for that check. If you come from 0.37, read the notes of 0.38 and 0.39 below too: you get all three versions.
 
 **What an owner may notice**
 
-- **Two departure times, both told (#478, #479).** Up to 0.38, PA's guide named only the owner as the source of a flight, so one that came from a mail was often saved as the owner's word, too. Since 0.39 a mail doesn't overrule the owner's word. So an airline mail that moved such a flight from 12:00 to 10:00 was refused and mentioned only once. Now PA keeps the reported time beside the saved one and names both in a new chat, in the trip, in the day plan and when the reminder rings. Until the owner decides, the time to leave, the alarms and the trip plan count from the earliest departure that is still ahead, and what comes after the flight from the latest landing. The owner's word settles it. In test chats with a trip saved by 0.37, PA named both times in a new chat in 6 of 6 and moved the reminder to 07:30 with an alarm; when the owner said that 12:00 was right, it moved it back in 8 of 8. Without this change, the state of 26 December also named both times in 2 of 2, but left the reminder at 09:30, too late, and without an alarm.
-- **On again is on again (#475, #478, #479).** When the owner says that a cancelled flight is back on, at the same or a new time, the trip and the flight agree again. Its reminders that went off with it are set again and named; one that the owner had switched off is asked about, and "leave it off for good" is kept.
-- **Nothing that the owner didn't say (#475, #478).** The old booking mail, read again, doesn't bring a cancelled flight back and doesn't move a flight back from its new time.
+- **Two departure times, both told (#478, #479).** Up to 0.38, PA's guide named only the owner as the source of a flight, so one that came from a mail was often saved as the owner's word, too. Since 0.39 a mail doesn't overrule the owner's word. So an airline mail that moved such a flight from 12:00 to 10:00 was refused and mentioned only once. Now PA keeps the reported time beside the saved one and names both in a new chat, in the trip, in the day plan and when the reminder rings. Until the owner decides, the time to leave, the alarms and the trip plan count from the earliest departure that is still ahead, and what comes after the flight from the latest landing. The owner's word settles it. If the saved time came from a mail itself, PA follows the newer mail without a question. A cancellation by mail for the saved time counts at once, also for a flight the owner entered.
+- **In test chats** with a trip saved by 0.37, PA named both times in a new chat in 6 of 6 and moved the reminder to 07:30 with an alarm; when the owner said that 12:00 was right, it moved it back in 8 of 8. Without this change, the state of 26 December also named both times in 2 of 2, but left the reminder at 09:30, too late, and without an alarm.
+- **On again is on again (#475, #478, #479).** When the owner says that a cancelled flight is back on, at the same or a new time, it counts as on in the trip, too. The trip's entry keeps its old time, and PA goes by the new one. Reminders that went off with the flight are set again and named; PA asks about one that the owner had switched off.
+- **An old booking mail changes nothing by itself (#475, #478).** Read again, it doesn't bring back a flight that the owner had saved and cancelled, and doesn't move a flight back from its new time. PA may ask about it, and counts from the earlier time until that is answered.
 - **Reminders keep their identity (#475).** If a booking is recorded again without one of its reminders, PA names the one that is now cancelled. Before, leaving out the first of two cancelled the wrong one.
-- **What a report would break (#478, #479, #481).** If the newer report would make the owner miss the next flight, `disruption` says so, and that it depends on the report. A meeting between the saved and the reported landing is named as out of reach. Once the owner has decided, nothing of the report stays in the plan. The assistant is then told to close the question about it that it had written down itself. In test chats it now did so in 3 of 3, before in 0 of 3.
+- **What a report would break (#478, #479, #481).** If the newer report would make the owner miss the next flight, PA's check for missed connections says so, and that it depends on the report. A meeting between the saved and the reported landing is named as out of reach. Once the owner has decided, nothing of the report stays in the plan. The assistant is then told to close the question about it that it had written down itself. In test chats it now did so in 3 of 3, before in 1 of 3.
 - **The calendar rule, the same everywhere (#478).** Several guide texts still allowed more than the rule of 0.39. Now all say: PA adds a private event without asking only if calendar writing was set up; for a booking it leaves events with guests, and shared or work calendars, alone; a yes covers only the entries it named.
 
-**Search by word (#469).** `pa(operation="context", data={"query": "..."})` finds trips, their entries, rows, saved wishes, people and procedures by their words, and says what it didn't search. In test chats every answer was right before, too; it now takes about half the steps (8 instead of 14.5 tool calls with 45 rows, 7 to 9 instead of 16 to 25 with 400). It knows no synonyms and doesn't correct spelling.
+**Search by word (#469).** `pa(operation="context", data={"query": "..."})` finds trips, their entries, rows, saved wishes, people and procedures by their words. Expenses, time records and setup answers are never searched; if it finds nothing, it says so. In test chats every answer was right before, too; it now takes about half the steps (typically 8 instead of 14.5 tool calls with 45 rows, 7 to 9 instead of 16 to 25 with 400). It knows no synonyms and doesn't correct spelling.
 
 **Hermes (#467).** PA reads where a message came from through Hermes's public name only. The answer is the same on six Hermes versions.
 
 **In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8, the guided setup up to the first trip offer, all five flight and weather alert tests, a booking reminder whose alarm had been forgotten, and the desk hooks in watching mode all worked with made-up data.
 
-**Tests (repository only; #466, #476).** The gateway proofs for the forgotten alarm and for the desk are part of the repository. The install check no longer fails when git tidies up in the background.
+**Tests (repository only; #466, #476).** The gateway proofs for the forgotten alarm and for the desk are part of the repository. The test installation on GitHub no longer fails when git tidies up in the background.
 
 **Known limits**
 
-- A departure reported less than 45 minutes earlier doesn't move the wakes of the trip plan at first, as with moves that PA accepts; planning again while the question is open does. The time to leave does count it.
-- A flight moved by exactly a day, or by 18 hours or more to another day, is still saved as a second flight. If the older copy is recorded as cancelled, PA now asks which of the two the owner takes before it touches the reminder.
-- Anyone who goes back to 0.37 to 0.39 keeps their data, but those versions show only the saved time of a flight, not the open question. Restart the gateway right after it.
-- `not_settled` names the scheduled times of a report, not its estimate. This and other rare cases of flights and reminders are in #472.
-- The limits of 0.39 for plans made between two flights, for alarms set in another chat, for `unchecked` rows on the desk and for the calendar rule, which no code enforces, still hold.
+- **HeartBeat's quiet hours, 22:00 to 08:00 unless changed, can hold a 07:30 alarm back.** For an early flight, set your own alarm too.
+- A flight moved by exactly a day, or by 18 hours or more to another day, is still saved as a second flight. PA doesn't ask about it, and the old time to leave stays until the old flight is recorded as cancelled. Then PA asks which of the two the owner takes before it touches the reminder.
+- If a flight was saved from a mail and the owner said that it is cancelled, a mail with a new time still puts it on again without a word, while the trip's entry stays cancelled (#472).
+- A reminder that was cancelled with its flight before this update is only asked about when the flight is on again. In 1 of 3 test chats with a flight on again at its old time, the assistant set the alarm only in the next chat.
+- A departure reported less than 45 minutes earlier doesn't move the alarms of an existing trip plan, as with moves that PA accepts. The time to leave does count it.
 - In 1 of 22 test chats the assistant said that no reminder to leave was set, although one was, and offered another.
-- A question that `pa_desk` recorded, or one saved without its trip, isn't named after the owner's decision.
+- PA's open question names the scheduled times of a report, not its estimate. This and other rare cases of flights and reminders are in #472.
+- **Going back.** The warnings of 0.38 and 0.39 below still apply, also for importing a calendar again on 0.37. Versions 0.37 to 0.39 show only the saved time of a flight, not the open question, and a decision made there doesn't close it: after updating again, answer it once more. Restart the gateway right after going back.
+- The other limits of 0.38 and 0.39 still hold: plans made between two flights, `/new`, alarms set in another chat, a booking recorded twice, time zone changes (#433), `unchecked` rows on the desk, no lock behind the yes for mail and invitations, and the calendar rule, which no code enforces.
 - Not tried: a real airline mail, a real Telegram chat on this version, and a weaker model on the new texts.
 
 Python files change, so the gateway needs a restart.
 
-**No lab result in this release.** The scorecard in `releases/0.40.0-rc.1/` is CI-only, so every lab cell reads unproven.
+**No lab result in this release.** The scorecard in `releases/0.40.0-rc.1/` comes from automatic tests only, so every lab cell reads unproven.
 
 ## 0.39.0-rc.1 — 2026-12-26
 
