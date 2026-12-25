@@ -18,7 +18,7 @@ PA asks before it changes an event on the owner's calendar, a reminder without a
 
 **On the desk (#464).** `pa_desk list` now says to look in `pulse list` before a new reminder is made, if the old one was never confirmed.
 
-**How much the flight changes alter a chat: little.** In 18 test chats about a moved flight, Claude Opus 5.6 told the owner the missed connection and the right time to leave every time, 9 of 9 on 0.38 and 9 of 9 with the two changes (#455). It compares the times itself. What the two flight changes add is a clean record, for the daily brief, for the trip alerts and for models that don't compare.
+**How much #454 and #456 alter a chat: little.** In 18 test chats about a moved flight, Claude Opus 5.6 told the owner the missed connection and the right time to leave every time, 9 of 9 on 0.38 and 9 of 9 with the two changes (#455). It compares the times itself. What the two flight changes add is a clean record, for the daily brief, for the trip alerts and for models that don't compare. #471 is different: there the answers did change, see above.
 
 **Hermes v1.1.0 (#458).** Every change is now tested on Hermes v1.1.0 (`064c0c9d`) and on v1.0.8: the install with the security scan on, the desk hooks, and the whole test suite in that Hermes's own environment, where a skipped test counts as a failure. Two test chats on v1.1.0 went right (#459).
 
@@ -31,8 +31,9 @@ PA asks before it changes an event on the owner's calendar, a reminder without a
 - A plan made while the owner is already between two flights, or several changes in one mail, can still confuse the order of flights (#438).
 - PA can't see by itself whether a booking reminder rings. It has to look at `pulse list`, which shows only the wakes of the current chat, so an alarm from another chat, or one that was set by hand with an older version, can be set a second time.
 - A flight moved by 18 hours or more to another day is still saved as a second flight, and the old one stays on, with its leave time, until it is recorded as cancelled. A trip that already holds a moved flight twice keeps both.
+- If the owner entered a flight and it was cancelled, a mail that says it is on again doesn't bring it back: PA tells the owner, and their word does. If the flight itself was saved from a mail, reading the booking mail again can still bring it back (#472).
 - An entry for two flights that has a time, at the same start as the flight's own entry, is still marked together with it.
-- **Going back to 0.37 or 0.38** works with the same data, but the gateway has to be restarted right after it, or trip calls can fail. Saving a moved flight there again can store it twice, and cancelling it there can leave one copy on, with its leave time. 0.37 also doesn't know saved cancellations, and importing the calendar again there can remove them.
+- **Going back to 0.37 or 0.38** works with the same data, but the gateway has to be restarted right after it, or trip calls can fail. Saving a moved flight there again can store it twice, and cancelling it there can leave one copy on, with its leave time. 0.37 also doesn't know saved cancellations, and importing the calendar again there can remove them. If a flight moves while you are back there, 0.39 can later miss that its reminder is old: check the reminders of moved flights after updating again.
 - The desk's "will it ring" check needs a HeartBeat that can answer it. HeartBeat v0.7.0 and older can't, and rows with a reminder then say `unchecked`.
 - The calendar rule is an instruction to the assistant. No code watches the calendar tool. With calendar writing set up, PA may add flight and hotel times, and check-in and leave-for-airport reminders, as private events without asking each time, as before.
 - A booking recorded again without its reminders cancels them without saying so, and other edge cases of reminders and flights are listed in #472.
