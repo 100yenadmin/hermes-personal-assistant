@@ -443,16 +443,24 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
         raise ValueError(("no entry fits" if not found else "more than one entry fits") + "; use one uid: "
                          + "; ".join(f"{names[i][:60]} ({event.get('start')}, uid {event.get('uid')})" for i, event in sorted(enumerate(events), key=lambda pair: pair[0] not in (found or around))[:8]))
     event, stamp, invalid = events[found[0]], now(), {}
+    was_off = any(map(_cancelled, copies))
+    from .trip_facts import facts
+    before = {row.get("segment_id"): row.get("status") for row in facts(ledger, trip_id).get("segments") or []}
     for copy in copies:
         if str(copy.get("status")).upper() != mark.upper() and copy.get("source_record_id"):
             invalid[copy["source_record_id"]] = ["status"]
         copy.update(said={"quote": safe_text(quote.strip()), "at": stamp, "source": _source_facts(copy)}, status=mark.upper())
     ledger.put("trip", trip_id, {"events": events}, invalidate=invalid)
     result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"],
-              "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it, unless they already asked for that calendar change. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there."}
+              "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it, unless they already asked for or said yes to that same calendar change. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there."}
     if len(_codes(event)) > 1 and is_flight(event):
-        result["next_step"] += (f" This entry names several flights, and all of them are {mark} now: tell the owner." + (
+        result["next_step"] += (f" This entry may name several flights, and all of them are {mark} now: tell the owner." + (
             " If they meant only one, mark the entry confirmed again and save that flight's status with trip_watch_plan action=record_facts." if mark == "cancelled" else ""))
+    if mark == "confirmed":
+        from .booking_follow_through import STILL_OFF, back_on
+        if off := back_on(ledger, trip_id, before, {copy["booking_action_id"] for copy in copies if was_off and copy.get("booking_action_id")}):
+            result["still_off"] = off
+            result["next_step"] += " " + STILL_OFF
     if mark == "cancelled":
         result["still_planned"] = still_planned(events, event)
         result["next_step"] += (" Tell the owner what this does to each entry in still_planned that depends on it, and the first deadline.")
@@ -463,7 +471,7 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
                                and row["fields"].get("booking_action_id") in bookings]
         if result["reminders"]:
             result["next_step"] += (" reminders still belong to this booking: set each one's status to cancelled with action_upsert, and cancel its "
-                                    "pulse wake if it has one.")
+                                    "pulse wake if it has one. If the owner wants one off even if the booking comes back, add fields auto_off false.")
         from .trip_facts import facts
         segments = facts(ledger, trip_id).get("segments")
         if segments and not any(saved_word([event], segment) for segment in segments):

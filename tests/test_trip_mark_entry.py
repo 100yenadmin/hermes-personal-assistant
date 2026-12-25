@@ -620,8 +620,8 @@ def test_one_of_two_flights_in_an_entry_does_not_take_the_other_off(ledger):
     mark(ledger, "ZZ 712")  # An entry of its own goes first.
     assert {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]} == {"both": "CONFIRMED", "own": "CANCELLED"}
     done = mark(ledger, "both")
-    assert done["status"] == "CANCELLED" and "names several flights, and all of them are cancelled now" in done["next_step"]
-    assert "names several" not in mark(ledger, "own")["next_step"]
+    assert done["status"] == "CANCELLED" and "may name several flights, and all of them are cancelled now" in done["next_step"]
+    assert "name several" not in mark(ledger, "own")["next_step"]
 
 
 @pytest.mark.parametrize("uid,name", [("fly", "ZZ 712"), ("stay", "Hotel Papillon")])

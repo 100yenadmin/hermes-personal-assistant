@@ -397,12 +397,26 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import moves_reminder, reminder_wake, with_wake
+        from .booking_follow_through import BOOKING_OFF, moves_reminder, outdated, reminder_wake, with_wake
+        booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
+        if booked:
+            before = existing["fields"].get("auto_off")
+            if data.get("status") == "cancelled" and fields.get("auto_off") is not False and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
+                fields = {**fields, "auto_off": True}  # It goes off with its booking, unless the caller says that the owner wants it off for good.
+            elif before and "auto_off" not in fields:  # Whatever the owner says now counts.
+                data["remove"] = [*(data.get("remove") or []), "auto_off"]
         if moves_reminder(existing, fields):
             wake = reminder_wake(identity, fields["due_at"])  # Refuses a time without an offset before anything is written.
             if existing["status"] != "cancelled":  # A reminder of a cancelled booking comes back only when asked for.
                 data.setdefault("status", "pending")
+            if data.get("status", existing["status"]) == "pending" and outdated(ledger, existing) == BOOKING_OFF:
+                raise ValueError("nothing was changed. " + BOOKING_OFF)  # Saved without an alarm, it would stay silent once the booking is on again.
             return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake)
+        if booked and existing["fields"].get("due_at") and existing["status"] != "pending" and data.get("status") == "pending":
+            if (problem := outdated(ledger, existing)) and ("due_at" not in fields or problem == BOOKING_OFF):
+                raise ValueError("nothing was changed. " + problem)
+            wake = reminder_wake(identity, existing["fields"]["due_at"])
+            return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake, back=True)
         return _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
     identity = data.pop("action_id")
     if str(identity).startswith("pa:browser-session:"):  # Every remaining op here mutates the action row.
