@@ -158,8 +158,8 @@ ARM = ("pass each entry of wakes to pulse. A reminder is set only when the answe
        "armed: true; pass on any delay it mentions, and with owner_asked_ignored say that it may be skipped. If pulse is missing or refuses, say that the reminder is not set.")
 
 
-OLD_EVENT = ("If the old booking is on the owner's calendar, name that event and ask before you change or remove it, unless they already said yes to that "
-             "calendar change; a yes to only the move or the cancellation isn't one. After a move, change that event with their yes and add no second one. "
+OLD_EVENT = ("If the old booking is on the owner's calendar, name that event and ask before you change or remove it, unless they already asked for or said yes to that "
+             "same calendar change, with this new time; a yes to only the move or the cancellation isn't one. After a move, change that event with their yes and add no second one. "
              "Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there.")
 
 
@@ -286,7 +286,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
                 ledger.put("action", reminder_id, {}, status="cancelled")
                 cancelled_reminders.append(reminder_id)
     trip_item = add_booked_item(ledger, trip_id, item, identity) if item is not None and trip_id else None
-    reminder_ids, wakes = [], []
+    reminder_ids, wakes, left_off, dropped = [], [], [], []
     for n in (range(1, 4) if item is not None else ()):
         reminder_id = f"{identity}:reminder:{n}"
         if n <= len(reminders):
@@ -297,16 +297,22 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
                 fields["trip_ref"] = trip_id
             old = ledger.get("action", reminder_id)
             # A reminder the owner already handled stays handled unless its time changed.
-            keep = old and old["status"] in _HANDLED and old["fields"].get("due_at") == reminder["due_at"]
+            same = old and old["fields"].get("due_at") == reminder["due_at"]
+            # Cancelled by the owner is handled too; cancelled here, because a readback left it out, is not.
+            off = same and old["status"] == "cancelled" and not old["fields"].get("left_out")
+            keep = off or same and old["status"] in _HANDLED
             ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
-                       remove=[] if trip_id else ["trip_ref"])
+                       remove=["left_out", *([] if trip_id else ["trip_ref"])])
+            if off:
+                left_off.append(reminder["label"])
             reminder_ids.append(reminder_id)
             if not keep and (wake := reminder_wake(reminder_id, reminder["due_at"])):
                 wakes.append(wake)
         else:
             old = ledger.get("action", reminder_id)
             if old and old["status"] not in _HANDLED | {"cancelled"}:
-                ledger.put("action", reminder_id, {}, status="cancelled")
+                ledger.put("action", reminder_id, {"left_out": True}, status="cancelled")
+                dropped.append({"action_id": reminder_id, "title": old["fields"].get("title"), "due_at": old["fields"].get("due_at")})
     ics_path = export_booked_item(ledger, identity, item) if item is not None else None
     try:
         # pa-setup writes daily_ops.config.json in the profile; the plugin process does not run from there.
@@ -362,7 +368,13 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
     if replaces is not None:
         result["next_step"] = (OLD_EVENT + " " + result["next_step"]).strip()
         if (item or {}).get("kind") == "flight" and trip_id and (ledger.get("action", "pa:trip-facts:" + trip_id) or {}).get("fields", {}).get("segments"):
-            result["next_step"] += " This trip has stored flights, which still show the old one: save the new flight, and the old one's status if it changed, with trip_watch_plan action=record_facts."
+            result["next_step"] += " This trip has stored flights, which still show the old one. Save the new flight with trip_watch_plan action=record_facts, and the old one as cancelled for this trip, unless it is the same flight at a new time."
+    if left_off:
+        result["next_step"] = (f"Cancelled earlier, so still off: {'; '.join(left_off)}. Tell the owner, and set one again only if they want it: status pending with action_upsert. " + result["next_step"]).strip()
+    if dropped:
+        result["dropped_reminders"] = dropped
+        result["next_step"] = ("This readback left out dropped_reminders, so they are cancelled now: cancel each one's wake if pulse list shows one, and tell the owner. "
+                               "If that wasn't meant, record the readback again with them. " + result["next_step"]).strip()
     if wakes:
         result["next_step"] = ("Nothing reminds the owner yet: " + ARM + " " + result["next_step"]).strip()
     if tracked:

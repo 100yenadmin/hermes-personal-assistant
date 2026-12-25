@@ -363,7 +363,7 @@ def test_a_moved_reminder_asks_for_a_new_wake_and_a_dropped_one_for_none(ledger)
     stored = ledger.get("action", f"{ACTION}:reminder:1")["fields"]["due_at"]
     assert f"its due_at is {stored}," in new["note"] and f"its due_at is {stored}," not in old["note"]  # The old wake stays silent.
     dropped = record(ledger, coming())["follow_through"]
-    assert dropped["wakes"] == [] and "pulse" not in dropped["next_step"]
+    assert dropped["wakes"] == [] and "Nothing reminds the owner yet" not in dropped["next_step"]
 
 
 @pytest.mark.parametrize("told", [False, True])
@@ -728,14 +728,18 @@ def test_a_cancelled_entry_and_an_odd_row_need_no_stored_flight(tmp_path):
 
 
 @pytest.mark.parametrize("source,status", [("inbox", "cancelled"), ("user", "scheduled")])
-def test_the_booking_mail_read_again_does_not_bring_a_cancelled_flight_back(tmp_path, source, status):
-    _, call, fly, look = flight_trip(tmp_path)
+@pytest.mark.parametrize("first", ["inbox", "user"])
+def test_the_booking_mail_read_again_does_not_bring_a_cancelled_flight_back(tmp_path, first, source, status):
+    _, call, _, look = flight_trip(tmp_path)
+    fly = lambda **more: call("trip_watch_plan", action="record_facts", trip_id="T1", source=first, segments=[{
+        "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": FLIGHT_AT, "scheduled_arrival": "2099-03-02T18:00:00+07:00",
+        "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok", **more}])
     fly()
     assert "name that event and ask" in fly(status="cancelled")["calendar"]
     again = call("trip_watch_plan", action="record_facts", trip_id="T1", source=source, segments=[{
         "carrier": "ZZ", "number": "143", "origin": "AAA", "destination": "BBB", "scheduled_departure": FLIGHT_AT, "scheduled_arrival": "2099-03-02T18:00:00+07:00",
         "origin_timezone": "Asia/Bangkok", "destination_timezone": "Asia/Bangkok"}])
-    assert again["segments"][0]["status"] == status and ("If the owner says" in again.get("tell_owner", "")) == (source == "inbox")
+    assert again["segments"][0]["status"] == status and ("source user" in again.get("tell_owner", "")) == (source == "inbox") and ("calendar" in again) == (source == "user")
     assert ("wakes" in look()) == (source == "user")
 
 
@@ -765,3 +769,19 @@ def test_a_look_at_the_trip_shows_the_moved_flight_and_its_reminder(tmp_path):
     ledger.put("trip", "T2", {"events": []}, title="Other", status="active")
     named = lambda trip: [item["action_id"] for item in call("next_action", trip_id=trip)["candidates"]]
     assert named("T1") == ["b1:reminder:1"] and named("T2") == []
+
+
+def test_a_reminder_left_out_is_named_and_one_the_owner_cancelled_stays_off(tmp_path):
+    from personal_assistant.booking_follow_through import complete
+    ledger, call, _, look = flight_trip(tmp_path)
+    item = {"kind": "flight", "title": "Flight ZZ 143 AAA-BBB", "start": FLIGHT_AT, "timezone": "Asia/Bangkok"}
+    reminder = {"label": "Leave for the airport", "due_at": "2099-03-02T11:06:00+07:00"}
+    without = complete(ledger, "b1", item, [], "T1")
+    assert [row["action_id"] for row in without["dropped_reminders"]] == ["b1:reminder:1"] and "tell the owner" in without["next_step"]
+    back = complete(ledger, "b1", item, [reminder], "T1")
+    assert len(back["wakes"]) == 1 and look()["status"] == "pending" and "dropped_reminders" not in back
+    call("action_upsert", action_id="b1:reminder:1", action_type="commitment", status="cancelled", fields={})
+    again = complete(ledger, "b1", item, [reminder], "T1")
+    assert again["wakes"] == [] and look()["status"] == "cancelled" and "still off: Leave for the airport" in again["next_step"]
+    moved = complete(ledger, "b1", item, [{**reminder, "due_at": "2099-03-02T10:06:00+07:00"}], "T1")
+    assert len(moved["wakes"]) == 1 and look()["status"] == "pending"

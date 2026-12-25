@@ -449,9 +449,9 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
         copy.update(said={"quote": safe_text(quote.strip()), "at": stamp, "source": _source_facts(copy)}, status=mark.upper())
     ledger.put("trip", trip_id, {"events": events}, invalidate=invalid)
     result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"],
-              "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it, unless they already asked for that calendar change. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there."}
+              "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it, unless they already asked for or said yes to that same calendar change, with this new time. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there."}
     if len(_codes(event)) > 1 and is_flight(event):
-        result["next_step"] += f" This entry names several flights, and all of them are {mark} now. If the owner meant only one, mark it {'confirmed' if mark == 'cancelled' else 'cancelled'} again, save that flight's status with trip_watch_plan action=record_facts, and say so."
+        result["next_step"] += f" This entry may name several flights, and all of them are {mark} now. If the owner meant only one, mark it {'confirmed' if mark == 'cancelled' else 'cancelled'} again, save that flight's status with trip_watch_plan action=record_facts, and say so."
     if mark == "cancelled":
         result["still_planned"] = still_planned(events, event)
         result["next_step"] += (" Tell the owner what this does to each entry in still_planned that depends on it, and the first deadline.")
