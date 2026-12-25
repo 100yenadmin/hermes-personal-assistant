@@ -26,6 +26,10 @@ SEG_SCHEMA = {'type': 'object', 'additionalProperties': False, 'properties': {
     'required': list(SCHEDULE)}
 
 
+CALENDAR = ("Only the saved flight changed. If the flight is on the owner's calendar, name that event and ask before you change or remove it, unless they already asked for "
+            "that calendar change. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there.")
+
+
 def _time(value):
     parsed = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
     if parsed.utcoffset() is None:
@@ -116,7 +120,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                    source=source, observed_at=_time(raw.get('observed_at', stamp)).isoformat())
         incoming.append(clean(seg))
     from .trip_watch import _mutate
-    changed_fields, not_applied = set(), []
+    changed_fields, not_applied, touched = set(), [], False
 
     def refuse(old, seg, reason):
         entry = {'segment_id': old['segment_id'], 'reason': reason, 'kept_departure': old['scheduled_departure'], 'kept_source': old['source'],
@@ -126,6 +130,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             not_applied.append(entry)
 
     def update(data):
+        nonlocal touched
         if expected_digest is not None and data.get('digest') != expected_digest:
             raise ValueError('flight facts digest changed')
         saved = {s['segment_id']: s for s in data.get('segments', [])}
@@ -166,14 +171,20 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                     refuse(old, seg, 'stronger_source')
                     if away and 'cancelled' in (old['status'], seg['status']):  # News about another time neither cancels this one nor brings it back.
                         merged['status'] = old['status']
+                if old['status'] == 'cancelled' and seg['status'] in {'scheduled', 'unknown'}:  # The booking mail, read again, doesn't bring a cancelled flight back.
+                    merged['status'] = 'cancelled'
+                    refuse(old, seg, 'stronger_source')
             else:
                 before_move = [*merged.get('moved_from', []), *dropped, *([old['scheduled_departure']] if old else [])]
                 merged['moved_from'] = [at for at in dict.fromkeys(before_move) if at != seg['scheduled_departure']][-5:]
                 if not old or _apart(old, seg, route=False) != dt.timedelta(0):
                     merged['timed_at'] = now()  # Since when PA knows this departure: a reminder saved before that may have the old time.
+                elif 'timed_at' not in old:  # Saved by an older version.
+                    merged['timed_at'] = old['observed_at']
                 for k in ('estimated_departure', 'estimated_arrival') if moved else ():  # An estimate belongs to the schedule it was made for.
                     if k not in seg:
                         merged.pop(k, None)
+            touched |= bool(old) and (away or merged.get('status') != old.get('status') and 'cancelled' in (merged.get('status'), old.get('status')))
             changed_fields.update(k for k in (*SCHEDULE, *OPTIONAL, 'status') if merged.get(k) != (old or {}).get(k))
             saved[seg['segment_id']] = merged
         if len(saved) > 8:
@@ -187,11 +198,13 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
     data = _mutate(ledger, 'pa:trip-facts:' + trip_id, update)
     result = {'trip_id': trip_id, 'digest': data['digest'], 'revision': data['revision'],
               'changed': bool(changed_fields), 'material': sorted(changed_fields), 'segments': _shown(data)['segments']}
+    if touched:
+        result['calendar'] = CALENDAR
     if not_applied:
         reasons = {entry['reason'] for entry in not_applied}
         result.update(not_applied=not_applied, tell_owner=' '.join(text for reason, text in (
-            ('stronger_source', 'The saved flight keeps its scheduled time, because it came from a stronger source than this report. Tell the owner '
-                                'both times and the reported status. If the report is right, record it again with source user.'),
+            ('stronger_source', 'The saved flight keeps its scheduled time and stays cancelled if it was, because it came from a stronger source than this report. Tell the owner '
+                                'both times and the reported status. If the owner says that the report is right, record it again with source user.'),
             ('old_time', 'This cancellation names the time before the flight was moved, so the flight stays on at kept_departure. Tell the owner what was reported. '
                          'If it is cancelled altogether, record that with its current time.')) if reason in reasons))
     return result

@@ -188,14 +188,17 @@ def outdated(ledger, reminder):
     if not identity:
         return ""
     booking = ledger.get("action", identity) or {}
+    booked = booking.get("fields", {}).get("booked_item")
+    other = isinstance(booked, dict) and booked.get("kind", "flight") != "flight"  # "Car for ZZ 143" isn't the flight.
     off = booking.get("status") == "cancelled" or bool(booking.get("fields", {}).get("replaced_by"))
     moved, time, near = "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
     for trip in filter(None, [ledger.get("trip", trip_id)] if trip_id else ledger.list("trip")):
+        events = [event for event in trip["fields"].get("events") or [] if isinstance(event, dict) and event.get("booking_action_id") == identity]
+        off |= any(map(_cancelled, events))
+        if not events or other:
+            continue
         stored = (ledger.get("action", "pa:trip-facts:" + trip["trip_id"]) or {}).get("fields", {}).get("segments") or []
-        for event in trip["fields"].get("events") or []:
-            if not isinstance(event, dict) or event.get("booking_action_id") != identity:
-                continue
-            off |= _cancelled(event)
+        for event in events:
             try:
                 start, found = _start(event), []
                 for flight, raw in zip(facts(ledger, trip["trip_id"]).get("segments", []), stored):
@@ -206,7 +209,7 @@ def outdated(ledger, reminder):
                     if apart <= near and (names_flight(event, flight) or is_flight(event) and not _codes(event)) or (
                             names_flight(event, flight) and leaves.astimezone(zone).date() == start.astimezone(zone).date()):
                         since = raw.get("timed_at") or raw.get("observed_at") or ""
-                        late = any(abs(at - leaves) > near for at in (start, *times)) and bool(since) and time(reminder["updated_at"]) <= time(since)
+                        late = any(abs(at - leaves) > near for at in (*times, *([] if event.get("all_day") else [start]))) and bool(since) and time(reminder["updated_at"]) <= time(since)
                         found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat()))
                 if found:
                     _, cancelled, late, leaves = min(found)
@@ -219,17 +222,17 @@ def outdated(ledger, reminder):
                 "shows one. If it is ringing now, tell the owner nothing but that. If the owner says that the booking is still on, correct that first.")
     if moved:
         return (f"This flight now leaves at {moved}, and the reminder is older than that news, so its time may be wrong: set no alarm for it yet. Work out the right "
-                "time, save it as due_at with action_upsert (the same one if it still fits), read this action again, pass its wakes to pulse, and tell the owner. "
+                "time, save it as due_at with action_upsert (the same one if it still fits), pass the wakes to pulse that it returns, or that this action shows when you read it again, and tell the owner. "
                 "If it is ringing now, tell the owner the new departure time with it.")
     return ""
 
 
 def outdated_reminders(ledger, trip_id):
     """The open booking reminders of a trip that its latest flight news makes doubtful."""
-    booked = {event.get("booking_action_id") for event in ((ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []) if isinstance(event, dict)} - {None}
+    booked = {str(event.get("booking_action_id")) for event in ((ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []) if isinstance(event, dict)} - {"None"}
     return [{"action_id": row["action_id"], "title": row["fields"].get("title"), "due_at": row["fields"].get("due_at"), "problem": problem}
             for row in (ledger.list("action") if booked else ())
-            if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking" and row["fields"].get("booking_action_id") in booked
+            if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking" and str(row["fields"].get("booking_action_id")) in booked
             and (problem := outdated(ledger, row))]
 
 
@@ -358,6 +361,8 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         result["next_step"] = ""
     if replaces is not None:
         result["next_step"] = (OLD_EVENT + " " + result["next_step"]).strip()
+        if (item or {}).get("kind") == "flight" and trip_id and (ledger.get("action", "pa:trip-facts:" + trip_id) or {}).get("fields", {}).get("segments"):
+            result["next_step"] += " This trip has stored flights, which still show the old one: save the new flight, and the old one's status if it changed, with trip_watch_plan action=record_facts."
     if wakes:
         result["next_step"] = ("Nothing reminds the owner yet: " + ARM + " " + result["next_step"]).strip()
     if tracked:

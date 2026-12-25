@@ -612,14 +612,16 @@ def test_one_of_two_flights_in_an_entry_does_not_take_the_other_off(ledger):
     facts(ledger)
     both = entry("both", "Fly AAA-CCC (ZZ 712, ZZ 45)", day, all_day=True)
     ledger.put("trip", "lake", {"events": [both]})
-    for word in ("ZZ 45", "zz712"):
+    for word in ("ZZ 45", "zz712", "Fly AAA-CCC (ZZ 712, ZZ 45)", "AAA-CCC"):
         with pytest.raises(ValueError, match=r"names several flights.*ZZ 712, ZZ 45\) \(uid both\).*all of them are cancelled, or if it is one flight after all.*record_facts"):
             mark(ledger, word)
     assert ledger.get("trip", "lake")["fields"]["events"][0]["status"] == "CONFIRMED" and stored(ledger, "lake")["segments"][0]["status"] == "scheduled"
     ledger.put("trip", "lake", {"events": [both, entry("own", "Flight ZZ 712", f"{day}T18:00:00+00:00")]})
     mark(ledger, "ZZ 712")  # An entry of its own goes first.
     assert {e["uid"]: e["status"] for e in ledger.get("trip", "lake")["fields"]["events"]} == {"both": "CONFIRMED", "own": "CANCELLED"}
-    assert mark(ledger, "both")["status"] == "CANCELLED"
+    done = mark(ledger, "both")
+    assert done["status"] == "CANCELLED" and "names several flights, and all of them are cancelled now" in done["next_step"]
+    assert "names several" not in mark(ledger, "own")["next_step"]
 
 
 @pytest.mark.parametrize("uid,name", [("fly", "ZZ 712"), ("stay", "Hotel Papillon")])

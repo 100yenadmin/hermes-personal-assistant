@@ -86,17 +86,46 @@ def _trip_summary(row: dict[str, Any]) -> dict[str, Any]:
 def _flights(ledger, trip_id: str) -> dict[str, Any]:
     """The stored flights. An entry keeps the time it was booked with, so on its own it hides a move."""
     from .trip_facts import facts
-    shown = []
-    for flight in facts(ledger, trip_id).get("segments") or []:
+    from .trips import _cancelled, _codes, _start, is_flight, names_flight
+    time, near = lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
+    shown, old, differs = [], [], []
+    try:
+        flights = facts(ledger, trip_id).get("segments") or []
+        stored = (ledger.get("action", "pa:trip-facts:" + trip_id) or {}).get("fields", {}).get("segments") or []
+        events = (ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return {}  # An odd row must not hide the trip.
+    for flight in flights:
         try:
-            local = lambda key, end: dt.datetime.fromisoformat(flight[key].replace("Z", "+00:00")).astimezone(ZoneInfo(flight[end + "_timezone"])).isoformat()
+            local = lambda key, end: time(flight[key]).astimezone(ZoneInfo(flight[end + "_timezone"])).isoformat()
             times = {key: local(key, "origin" if "departure" in key else "destination") for key in (
                 "scheduled_departure", "estimated_departure", "scheduled_arrival", "estimated_arrival") if flight.get(key)}
             shown.append({"flight": f"{flight['carrier']} {flight['number']}", "from": flight["origin"], "to": flight["destination"], **times, "status": flight.get("status")})
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
-    return {"flights": shown, "flights_note": "What PA last saved about these flights. If an entry shows another time for the same flight, this one is normally "
-            "newer: go by it, and tell the owner both. Check that the reminders for it fit."} if shown else {}
+    for event in events:
+        try:
+            if event.get("all_day") or _cancelled(event) or not is_flight(event):
+                continue
+            start, named = _start(event), [(f, raw) for f, raw in zip(flights, stored) if names_flight(event, f)]
+            if any(abs(time(f["scheduled_departure"]) - start) <= near for f in flights if names_flight(event, f) or not _codes(event)):
+                continue
+            title = str(event.get("summary"))[:80]
+            if any(abs(time(at) - start) <= near for f, raw in (named or ([] if _codes(event) else zip(flights, stored))) for at in raw.get("moved_from") or []):
+                old.append(title)
+            elif named:
+                differs.append(title)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    if not shown:
+        return {}
+    notes = ["What PA last saved about these flights, not the airline's live times."]
+    if old:
+        notes.append(f"Moved since the booking: {'; '.join(old)}. The entry still shows the old time: go by the flight here, tell the owner both times, and check that its reminders fit.")
+    if differs:
+        notes.append(f"Times differ: {'; '.join(differs)}. PA doesn't know whether the entry or the flight here is newer: tell the owner both times, check the booking or the airline, "
+                     "and change no reminder until that is clear. Then save the right time with trip_watch_plan action=record_facts.")
+    return {"flights": shown, "flights_note": " ".join(notes)}
 
 
 ALARM = ("PA can't see whether this rings. Before you mention it to the owner, look in pulse list, which shows only this chat's wakes, for an "

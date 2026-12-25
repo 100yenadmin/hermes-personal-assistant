@@ -1,6 +1,6 @@
 ---
 name: travel-email-calendar
-description: Use to detect travel emails, add confirmed flights and hotels to calendar, create trip reminders, and keep calendar events aligned with verified itinerary details.
+description: Use to detect travel emails, add confirmed flights and hotels to calendar, create trip reminders, and offer the calendar changes that a moved or cancelled booking needs.
 metadata:
   openclaw:
     skillKey: travel-email-calendar
@@ -44,11 +44,11 @@ When a travel email changes a trip, record the parsed fact and source confidence
 
 ## Calendar Writes
 
-Create or update calendar events only from verified itinerary facts.
+Create calendar events only from verified itinerary facts, and change one only with the owner's yes to that change.
 
 When a booking moves or is cancelled, its event on the owner's calendar stays as it is until they say yes to changing or removing that event. The news itself, or "update my trip", isn't that yes; asking for the calendar change is. Update the trip, then name the event and ask once, for the old and the new entry together. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there.
 
-Safe calendar writes are minimal private events only:
+Safe to add are minimal private events only:
 
 - Personal flight departure and arrival title/time/timezone/broad location.
 - Hotel check-in/check-out title/time/timezone/broad location.

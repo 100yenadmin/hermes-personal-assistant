@@ -411,16 +411,20 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     around = []
     found = [i for i, event in enumerate(events) if wanted and wanted in {str(event.get("uid")).casefold(), names[i].casefold()}] \
         or [i for i, name in enumerate(names) if wanted and (words.search(name.casefold()) or number and asked <= _codes(events[i]))]  # ZZ712 for ZZ 712.
-    if asked and not any(wanted == str(events[i].get("uid")).casefold() for i in found):
+    by_uid, two_days = any(wanted == str(events[i].get("uid")).casefold() for i in found), False
+    if asked and not by_uid:
         # The flight itself, not the taxi to it; and its own entry before one that names several flights.
         around = [i for i in found if number and (_around_a_flight(events[i]) or _AROUND_JA_KO.search(names[i]) and not _CODE.match(names[i]))]
         fitting, days = found, lambda those: {str(events[i].get("start"))[:10] for i in those}
         found = [i for i in found if i not in around]
         found = [i for i in found if _codes(events[i]) == asked] or found
         if found and days(fitting) - days(found):
-            found = fitting  # The same number on another day: the owner's word doesn't say which one.
-        elif any(asked < _codes(events[i]) and wanted != names[i].casefold() for i in found):
-            several = next(i for i in found if asked < _codes(events[i]))
+            found, two_days = fitting, True  # The same number on another day: the owner's word doesn't say which one.
+    if not by_uid and not two_days:
+        # A title or a route that covers two flights doesn't say that both are off, even if it is the whole title.
+        whole = len({names[i].casefold() for i in found}) == 1 and not number
+        several = next((i for i in found if asked and asked < _codes(events[i]) or whole and len(_codes(events[i])) > 1 and is_flight(events[i])), None)
+        if several is not None:
             raise ValueError(f"this entry names several flights, and a mark counts for all of them: {names[several][:80]} (uid {events[several].get('uid')}). "
                              f"Use its uid if the owner said that all of them are {mark}, or if it is one flight after all (two airlines' numbers, a gate, a date). For one of them, leave the entry and save that flight's status with "
                              "trip_watch_plan action=record_facts; tell the owner that the entry still shows both")
@@ -446,6 +450,8 @@ def mark_entry(ledger, trip_id, entry="", mark="", quote=""):
     ledger.put("trip", trip_id, {"events": events}, invalidate=invalid)
     result = {"trip_id": trip_id, "entry": names[found[0]], "start": event.get("start"), "status": event["status"],
               "next_step": "Only the saved trip changed; nothing was changed with a provider or on the owner's calendar. If it is on their calendar, name that event and ask before you change or remove it, unless they already asked for that calendar change. Leave an event with guests, or one on a shared or work calendar, alone and say that it is still there."}
+    if len(_codes(event)) > 1 and is_flight(event):
+        result["next_step"] += f" This entry names several flights, and all of them are {mark} now. If the owner meant only one, mark it {'confirmed' if mark == 'cancelled' else 'cancelled'} again, save that flight's status with trip_watch_plan action=record_facts, and say so."
     if mark == "cancelled":
         result["still_planned"] = still_planned(events, event)
         result["next_step"] += (" Tell the owner what this does to each entry in still_planned that depends on it, and the first deadline.")

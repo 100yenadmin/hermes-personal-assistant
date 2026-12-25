@@ -43,8 +43,8 @@ Google through `gog` first, in its own tool call and only after the owner's yes.
 
 - **Private event** (no attendees, nobody notified): run the command without
   `--dry-run`, then read it back.
-- **Anything that notifies someone** (an invite, a guest-notifying update, a
-  decline, a reschedule): call `pa.action_prepare` with
+- **Anything on an event with guests, or that notifies someone** (an invite, an
+  update, a cancellation or removal, a decline, a reschedule): call `pa.action_prepare` with
   `enforcement_profile: "exact_action"` and the complete terminal tool
   arguments, including the full `gog` command string. The frozen command may
   name `--send-updates all`; no calendar call carries it until the owner's yes
