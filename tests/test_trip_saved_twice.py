@@ -446,7 +446,7 @@ def test_the_earliest_of_three_open_days_counts_for_the_reminder(root):
 
 def test_what_is_open_on_the_other_day_is_said_when_it_rings(root):
     from personal_assistant.booking_follow_through import open_question
-    record(root, "inbox", leg(-2))
+    record(root, "user", leg(-2))
     record(root, "inbox", leg(-2, "10:00", status="cancelled"))
     remind(root, -2)
     [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
