@@ -335,6 +335,31 @@ def test_a_rebooking_is_ahead_of_the_stored_flight_until_that_catches_up(root): 
     assert f"now leaves at {at(0)}" in doubt
 
 
+def test_the_owners_word_for_the_stored_time_beats_an_earlier_readback(root):  # Codex c1
+    readback(root, 0, "16:00", at(0, "13:30"))
+    assert problems(root) == []
+    record(root, "user", leg(0, status="scheduled"))
+    [doubt] = problems(root)
+    assert f"now leaves at {at(0)}" in doubt
+
+
+def test_the_old_readback_finds_a_reminder_that_was_moved_and_renamed(root):  # Codex c2
+    record(root, "inbox", leg(0, "08:30"))
+    record(root, "user", leg(0, "08:30"))
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    dispatch(root, {"operation": "action_upsert", "data": {"action_id": row["action_id"], "action_type": "commitment", "fields": {"title": "Taxi to LIS", "due_at": at(0, "06:00")}}})
+    readback(root, 0, "12:00", at(0, "09:00"))
+    assert (reminder(root)["due_at"], reminder(root)["title"]) == (at(0, "06:00"), "Taxi to LIS") and problems(root) == []
+
+
+def test_a_correction_after_a_rebooking_and_a_report_holds(root):  # Codex c3
+    readback(root, 0, "14:00", at(0, "11:30"))
+    record(root, "inbox", leg(0, "13:00"))
+    assert len(problems(root)) == 1
+    remind(root, 0)
+    assert problems(root) == []
+
+
 def test_a_reported_time_with_takes_both_settles_only_the_day(root):  # Codex b4
     record(root, "inbox", leg(0, "16:00"), leg(3))
     record(root, "user", leg(0, "16:00"), takes_both=True)

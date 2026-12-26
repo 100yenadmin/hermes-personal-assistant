@@ -308,7 +308,8 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
                         merged['timed_at'] = now()  # A reminder may have been set for the other time meanwhile.
                 before_move = [*merged.get('moved_from', []), *dropped, *([old['scheduled_departure']] if old else [])]
                 merged['moved_from'] = [at for at in dict.fromkeys(before_move) if at != seg['scheduled_departure']][-5:]
-                if not old or _apart(old, seg, route=False) != dt.timedelta(0):
+                # The owner's word for the time that is stored is news, too: a booking read back before it isn't ahead any more.
+                if not old or _apart(old, seg, route=False) != dt.timedelta(0) or word_given and not merged['moved_from']:
                     merged['timed_at'] = now()  # Since when PA knows this departure: a reminder saved before that may have the old time.
                 for k in ('estimated_departure', 'estimated_arrival') if moved else ():  # An estimate belongs to the schedule it was made for.
                     if k not in seg:

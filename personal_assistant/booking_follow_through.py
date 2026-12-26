@@ -232,7 +232,7 @@ def _counts(found, reminder):
     raw = next(raw for flight, raw in zip(flights, stored) if flight is taken)
     # A booking that was read back after PA last heard of the flight is the newer word on it.
     said = reminder["fields"].get("readback") or {}
-    ahead_of_facts = own is taken and len(pair) == 1 and reminder["fields"].get("for_departure") == [said.get("start")] and _instant(raw.get("timed_at") or raw["observed_at"]) <= _instant(said["at"])
+    ahead_of_facts = bool(said) and own is taken and len(pair) == 1 and _instant(raw.get("timed_at") or raw["observed_at"]) <= _instant(said["at"])
     times = [_instant(said["start"])] if ahead_of_facts else [_instant(flight["scheduled_departure"]) for flight in pair]
     times += [_instant(row["scheduled_departure"]) for flight in pair for row in reports(flight)
               if row["status"] != "cancelled" and not (ahead_of_facts and _instant(row.get("since") or row["observed_at"]) <= _instant(said["at"]))]
@@ -418,7 +418,8 @@ def _slots(ledger, identity, reminders):
     found, free = {}, dict(saved)
     for alike in (lambda old, new: label(old["title"]) == label(new["label"]) and _instant(old["due_at"]) == _instant(new["due_at"]),
                   lambda old, new: label(old["title"]) == label(new["label"]),
-                  lambda old, new: _instant(old["due_at"]) == _instant(new["due_at"])):
+                  lambda old, new: _instant(old["due_at"]) == _instant(new["due_at"]),
+                  lambda old, new: _instant((old.get("readback") or {}).get("due")) == _instant(new["due_at"])):  # Moved and renamed since that readback.
         for i, new in enumerate(reminders):
             n = next((n for n, row in free.items() if alike({"title": None, "due_at": None, **row["fields"]}, new)), None) if i not in found else None
             if n:
