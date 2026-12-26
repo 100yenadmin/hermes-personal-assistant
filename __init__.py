@@ -134,7 +134,14 @@ def register(ctx):
         except Exception as exc:
             return NativeGateway.internal_block(tool_name, "EVALUATION", exc)
 
-    ctx.register_hook("pre_tool_call", enforce_action_authorization)
+    from .personal_assistant import send_button
+
+    def before_tool_call(tool_name, args, **kwargs):
+        # A block stands; what is allowed may still need the owner's press.
+        return enforce_action_authorization(tool_name, args, **kwargs) or (
+            send_button.ask(tool_name, args, get_config) if callable(get_config) else None)
+
+    ctx.register_hook("pre_tool_call", before_tool_call)
     from .personal_assistant.commands import make_pa_command
     from .personal_assistant.onboarding_hook import make_pre_llm_call
     register_command = getattr(ctx, "register_command", None)
