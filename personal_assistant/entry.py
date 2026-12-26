@@ -398,14 +398,17 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import BOOKING_OFF, for_departure, moves_reminder, outdated, reminder_wake, with_wake
+        from .booking_follow_through import BOOKING_OFF, TOO_LATE, for_departure, moves_reminder, outdated, reminder_wake, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
-        fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure")}  # PA's own notes on a booking reminder.
+        doubted = ""
+        if booked or fields.get("reminder_kind") == "booking":
+            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure")}  # PA's own notes.
         if booked:
             if isinstance(fields.get("due_at"), str):
-                if fields["due_at"] == existing["fields"].get("due_at"):
+                doubted = outdated(ledger, existing) if fields["due_at"] == existing["fields"].get("due_at") and existing["status"] == "pending" else ""
+                if doubted.startswith(TOO_LATE):
                     fields["after_departure"] = True  # Saved a second time after PA said so: it is meant.
-                else:
+                elif fields["due_at"] != existing["fields"].get("due_at"):
                     data["remove"] = [*(data.get("remove") or []), "after_departure"]
                 if meant := for_departure(ledger, existing):
                     fields["for_departure"] = meant
@@ -416,16 +419,21 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                 fields = {**fields, "auto_off": True}  # It goes off with its booking, unless the caller says that the owner wants it off for good.
             elif before and "auto_off" not in fields:  # Whatever the owner says now counts.
                 data["remove"] = [*(data.get("remove") or []), "auto_off"]
+
+        def armable(row, wake):
+            """A saved reminder with its wake, or with what has to be settled before it is armed."""
+            problem = outdated(ledger, row) if row["status"] == "pending" else ""
+            return {**row, "next_step": problem} if problem else with_wake(row, wake)
+
         if moves_reminder(existing, fields):
             wake = reminder_wake(identity, fields["due_at"])  # Refuses a time without an offset before anything is written.
             if existing["status"] != "cancelled":  # A reminder of a cancelled booking comes back only when asked for.
                 data.setdefault("status", "pending")
             if data.get("status", existing["status"]) == "pending" and outdated(ledger, existing) == BOOKING_OFF:
                 raise ValueError("nothing was changed. " + BOOKING_OFF)  # Saved without an alarm, it would stay silent once the booking is on again.
-            row = _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
-            if row["status"] == "pending" and (problem := outdated(ledger, row)):
-                return {**row, "next_step": problem}  # Saved, but not to be armed like this.
-            return with_wake(row, wake)
+            return armable(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake)
+        if doubted and doubted != BOOKING_OFF and data.get("status", "pending") == "pending":  # The same time, confirmed: it may have no alarm yet.
+            return armable(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), reminder_wake(identity, fields["due_at"]))
         if booked and existing["fields"].get("due_at") and existing["status"] != "pending" and data.get("status") == "pending":
             if (problem := outdated(ledger, existing)) and ("due_at" not in fields or problem == BOOKING_OFF):
                 raise ValueError("nothing was changed. " + problem)

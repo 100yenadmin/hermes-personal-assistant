@@ -203,6 +203,9 @@ def _other(ledger, identity):
     return isinstance(booked, dict) and booked.get("kind", "flight") != "flight"
 
 
+TOO_LATE = "This reminder rings at"
+
+
 def _booked_flight(ledger, identity, trip_id):
     """The stored flight of a booking, and the one the owner takes: the same, or another day's if it was moved. None without one, and None for the second if it is off."""
     from .trip_facts import facts
@@ -318,7 +321,7 @@ def outdated(ledger, reminder):
         if fits is not None:
             twin = unsettled = moved = ""
         if fits and late and not reminder["fields"].get("after_departure"):
-            return (f"This reminder rings at {reminder['fields']['due_at']}, but its flight is saved for {counts.astimezone(ZoneInfo(taken['origin_timezone'])).isoformat()}, so that would be too late to leave. "
+            return (f"{TOO_LATE} {reminder['fields']['due_at']}, but its flight is saved for {counts.astimezone(ZoneInfo(taken['origin_timezone'])).isoformat()}, so that would be too late to leave. "
                     "If the flight moved, save its new time first, with trip_watch_plan action=record_facts and source user, then this due_at again. If it is meant for after the departure, just save the same due_at once more. Until then set no alarm for it.")
         if fits is False:
             show = lambda flight: _instant(flight["scheduled_departure"]).astimezone(ZoneInfo(flight["origin_timezone"])).isoformat()

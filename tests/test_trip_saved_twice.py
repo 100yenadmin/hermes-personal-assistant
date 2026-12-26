@@ -370,20 +370,29 @@ def test_a_reminder_moved_before_the_flight_says_what_to_save(root):  # Review 1
     assert "record_facts" in told["next_step"] and "wakes" not in told and "now leaves at" not in told["next_step"]
     record(root, "user", leg(0, "15:00"))
     assert len(problems(root)) == 1
-    move(root, at(0, "13:00"))
-    assert problems(root) == []
+    told = move(root, at(0, "13:00"))
+    assert problems(root) == [] and told["wakes"][0]["trigger"]["at"] == at(0, "13:00")  # Only now it can be armed.
 
 
 def test_a_reminder_for_after_the_departure_is_kept_once_it_is_saved_again(root):  # Review 1
-    move(root, at(0, "14:00"))
-    assert len(problems(root)) == 1
-    move(root, at(0, "14:00"))
-    assert problems(root) == []
+    assert "wakes" not in move(root, at(0, "14:00")) and len(problems(root)) == 1
+    assert move(root, at(0, "14:00"))["wakes"] and problems(root) == []
     record(root, "inbox", leg(0))
     retitle(root)
     assert problems(root) == []
     move(root, at(0, "14:30"))
     assert len(problems(root)) == 1  # Another time is another decision.
+
+
+def test_the_same_time_again_isnt_meant_for_after_the_departure_unless_pa_asked(root):  # Review, second look
+    record(root, "user", leg(0, "08:00"))
+    told = move(root, at(0, "09:00"))  # "The same one if it still fits": it doesn't.
+    assert "too late to leave" in told["next_step"] and "wakes" not in told
+
+
+def test_other_records_keep_a_field_named_readback(root):
+    dispatch(root, {"operation": "action_upsert", "data": {"action_id": "note-1", "action_type": "note", "status": "pending", "fields": {"title": "Entry", "readback": {"id": "e1"}}}})
+    assert Ledger(root).get("action", "note-1")["fields"]["readback"] == {"id": "e1"}
 
 
 @pytest.mark.parametrize("start", ["12:00", "13:00+01:00"])
