@@ -435,6 +435,15 @@ def test_a_dismissed_reminder_comes_back_with_the_same_check(root):
     assert "wakes" not in told and "too late to leave" in told["next_step"]
 
 
+def test_the_earliest_of_three_open_days_counts_for_the_reminder(root):
+    record(root, "inbox", leg(-2), leg(-4))
+    remind(root, -2)
+    [doubt] = problems(root)
+    assert at(-4)[:10] in doubt
+    remind(root, -4)
+    assert problems(root) == []
+
+
 def test_with_three_days_both_have_to_be_named(root):
     record(root, "inbox", leg(1), leg(4))
     with pytest.raises(ValueError, match="more than two days"):

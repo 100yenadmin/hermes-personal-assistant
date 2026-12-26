@@ -230,8 +230,10 @@ def _counts(found, reminder):
     """(The departure that counts for a reminder, what isn't settled about it): the earliest one still ahead, as long as a time or a day is open."""
     from .trip_facts import all_undecided, reports
     own, taken, flights, stored = found
-    pair = [taken, *(other for other in flights if taken.get("twice") and other is not taken and other["scheduled_departure"] == taken["twice"]["scheduled_departure"]
-                     and all(other[key] == taken[key] for key in ("carrier", "number", "origin")))]
+    pair = [taken]
+    for flight in pair:  # Three open days hang together one by one, so follow them all.
+        pair += [other for other in flights if flight.get("twice") and other not in pair and other["scheduled_departure"] == flight["twice"]["scheduled_departure"]
+                 and all(other[key] == flight[key] for key in ("carrier", "number", "origin"))]
     raw = next(raw for flight, raw in zip(flights, stored) if flight is taken)
     # A booking that was read back after PA last heard of the flight is the newer word on it.
     said = _said(reminder["fields"])
