@@ -60,6 +60,14 @@ def test_a_booking_that_came_back_through_the_calendar_keeps_its_reminders(root)
     assert len(status(root)["booking_reminders"]) == 2 and "booking_reminders" not in status(root, trip_id="rome")
 
 
+def test_a_damaged_row_elsewhere_doesnt_stop_the_status(root):
+    ledger = Ledger(root)
+    ledger.put("action", "odd", {"title": "x"}, status="pending", action_type="note")
+    with ledger.connect() as conn:
+        conn.execute("update actions set fields_json='[]' where action_id='odd'")
+    assert len(status(root)["booking_reminders"]) == 2
+
+
 def test_a_trip_without_any_stays_as_it_was(tmp_path):
     Ledger(tmp_path).put("trip", "porto", {"events": []}, title="Porto", status="active")
     assert "booking_reminders" not in status(tmp_path)

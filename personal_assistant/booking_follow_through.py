@@ -220,26 +220,33 @@ def _booked_flight(ledger, identity, trip_id):
                 if near:
                     own = min(near, key=lambda item: item[:2])[2]
                     taken = own if own.get("status") != "cancelled" else next((flight for flight in flights if flight["segment_id"] == own.get("other_day")), None)
-                    return own, taken, flights, stored
+                    return own, taken, flights, stored, _foreign(flights, stored, trip["fields"].get("events") or [], identity)
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue  # An odd row proves nothing.
     return None
 
 
-def _linked(taken, flights):
-    """A flight and every other day that is still open for it. Three open days hang together one by one, so follow them all."""
+def _linked(taken, flights, foreign=()):
+    """A flight and every other day that is still open for it, in both directions: three open days hang together one by one. `foreign` are flights with a booking of their own."""
+    pair = lambda one, other: bool(one.get("twice")) and other["scheduled_departure"] == one["twice"]["scheduled_departure"] and all(other[key] == one[key] for key in ("carrier", "number", "origin"))
     found = [taken]
     for flight in found:
-        found += [other for other in flights if flight.get("twice") and other not in found and other["scheduled_departure"] == flight["twice"]["scheduled_departure"]
-                  and all(other[key] == flight[key] for key in ("carrier", "number", "origin"))]
+        found += [other for other in flights if other not in found and other["segment_id"] not in foreign and (pair(flight, other) or pair(other, flight))]
     return found
+
+
+def _foreign(flights, stored, events, identity):
+    """The flights that belong to another booking."""
+    from .trips import was_stored_flight
+    return {flight["segment_id"] for flight, raw in zip(flights, stored) if any(
+        isinstance(event, dict) and event.get("booking_action_id") not in {None, identity} and was_stored_flight(event, flight, raw) for event in events)}
 
 
 def _counts(found, reminder):
     """(The departure that counts for a reminder, what isn't settled about it): the earliest one still ahead, as long as a time or a day is open."""
     from .trip_facts import all_undecided, reports
-    own, taken, flights, stored = found
-    pair = _linked(taken, flights)
+    own, taken, flights, stored, foreign = found
+    pair = _linked(taken, flights, foreign)
     raw = next(raw for flight, raw in zip(flights, stored) if flight is taken)
     # A booking that was read back after PA last heard of the flight is the newer word on it.
     said = _said(reminder["fields"])
@@ -262,7 +269,7 @@ def for_departure(ledger, reminder):
 
 def outdated(ledger, reminder):
     """Why a booking reminder may be wrong: its booking is off, or its flight moved after the reminder was last saved. Empty if neither is known."""
-    from .trip_facts import facts, reports, undecided
+    from .trip_facts import all_undecided, facts, reports
     from .trips import _cancelled, _start
     identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))
     if not identity:
@@ -298,7 +305,7 @@ def outdated(ledger, reminder):
                         late, early = news(flight, raw, *([] if event.get("all_day") else [start]))
                         # Saved for an earlier day, too: what counts is whether the reminder rings before that one leaves.
                         early |= bool(flight.get("twice")) and dt.datetime.now(dt.timezone.utc) < time(flight["twice"]["scheduled_departure"]) <= min(leaves, time(reminder["fields"]["due_at"]))
-                        found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat(), undecided(flight) if early else "", flight["segment_id"]))
+                        found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat(), " ".join(all_undecided(_linked(flight, flights, _foreign(flights, stored, trip["fields"].get("events") or [], identity)))) if early else "", flight["segment_id"]))
                 if found:
                     _, cancelled, late, leaves, early, name = min(found)
                     gone = next(flight for flight in flights if flight["segment_id"] == name)
@@ -309,7 +316,7 @@ def outdated(ledger, reminder):
                             twin = f"{leaves} is saved as cancelled, but {taken['carrier']} {taken['number']} at {goes.isoformat()} is saved as on"
                         # From now on, what happens to the flight taken is what counts.
                         late, early = news(taken, next(raw for flight, raw in zip(flights, stored) if flight is taken))
-                        cancelled, leaves, early = False, goes.isoformat(), undecided(taken) if early else ""
+                        cancelled, leaves, early = False, goes.isoformat(), " ".join(all_undecided(_linked(taken, flights, _foreign(flights, stored, trip["fields"].get("events") or [], identity)))) if early else ""
                     off |= cancelled
                     unsettled = early or unsettled
                     moved = leaves if late else moved
@@ -369,7 +376,7 @@ def open_question(ledger, reminder):
                     if near:
                         flight = min(near, key=lambda item: item[:2])[2]
                         # The owner may have taken the same flight on another day.
-                        return " ".join(all_undecided(_linked(next((other for other in flights if other["segment_id"] == flight.get("other_day")), flight), flights)))
+                        return " ".join(all_undecided(_linked(next((other for other in flights if other["segment_id"] == flight.get("other_day")), flight), flights, _foreign(flights, stored, trip["fields"].get("events") or [], identity))))
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue  # An odd row proves nothing.
     return ""
@@ -381,7 +388,7 @@ def reminders_ahead(ledger, trip_id, at):
     booked = {str(event.get("booking_action_id")) for event in ((ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []) if isinstance(event, dict)} - {"None"}
     for row in ledger.list("action"):
         fields = row["fields"]
-        if row["status"] != "pending" or fields.get("reminder_kind") != "booking" or fields.get("trip_ref") != trip_id and str(fields.get("booking_action_id")) not in booked:
+        if row["status"] != "pending" or not isinstance(fields, dict) or fields.get("reminder_kind") != "booking" or fields.get("trip_ref") != trip_id and str(fields.get("booking_action_id")) not in booked:
             continue
         try:
             due = dt.datetime.fromisoformat(fields["due_at"].replace("Z", "+00:00"))

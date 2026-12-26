@@ -281,7 +281,7 @@ def read_status(ledger, trip_id, at=None):
     from .context import ALARM
     result = status(ledger, trip_id, at, unplanned_ok=True)
     if ahead := reminders_ahead(ledger, trip_id, _time(at or now())):
-        result.update(booking_reminders=ahead, booking_reminders_note="Saved with the booking, beside the arms here. Where one has a problem, follow that. For the others: " + ALARM)
+        result.update(booking_reminders=ahead, booking_reminders_note="Saved with the booking, beside the arms here. Where one has a problem, follow that. One that is already_due may still ring late: tell the owner now what it says, and set no new alarm for it. For the others: " + ALARM)
     return result
 
 
