@@ -444,6 +444,54 @@ def test_the_earliest_of_three_open_days_counts_for_the_reminder(root):
     assert problems(root) == []
 
 
+def test_what_is_open_on_the_other_day_is_said_when_it_rings(root):
+    from personal_assistant.booking_follow_through import open_question
+    record(root, "user", leg(-2))
+    record(root, "inbox", leg(-2, "10:00", status="cancelled"))
+    remind(root, -2)
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    said = open_question(Ledger(root), row)
+    assert said.count("is saved twice") == 1 and "CANCELLED" in said
+
+
+def ringing(root, action_id=None):
+    from personal_assistant.booking_follow_through import open_question
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking" and (action_id is None or row["action_id"].startswith(action_id))]
+    return open_question(Ledger(root), row)
+
+
+def test_all_three_open_days_are_said_also_from_the_first_one(root):
+    record(root, "inbox", leg(2))
+    record(root, "user", leg(4))
+    record(root, "inbox", leg(4, "10:00", status="cancelled"))
+    said = ringing(root)
+    assert all(at(day)[:10] in said for day in (0, 2, 4)) and "CANCELLED" in said
+
+
+def test_a_day_in_between_doesnt_mix_two_bookings(root):
+    ledger = Ledger(root)
+    item = {"kind": "flight", "title": "Flight ZZ 712 Lisbon-Porto", "start": at(4), "end": at(4, "13:00"), "timezone": "Atlantic/Reykjavik", "location": "LIS", "reference": "MADE-UP-8"}
+    ledger.put("action", "fly2", {"title": item["title"], "booked_item": item}, status="confirmed", action_type="commitment", trip_id="porto")
+    complete(ledger, "fly2", item, [{"label": "Leave for the airport", "due_at": at(4, "09:00")}], "porto")
+    record(root, "user", leg(4))
+    record(root, "inbox", leg(2))
+    record(root, "inbox", leg(0, "10:00", status="cancelled"))
+    assert "CANCELLED" in ringing(root, "fly:") and "CANCELLED" not in ringing(root, "fly2:")
+    assert at(0)[:10] not in ringing(root, "fly2:") and at(2)[:10] in ringing(root, "fly2:")  # Nobody is asked to give up the other booking's flight.
+    assert not any(at(0)[:10] in row["problem"] for row in outdated_reminders(Ledger(root), "porto") if row["action_id"].startswith("fly2:"))
+
+
+def test_a_reminder_from_before_says_everything_that_is_open(root):
+    ledger = Ledger(root)
+    [row] = [row for row in ledger.list("action") if row["fields"].get("reminder_kind") == "booking"]
+    ledger.put("action", row["action_id"], {}, remove=["for_departure", "readback"])
+    record(root, "user", leg(2))
+    record(root, "inbox", leg(2, "10:00", status="cancelled"))
+    record(root, "inbox", leg(0, "08:00"))
+    [doubt] = problems(root)
+    assert "08:00" in doubt and "CANCELLED" in doubt
+
+
 def test_with_three_days_both_have_to_be_named(root):
     record(root, "inbox", leg(1), leg(4))
     with pytest.raises(ValueError, match="more than two days"):
