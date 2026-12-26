@@ -85,14 +85,12 @@ class NativeActionAuthorizationStore(ActionAuthorizationStore):
             self._index(session_id, task_id, tool_name)
 
     def _index(self, session_id: str, task_id: str, tool_name: str) -> None:
-        line = ScopeRecord.line(session_id, task_id, tool_name)
         with self._scope_lock:
             self._scope_keys.add((session_id, task_id, tool_name))
-            if line not in (self._record.read() or ()):
-                try:
-                    self._record.add([line])
-                except OSError:
-                    raise ValueError("PA could not record that it governs this action, so nothing was prepared or confirmed; check the free disk space and the profile's state folder") from None
+        try:  # Outside the lock, which every tool call takes. Also for a scope that is there: an earlier try may not have reached the disk.
+            self._record.add([ScopeRecord.line(session_id, task_id, tool_name)])
+        except OSError:
+            raise ValueError("PA could not record that it governs this action, so nothing was prepared or confirmed; check the free disk space and the profile's state folder") from None
 
     def has_indexed_scope(self, tool_name: str, session_id: object, task_id: object) -> bool:
         if any(not isinstance(value, str) or not value for value in (tool_name, session_id, task_id)):

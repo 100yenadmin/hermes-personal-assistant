@@ -141,6 +141,27 @@ def test_nothing_is_prepared_if_the_record_cant_be_written(profile, monkeypatch)
     assert "unknown action" in pa("authorization_status", {"action_id": "waiting"})
 
 
+def test_a_scope_reaches_the_disk_before_each_commit_and_holds_nobody_up(profile, monkeypatch):
+    pa, call, _ = start(profile)
+    call("terminal")
+    real, synced, meanwhile = os.fsync, [], []
+
+    def fsync(handle):
+        if stat.S_ISDIR(os.fstat(handle).st_mode):
+            synced.append(1)
+            other = threading.Thread(target=lambda: meanwhile.append(call("terminal")))
+            other.start()
+            other.join(5)
+            if len(synced) == 1:
+                raise OSError(5, "Input/output error")
+        real(handle)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    assert "nothing was prepared" in prepare(pa, "waiting", "mail_send")
+    assert "error" not in prepare(pa, "waiting", "mail_send") and len(synced) == 2  # The file is there from the first try, but maybe not on the disk.
+    assert meanwhile == [None, None]
+
+
 def full_disk(real):
     def opened(path, flags, *args, dir_fd=None, **kwargs):
         if dir_fd is not None and flags & os.O_CREAT:
