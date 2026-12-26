@@ -420,10 +420,10 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             elif before and "auto_off" not in fields:  # Whatever the owner says now counts.
                 data["remove"] = [*(data.get("remove") or []), "auto_off"]
 
-        def armable(row, wake):
+        def armable(row, wake, back=False):
             """A saved reminder with its wake, or with what has to be settled before it is armed."""
             problem = outdated(ledger, row) if row["status"] == "pending" else ""
-            return {**row, "next_step": problem} if problem else with_wake(row, wake)
+            return {**row, "next_step": problem} if problem else with_wake(row, wake, back)
 
         if moves_reminder(existing, fields):
             wake = reminder_wake(identity, fields["due_at"])  # Refuses a time without an offset before anything is written.
@@ -438,7 +438,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             if (problem := outdated(ledger, existing)) and ("due_at" not in fields or problem == BOOKING_OFF):
                 raise ValueError("nothing was changed. " + problem)
             wake = reminder_wake(identity, existing["fields"]["due_at"])
-            return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake, back=True)
+            return armable(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake, back=True)
         return _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
     identity = data.pop("action_id")
     if str(identity).startswith("pa:browser-session:"):  # Every remaining op here mutates the action row.
