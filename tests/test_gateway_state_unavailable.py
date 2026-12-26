@@ -108,8 +108,13 @@ class GatewayStateUnavailableTests(unittest.TestCase):
         self.assert_degraded(callback, "MALFORMED")
 
     def test_missing_profile_root_on_first_hook_call(self):
+        # No ledger and no record of governed actions: PA never governed anything here.
         _, callback = self.register(Path(self.tmp.name) / "missing-profile")
-        self.assert_degraded(callback, "MISSING")
+        for tool_name, args in DIAGNOSTIC_CALLS + [call for call in BLOCKED_CALLS if call[0] != "pa"]:
+            with self.subTest(passes=tool_name):
+                self.assertIsNone(callback(tool_name=tool_name, args=args, session_id="s", task_id="t"))
+        decision = callback(tool_name="pa", args={"operation": "status"}, session_id="s", task_id="t")
+        self.assertEqual(decision["diagnostic_code"], "STATE_UNAVAILABLE_MISSING")
 
     def skip_if_chmod_ineffective(self, path):
         if os.access(path, os.R_OK):
@@ -158,7 +163,7 @@ class GatewayStateUnavailableTests(unittest.TestCase):
     def test_gateway_recovers_and_enforces_exact_action_after_state_returns(self):
         profile = Path(self.tmp.name) / "profile"
         context, callback = self.register(profile)
-        missing = callback(tool_name=FUTURE_TOOL, args=ARGS, session_id="s", task_id="t")
+        missing = callback(tool_name="pa", args={"operation": "status"}, session_id="s", task_id="t")
         self.assertEqual(missing["diagnostic_code"], "STATE_UNAVAILABLE_MISSING")
 
         profile.mkdir(mode=0o700)
