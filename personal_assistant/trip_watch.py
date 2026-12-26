@@ -351,7 +351,7 @@ def disruption(ledger, trip_id, at=None):
         if segment["status"] == "landed" and current - _time(segment.get("estimated_arrival") or segment["scheduled_arrival"]) > dt.timedelta(hours=hours):
             continue
         if segment["status"] in {"cancelled", "diverted"}:
-            other = trip_math.dropped(segment, segments)
+            other = next((s for s in segments if s["segment_id"] == segment.get("other_day")), None)
             reason, detail = segment["status"], {"also_saved_for": other["scheduled_departure"]} if other else {}
         elif delay is not None and delay >= 45 or segment["status"] == "delayed" and delay is None:
             reason, detail = "delayed", {"delay_minutes": max(0, delay) if delay is not None else None}

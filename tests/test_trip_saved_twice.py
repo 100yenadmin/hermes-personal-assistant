@@ -197,7 +197,110 @@ def test_a_reminder_saved_again_for_another_reason_is_still_checked(root):
     record(root, "user", leg(0, status="cancelled"))
     remind(root, 0)  # Saved after the answer, but for the wrong day.
     [doubt] = outdated_reminders(Ledger(root), "porto")
-    assert "which one they take" in doubt["problem"]
+    assert f"now leaves at {at(-1)}" in doubt["problem"]
+
+
+def retitle(root):
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    dispatch(root, {"operation": "action_upsert", "data": {"action_id": row["action_id"], "action_type": "commitment", "fields": {"title": "Leave home", "for_departure": [at(9)]}}})
+
+
+def problems(root):
+    return [row["problem"] for row in outdated_reminders(Ledger(root), "porto")]
+
+
+def take(root, *days, off):
+    """The owner takes one of the days, and the reminder is set for it."""
+    record(root, "user", leg(off, status="cancelled"))
+    remind(root, days[0])
+    assert problems(root) == []
+
+
+def test_another_title_doesnt_confirm_the_time(root):  # Codex 3
+    record(root, "inbox", leg(3))
+    take(root, 3, off=0)
+    record(root, "inbox", leg(3, "10:00"))
+    retitle(root)
+    [doubt] = problems(root)
+    assert f"now leaves at {at(3, '10:00')}" in doubt
+
+
+def test_the_day_taken_is_cancelled_for_yet_another_one(root):  # Codex 2
+    record(root, "inbox", leg(3))
+    take(root, 3, off=0)
+    record(root, "inbox", leg(5))
+    record(root, "inbox", leg(3, status="cancelled"))
+    [doubt] = problems(root)
+    assert at(5)[:10] in doubt
+    remind(root, 5)
+    assert problems(root) == []
+
+
+def test_the_owner_goes_back_to_the_booked_day(root):  # Codex 8
+    record(root, "inbox", leg(3))
+    take(root, 3, off=0)
+    record(root, "user", leg(0, status="scheduled"))
+    record(root, "user", leg(3, status="cancelled"))
+    [doubt] = problems(root)
+    assert f"now leaves at {at(0)}" in doubt
+
+
+def test_an_earlier_day_is_rejected_after_the_reminder_was_set_for_it(root):  # Codex 8, in reverse
+    record(root, "inbox", leg(-3))
+    remind(root, -3)
+    record(root, "user", leg(-3, status="cancelled"))
+    [doubt] = problems(root)
+    assert f"now leaves at {at(0)}" in doubt
+
+
+def test_a_new_open_day_names_the_pair_that_is_live(root):  # Codex 6
+    record(root, "inbox", leg(4))
+    take(root, 4, off=0)
+    record(root, "inbox", leg(3))
+    [doubt] = problems(root)
+    assert at(3)[:10] in doubt and at(4)[:10] in doubt and at(0)[:10] not in doubt
+
+
+def test_every_reminder_of_the_booking_is_judged(root):  # Codex 10
+    ledger = Ledger(root)
+    item = ledger.get("action", "fly")["fields"]["booked_item"]
+    complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at(0, "09:00")}, {"label": "Check in", "due_at": at(-1, "12:00")}], "porto")
+    assert problems(root) == []
+    record(root, "inbox", leg(-1))
+    assert len(problems(root)) == 2
+    record(root, "user", leg(-1, status="cancelled"))
+    assert problems(root) == []
+
+
+def test_taking_both_settles_only_the_day(root):  # Codex 1
+    record(root, "inbox", leg(0, "08:00"), leg(3))
+    record(root, "user", leg(0), takes_both=True)
+    note = _flights(Ledger(root), "porto")["flights_note"]
+    assert "is saved twice" not in note and "08:00" in note and "NOT SETTLED" in note
+    assert tw.status(Ledger(root), "porto")["leave_by"]["at"][11:16] == "05:30"
+
+
+def test_taking_both_answers_only_for_the_two_that_were_asked_about(root):  # Codex 7
+    record(root, "inbox", leg(1), leg(4))
+    record(root, "user", leg(0), leg(1), takes_both=True)
+    note = _flights(Ledger(root), "porto")["flights_note"]
+    assert note.count("is saved twice") == 1 and at(4)[:10] in note.split("is saved twice")[1]
+
+
+def test_no_replacement_is_claimed_for_flights_that_are_two(root):  # Codex 4
+    record(root, "inbox", leg(4))
+    record(root, "user", leg(0), takes_both=True)
+    record(root, "user", leg(0, status="cancelled"))
+    [lost] = tw.disruption(Ledger(root), "porto")["changed_legs"]
+    assert lost["reason"] == "cancelled" and "also_saved_for" not in lost
+
+
+@pytest.mark.parametrize("others", [[leg(1, route=("OPO", "LIS"), number="713"), leg(4)], [leg(4, route=("LIS", "FAO"))]])
+def test_a_flight_that_isnt_the_same_one_keeps_no_reminder(root, others):  # Codex 5
+    record(root, "inbox", *others)
+    record(root, "user", leg(0, status="cancelled"))
+    [doubt] = problems(root)
+    assert "Don't cancel the reminder" not in doubt and "which one they take" not in doubt
 
 
 def test_a_real_cancellation_is_never_hidden_from_a_weekly_traveller(root):

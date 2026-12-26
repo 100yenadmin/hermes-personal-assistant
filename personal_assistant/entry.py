@@ -398,9 +398,15 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import BOOKING_OFF, moves_reminder, outdated, reminder_wake, with_wake
+        from .booking_follow_through import BOOKING_OFF, for_departure, moves_reminder, outdated, reminder_wake, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         if booked:
+            fields = {key: value for key, value in fields.items() if key != "for_departure"}  # PA's own note.
+            if isinstance(fields.get("due_at"), str):
+                if meant := for_departure(ledger, str(existing["fields"].get("booking_action_id") or ""), str(existing["fields"].get("trip_ref") or "")):
+                    fields["for_departure"] = meant
+                else:
+                    data["remove"] = [*(data.get("remove") or []), "for_departure"]
             before = existing["fields"].get("auto_off")
             if data.get("status") == "cancelled" and fields.get("auto_off") is not False and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
                 fields = {**fields, "auto_off": True}  # It goes off with its booking, unless the caller says that the owner wants it off for good.

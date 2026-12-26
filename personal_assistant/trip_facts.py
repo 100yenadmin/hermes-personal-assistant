@@ -81,13 +81,19 @@ def _twice(segments, raw, apart, events):
     leaves = lambda row: _time(row['scheduled_departure'])
     ahead = sorted((row for row in segments if row.get('status') not in {'cancelled', 'departed', 'landed'} and leaves(row) > dt.datetime.now(dt.timezone.utc)), key=leaves)
     pairs = {}
+
+    def one_flight(one, other):
+        own = booked[one['segment_id']], booked[other['segment_id']]
+        return not {one['segment_id'], other['segment_id']} <= apart and not (all(own) and own[0].isdisjoint(own[1])) and maybe_one(one, other, ahead)
+
     for n, one in enumerate(ahead):  # Each with the next one of its kind, so that three of them don't raise three questions.
         other = next((row for row in ahead[n + 1:] if all(one[k] == row[k] for k in ('carrier', 'number', 'origin', 'destination'))), None)
-        own = other and (booked[one['segment_id']], booked[other['segment_id']])
-        if other and not {one['segment_id'], other['segment_id']} <= apart and not (all(own) and own[0].isdisjoint(own[1])) and maybe_one(one, other, ahead):
+        if other and one_flight(one, other):
             pairs.setdefault(one['segment_id'], other), pairs.setdefault(other['segment_id'], one)
+    # A cancelled one that is on for another day: the day the owner doesn't take. The earliest of them counts, as above.
+    taken = {row['segment_id']: next((other['segment_id'] for other in ahead if one_flight(row, other)), None) for row in segments if row.get('status') == 'cancelled'}
     known = {row['segment_id']: row.get('timed_at') or row.get('observed_at') or '1970-01-01T00:00:00+00:00' for row in raw}
-    return [{**row, 'twice': {**{k: pairs[row['segment_id']][k] for k in ('scheduled_departure', 'scheduled_arrival')}, 'since': known[pairs[row['segment_id']]['segment_id']]}} if row in segments and row['segment_id'] in pairs else row
+    return [{**row, 'twice': {**{k: pairs[row['segment_id']][k] for k in ('scheduled_departure', 'scheduled_arrival')}, 'since': known[pairs[row['segment_id']]['segment_id']]}} if row in segments and row['segment_id'] in pairs else {**row, 'other_day': taken[row['segment_id']]} if row in segments and taken.get(row['segment_id']) else row
             for row in everything]
 
 
@@ -149,9 +155,9 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
     stamp, incoming, dated, word, unsaid = _time(observed_at or now()).isoformat(), [], set(), [], []
     was, heard, decided = {}, {}, set()  # The departure of each flight before this call; when the owner said that it is on, if that was followed; flights whose open report the owner settled.
     for raw in segments:
-        if not isinstance(raw, dict) or set(raw) - set(SEG_SCHEMA['properties']) - {'reported', 'twice'} or any(k not in raw for k in SCHEDULE):
+        if not isinstance(raw, dict) or set(raw) - set(SEG_SCHEMA['properties']) - {'reported', 'twice', 'other_day'} or any(k not in raw for k in SCHEDULE):
             raise ValueError('invalid segment fields')
-        seg = {k: v for k, v in raw.items() if k not in {'segment_id', 'source', 'observed_at', 'reported', 'twice'}}  # A row copied from the stored facts may carry these.
+        seg = {k: v for k, v in raw.items() if k not in {'segment_id', 'source', 'observed_at', 'reported', 'twice', 'other_day'}}  # A row copied from the stored facts may carry these.
         for k, spec in SEG_SCHEMA['properties'].items():
             if k in seg and (not isinstance(seg[k], str) or ('pattern' in spec and not re.fullmatch(spec['pattern'], seg[k]))):
                 raise ValueError('invalid segment ' + k)
@@ -176,6 +182,14 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             (word if 'status' in raw else unsaid).append(incoming[-1])  # "scheduled" as the default isn't the owner's word that it is on.
     from .trip_watch import _mutate
     changed_fields, not_applied, touched = set(), [], False
+    both_taken = set()
+    if takes_both:  # It answers which day, for the flights that are named or, with one of them, for its pair. A time or a cancellation that is still open stays open.
+        shown = [row for row in facts(ledger, trip_id).get('segments') or [] if _sound(row)]
+        named = {id(seg): row for seg in incoming for row in shown if row['status'] != 'cancelled' and _apart(row, seg) == dt.timedelta(0)}
+        both_taken = {row['segment_id'] for row in named.values()}
+        if len(both_taken) == 1:
+            both_taken |= {row['segment_id'] for row in shown for one in named.values() if one.get('twice') and _apart(row, one) is not None and row['scheduled_departure'] == one['twice']['scheduled_departure']}
+        incoming = [seg for seg in incoming if id(seg) not in named]
     said_on = {row['segment_id'] for row in (ledger.get('action', 'pa:trip-facts:' + trip_id) or {}).get('fields', {}).get('segments') or []
                if row.get('status') == 'cancelled' and _on_by_word(ledger, trip_id, row)}
     # What the owner sees: with their word on the trip's entry applied.
@@ -305,9 +319,9 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
             touched |= bool(old) and (any(merged.get(k) != old.get(k) for k in SCHEDULE) or merged.get('status') != old.get('status') and 'cancelled' in (merged.get('status'), old.get('status')))
             changed_fields.update(k for k in (*SCHEDULE, *OPTIONAL, 'status') if merged.get(k) != (old or {}).get(k))
             saved[seg['segment_id']] = merged
-        for row in saved.values() if takes_both else ():  # Only the owner can say so; a status that is sent along doesn't.
-            if row['status'] != 'cancelled' and any(all(row[k] == seg[k] for k in ('carrier', 'number', 'origin', 'destination')) for seg in incoming):
-                row['separate'] = True
+        for name in both_taken:  # Only the owner can say so; a status that is sent along doesn't.
+            if name in saved and saved[name]['status'] != 'cancelled':
+                saved[name] = {**saved[name], 'separate': True}
         if len(saved) > 8:
             raise ValueError('at most 8 flight segments')
         ordered = sorted(saved.values(), key=lambda s: s['scheduled_departure'])
