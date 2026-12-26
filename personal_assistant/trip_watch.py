@@ -356,7 +356,7 @@ def disruption(ledger, trip_id, at=None):
         if segment["status"] == "landed" and current - _time(segment.get("estimated_arrival") or segment["scheduled_arrival"]) > dt.timedelta(hours=hours):
             continue
         if segment["status"] in {"cancelled", "diverted"}:
-            other = trip_math.dropped(segment, segments)
+            other = next((s for s in segments if s["segment_id"] == segment.get("other_day")), None)
             reason, detail = segment["status"], {"also_saved_for": other["scheduled_departure"]} if other else {}
         elif delay is not None and delay >= 45 or segment["status"] == "delayed" and delay is None:
             reason, detail = "delayed", {"delay_minutes": max(0, delay) if delay is not None else None}
@@ -544,11 +544,12 @@ def _plan_outdated(ledger, trip_id):
     return {"plan_outdated": "This trip's wakes still count from the times before this news. Run trip_watch_plan action=plan with this trip_id, set the wakes it returns, and cancel those in stale_wakes."}
 
 
-def _open_departure(first):
+def _open_departure(first, instead=False):
     """What the day plan says beside the time to leave."""
     from .trip_facts import reports, undecided
     open_ones = reports(first)
-    other_day = {"other_day_at": first["twice"]["scheduled_departure"], "carrier": first["carrier"], "number": first["number"]} if first.get("twice") else {}
+    other_day = {"other_day_at": first["twice"]["scheduled_departure"], "carrier": first["carrier"], "number": first["number"]} if first.get("twice") else {
+        "moved_day": True, "carrier": first["carrier"], "number": first["number"]} if instead else {}
     off = {"reported_cancelled": True} if any(row["status"] == "cancelled" for row in open_ones) else {}
     if first.get("saved_departure"):
         return {"not_settled": undecided(first), "reported_departure_at": first["scheduled_departure"], **other_day, **off}
@@ -583,7 +584,7 @@ def departures(ledger, at=None):
             pass
         result.append({"trip_id": trip_id, "departure_at": first.get("saved_departure") or first.get("scheduled_departure", inputs["departure_at"]),
                        "at_airport_by_at": airport, **({"leave_by_at": leave} if leave else {}),
-                       **_open_departure(first), "airport_lead_minutes": inputs["airport_lead_minutes"]})
+                       **_open_departure(first, any(s.get("other_day") == first.get("segment_id") for s in flight.get("segments", []) if s.get("other_day"))), "airport_lead_minutes": inputs["airport_lead_minutes"]})
     return result
 
 
