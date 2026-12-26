@@ -400,9 +400,13 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             raise ValueError("trip_id must name an existing trip")
         from .booking_follow_through import BOOKING_OFF, for_departure, moves_reminder, outdated, reminder_wake, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
+        fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure")}  # PA's own notes on a booking reminder.
         if booked:
-            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback")}  # PA's own notes.
             if isinstance(fields.get("due_at"), str):
+                if fields["due_at"] == existing["fields"].get("due_at"):
+                    fields["after_departure"] = True  # Saved a second time after PA said so: it is meant.
+                else:
+                    data["remove"] = [*(data.get("remove") or []), "after_departure"]
                 if meant := for_departure(ledger, existing):
                     fields["for_departure"] = meant
                 else:
@@ -418,7 +422,10 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                 data.setdefault("status", "pending")
             if data.get("status", existing["status"]) == "pending" and outdated(ledger, existing) == BOOKING_OFF:
                 raise ValueError("nothing was changed. " + BOOKING_OFF)  # Saved without an alarm, it would stay silent once the booking is on again.
-            return with_wake(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake)
+            row = _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
+            if row["status"] == "pending" and (problem := outdated(ledger, row)):
+                return {**row, "next_step": problem}  # Saved, but not to be armed like this.
+            return with_wake(row, wake)
         if booked and existing["fields"].get("due_at") and existing["status"] != "pending" and data.get("status") == "pending":
             if (problem := outdated(ledger, existing)) and ("due_at" not in fields or problem == BOOKING_OFF):
                 raise ValueError("nothing was changed. " + problem)

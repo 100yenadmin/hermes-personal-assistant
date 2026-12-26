@@ -197,7 +197,7 @@ def test_a_reminder_saved_again_for_another_reason_is_still_checked(root):
     record(root, "user", leg(0, status="cancelled"))
     remind(root, 0)  # Saved after the answer, but for the wrong day.
     [doubt] = outdated_reminders(Ledger(root), "porto")
-    assert f"now leaves at {at(-1)}" in doubt["problem"]
+    assert at(-1) in doubt["problem"] and "too late to leave" in doubt["problem"]
 
 
 def retitle(root):
@@ -358,6 +358,68 @@ def test_a_correction_after_a_rebooking_and_a_report_holds(root):  # Codex c3
     assert len(problems(root)) == 1
     remind(root, 0)
     assert problems(root) == []
+
+
+def move(root, due, **fields):
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    return dispatch(root, {"operation": "action_upsert", "data": {"action_id": row["action_id"], "action_type": "commitment", "status": "pending", "fields": {"due_at": due, **fields}}})
+
+
+def test_a_reminder_moved_before_the_flight_says_what_to_save(root):  # Review 1
+    told = move(root, at(0, "13:00"))
+    assert "record_facts" in told["next_step"] and "wakes" not in told and "now leaves at" not in told["next_step"]
+    record(root, "user", leg(0, "15:00"))
+    assert len(problems(root)) == 1
+    move(root, at(0, "13:00"))
+    assert problems(root) == []
+
+
+def test_a_reminder_for_after_the_departure_is_kept_once_it_is_saved_again(root):  # Review 1
+    move(root, at(0, "14:00"))
+    assert len(problems(root)) == 1
+    move(root, at(0, "14:00"))
+    assert problems(root) == []
+    record(root, "inbox", leg(0))
+    retitle(root)
+    assert problems(root) == []
+    move(root, at(0, "14:30"))
+    assert len(problems(root)) == 1  # Another time is another decision.
+
+
+@pytest.mark.parametrize("start", ["12:00", "13:00+01:00"])
+def test_the_old_mail_doesnt_beat_the_move(root, start):  # Review 2
+    record(root, "user", leg(0, "08:00"))
+    ledger = Ledger(root)
+    item = {**ledger.get("action", "fly")["fields"]["booked_item"], "start": at(0) if start == "12:00" else at(0, "13:00").replace("+00:00", "+01:00")}
+    complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at(0, "09:30")}], "porto")
+    [doubt] = problems(root)
+    assert at(0, "08:00") in doubt
+
+
+def test_the_owners_word_counts_after_a_move_too(root):  # Review 3
+    record(root, "user", leg(0, "10:00"))
+    readback(root, 0, "16:00", at(0, "13:00"))
+    assert problems(root) == []
+    record(root, "user", leg(0, "10:00"))
+    [doubt] = problems(root)
+    assert at(0, "10:00") in doubt
+
+
+@pytest.mark.parametrize("notes", [{"for_departure": ["soon"]}, {"readback": {"start": 5}}, {"for_departure": "x", "readback": "y"}])
+def test_a_damaged_note_breaks_nothing(root, notes):  # Review 4
+    ledger = Ledger(root)
+    [row] = [row for row in ledger.list("action") if row["fields"].get("reminder_kind") == "booking"]
+    ledger.put("action", row["action_id"], notes)
+    dispatch(root, {"operation": "next_action", "data": {}})
+    problems(root)
+    move(root, at(0, "09:15"))
+    assert reminder(root)["due_at"] == at(0, "09:15")
+
+
+def test_a_new_reminder_isnt_taken_for_a_moved_one(root):  # Review 5
+    move(root, at(0, "10:00"), title="Taxi")
+    readback(root, 0, "12:00", at(0, "09:00"), label="Check in")
+    assert "Check in" in {row["fields"]["title"] for row in Ledger(root).list("action") if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking"}
 
 
 def test_a_reported_time_with_takes_both_settles_only_the_day(root):  # Codex b4
