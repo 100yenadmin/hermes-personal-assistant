@@ -64,7 +64,10 @@ class ScopeRecord:
             pass
         with self._folder() as folder:
             for name in names:
-                os.close(os.open(name, os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=folder))
+                try:  # Exclusive: without it, macOS can answer "not found" when two processes make the same file at once.
+                    os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder))
+                except FileExistsError:
+                    pass
             os.fsync(folder)
 
     def sync(self, scopes: set[str]) -> None:
