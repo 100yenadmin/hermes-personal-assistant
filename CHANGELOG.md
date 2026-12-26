@@ -18,7 +18,7 @@ If an airline moves a flight to another day, PA asks which day the owner takes, 
 
 **If PA's database can't be opened (#483).** Up to 0.40, PA then blocked every tool of the agent but five read-only ones, and a locked database cost ten seconds per call. Now PA's own tools stay blocked, and in a chat where PA ever prepared an exact action with a tool, that whole tool, also after the owner's yes. Everything else runs. A locked database costs the other tools one wait in five minutes. For that, PA keeps a small folder beside its database, `travel.sqlite.scopes`, with one fingerprint per chat and tool, but no names or contents. Reported by @vaibuep (#480).
 
-**In a running gateway.** GATEWAY
+**In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8, the guided setup up to the first trip offer, all five flight and weather alert tests, a booking reminder whose alarm had been forgotten, and the desk hooks in watching mode all worked with made-up data. None of them moves a flight to another day; that ran in the test chats.
 
 **Known limits**
 
