@@ -36,6 +36,22 @@ def in_plan_order(segments, planned, departs=None):
     return [next(known) if s.get("segment_id") in rank else s for s in ordered]
 
 
+MAYBE_ONE = dt.timedelta(days=7)  # Two flights of one number and route this close, with no way back in between, are probably one that was moved.
+
+
+def maybe_one(one, other, rows):
+    """Whether two stored flights can hardly both be right."""
+    first, second = sorted((one, other), key=lambda row: _time(row["scheduled_departure"]))
+    leaves, again = _time(first["scheduled_departure"]), _time(second["scheduled_departure"])
+    return (all(one.get(k) == other.get(k) is not None for k in ("carrier", "number", "origin", "destination")) and dt.timedelta(0) < again - leaves <= MAYBE_ONE
+            and not any(row["destination"] == one["origin"] and row.get("status") != "cancelled" and leaves < _time(row["scheduled_departure"]) < again for row in rows))
+
+
+def dropped(row, rows):
+    """For a cancelled flight, the same one that is on for another day, if any. No journey starts with the cancelled one then."""
+    return next((other for other in rows if row.get("status") == "cancelled" != other.get("status") and maybe_one(row, other, rows)), None)
+
+
 def replaces(new, old):
     """Whether `new` can stand in for the cancelled flight `old`: the same route within a day."""
     return (new is not old and new.get("status") != "cancelled" and all(new[k] == old[k] for k in ("origin", "destination"))
@@ -46,7 +62,7 @@ def _next_journey(all_segments, current, planned=()):
     """The next departure plus segments within 24 h of it (connections, rebooked alternatives).
 
     A flight back to the journey's origin, or one more than 24 h later, starts a later journey."""
-    ordered = in_plan_order(all_segments, planned)
+    ordered = in_plan_order([s for s in all_segments if not dropped(s, all_segments)], planned)
     upcoming = [s for s in ordered if _time(s["scheduled_departure"]) >= current] or ordered
     journey = upcoming[:1]
     for s in upcoming[1:]:
@@ -212,8 +228,8 @@ def undecided(segment):
     """One text with all times, the same wherever a flight with an open report is shown."""
     if segment.get('not_settled'):  # A row of the cautious view.
         return segment['not_settled']
-    open_ones = reports(segment)
-    if not open_ones:
+    open_ones, other = reports(segment), segment.get('twice')
+    if not open_ones and not other:
         return ''
     local = lambda row, key, end, form: _time(row[key]).astimezone(ZoneInfo(segment[end + '_timezone'])).strftime(form)
     def times(row):
@@ -221,10 +237,23 @@ def undecided(segment):
         return leaves + ', landing ' + (lands[11:] if lands[:10] == leaves[:10] else lands)
 
     says = lambda row: times(row) + (' is CANCELLED' if row['status'] == 'cancelled' else '')
-    return (f"NOT SETTLED: {segment['carrier']} {segment['number']} from {segment['origin']} is saved for {times(segment)}, but a newer report ({open_ones[0]['source']}) says {says(open_ones[0])}"
+    twice = ''
+    if other:  # The same text for both flights, so that it is told once.
+        first, second = sorted((segment, other), key=lambda row: _time(row['scheduled_departure']))
+        twice = (f"NOT SETTLED: {segment['carrier']} {segment['number']} from {segment['origin']} to {segment['destination']} is saved twice, for {times(first)} and for {times(second)}, with no flight back in between. "
+                 "The airline may have moved it to another day. Tell the owner both before anything else about this flight, ask which one they take, and count from the earlier one until then. Check the airline if you can, and say what it shows. "
+                 "Then save the one they don't take, at its own time, with trip_watch_plan action=record_facts, source user and status cancelled. If they do take both, record either of them again with source user and takes_both true.")
+    if not open_ones:
+        return twice
+    return ((twice + '\n' if twice else '') + f"NOT SETTLED: {segment['carrier']} {segment['number']} from {segment['origin']} is saved for {times(segment)}, but a newer report ({open_ones[0]['source']}) says {says(open_ones[0])}"
             + ''.join(f"; another one says {says(row)}" for row in open_ones[1:]) + ". "
             "Tell the owner all of these before anything else about this flight, and count from the earliest departure still ahead until it is settled. Check the airline if you can, and say what it shows. "
             "Once the owner has decided, save the right times with trip_watch_plan action=record_facts, source user and status scheduled, or cancelled if it is off.")
+
+
+def all_undecided(segments):
+    """Every open question about these flights, each once: two flights that may be one share theirs."""
+    return list(dict.fromkeys(text for segment in segments for text in undecided(segment).split('\n') if text))
 
 
 def cautious(data, at=None):

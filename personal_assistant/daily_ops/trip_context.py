@@ -122,7 +122,10 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
         try:
             times = [dt.datetime.fromisoformat(item[key].replace("Z", "+00:00")) for key in ("departure_at", "reported_departure_at") if item.get(key)]
             leave = dt.datetime.fromisoformat((item.get("leave_by_at") or item["at_airport_by_at"]).replace("Z", "+00:00"))
-            watched += [(at, leave, bool(item.get("leave_by_at")), times if len(times) > 1 else [], bool(item.get("reported_cancelled"))) for at in times]  # The calendar may show either.
+            days = [times[0], dt.datetime.fromisoformat(item["other_day_at"].replace("Z", "+00:00"))] if item.get("other_day_at") else []
+            known = (leave, bool(item.get("leave_by_at")), times if len(times) > 1 else [], bool(item.get("reported_cancelled")), days, item)
+            watched += [(at, *known, False) for at in times]  # The calendar may show either.
+            watched += [(days[1], *known, True)] if days else []  # On the other day only an entry that names the flight is this flight.
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     if travel.get("leave_by") is not True or (not watched and (geocoder.get("consent") is not True or not base)):
@@ -132,8 +135,27 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
         buffer_min = int(travel.get("buffer_min", 15))
     except (TypeError, ValueError):
         raise DailyOpsError("travel window settings must be integers")
-    alerts = []
-    for event in iter_events(events or []):
+    alerts, said = [], set()
+
+    def around(event, starts):
+        return sorted(((abs((starts - at).total_seconds()), *known) for at, *known, named in watched
+                       if at.tzinfo and known[0].tzinfo and abs((starts - at).total_seconds()) <= 90 * 60 and (not named or _names(event, known[5]))), key=lambda row: row[:2])
+
+    def open_points(times, off, days):
+        """What isn't settled about this departure, the same with and without a calendar entry."""
+        local, text = lambda at, form: at.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).strftime(form), ""
+        if times:
+            form = "%H:%M" if len({local(at, "%Y-%m-%d") for at in times}) == 1 else "%d %b %H:%M"
+            text += f" · departure not settled: saved {local(times[0], form)}, newer report {local(times[1], form)}; check the airline"
+        if days:
+            one, other = (local(at, "%d %b %H:%M") for at in sorted(days))
+            text += f" · day not settled: saved for {one} and for {other}; check the airline"
+        return text + (" · a newer report says cancelled; check the airline" if off else "")
+
+    ordered = list(iter_events(events or []))
+    if any(row[5] or row[6].get("moved_day") for row in watched):  # One line per departure then, and it should be the flight's own.
+        ordered.sort(key=lambda event: not any((row[5] or row[6].get("moved_day")) and _names(event, row[6]) for row in watched))
+    for event in ordered:
         start_data = event.get("start")
         if not isinstance(start_data, dict) or not isinstance(start_data.get("dateTime"), str):
             continue  # all-day events have no exact leave time
@@ -144,13 +166,11 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
             continue
         if starts.tzinfo is None:
             continue
-        delta = starts - now_utc
+        delta, matched = starts - now_utc, around(event, starts)
         # With a time that isn't settled, the hour to leave can come long before the event.
         if delta < dt.timedelta(0) or delta > dt.timedelta(hours=6) and not any(
-                times and min(times) - now_utc <= dt.timedelta(hours=6) and abs((starts - departure).total_seconds()) <= 90 * 60 for departure, _, _, times, _ in watched):
+                (times or days) and min((*times, *days)) - now_utc <= dt.timedelta(hours=6) for _, _, _, times, _, days, _ in matched):
             continue
-        matched = sorted((abs((starts - departure).total_seconds()), leave, known, times, off) for departure, leave, known, times, off in watched
-                         if departure.tzinfo and leave.tzinfo and abs((starts - departure).total_seconds()) <= 90 * 60)
         if matched:
             leave_at = matched[0][1]  # The flight closest to the event, not the earliest leave time.
         else:
@@ -187,12 +207,12 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
                 f"at {local} · {int(minutes)}m drive + {buffer_min}m buffer · from {label}")
         if matched and not matched[0][2]:
             line = f"✈️ airport by {airport_time} — {title} (transfer time unknown)"
-        if matched and matched[0][3]:
-            days = {at.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).date() for at in matched[0][3]}
-            saved, reported = (at.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).strftime("%H:%M" if len(days) == 1 else "%d %b %H:%M") for at in matched[0][3])
-            line += f" · departure not settled: saved {saved}, newer report {reported}; check the airline"
-        if matched and matched[0][4]:
-            line += " · a newer report says cancelled; check the airline"
+        if matched:
+            _, _, _, times, off, days, item = matched[0]
+            if (days or item.get("moved_day")) and (leave_at, item.get("trip_id")) in said:
+                continue  # The calendar has the flight on both days: one departure, one line.
+            said.add((leave_at, item.get("trip_id")))
+            line += open_points(times, off, days)
         alerts.append({
             "line": line,
             "key": stable_id(occurrence, phase),
@@ -200,7 +220,22 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
             "phase": phase,
             "start": iso,
         })
+    for at, leave, known, times, off, days, item, _ in watched:
+        # The calendar may have only the other day's entry, so nothing in it speaks up for this one.
+        first, remaining = min(days or [at]), round((leave - now_utc).total_seconds() / 60)
+        if (days or item.get("moved_day")) and (leave, item.get("trip_id")) not in said and remaining <= heads_up and now_utc <= first:
+            said.add((leave, item.get("trip_id")))
+            phase, clock = "now" if remaining <= 0 else "heads", leave.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).strftime("%H:%M")
+            title = f"flight {item['carrier']} {item['number']}"
+            occurrence = stable_id("pa-leave-by", title, first.isoformat(), leave.isoformat())
+            line = f"✈️ {'LEAVE NOW' if phase == 'now' else f'leave in {remaining}m'} — {title} · airport leave-by {clock}" if known else f"✈️ airport by {clock} — {title} (transfer time unknown)"
+            alerts.append({"line": line + open_points(times, off, days), "key": stable_id(occurrence, phase), "occurrence": occurrence, "phase": phase, "start": first.isoformat()})
     return alerts
+
+
+def _names(event, flight):
+    from ..trips import names_flight
+    return names_flight({"summary": unwrap(str(event.get("summary") or ""))}, flight)
 
 
 def run_calendar_events(cfg: dict, profile: str | None = None):

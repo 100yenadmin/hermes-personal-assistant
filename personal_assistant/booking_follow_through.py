@@ -203,13 +203,55 @@ def _other(ledger, identity):
     return isinstance(booked, dict) and booked.get("kind", "flight") != "flight"
 
 
-def _twin(flight, flights, events, identity):
-    """Another stored flight that is on, with this one's number and route, up to two days away: saved twice, or moved far. Not one that has its own booking."""
-    from .trip_facts import _apart as gap, _same_route
-    from .trips import is_stored_flight
-    return next((other for other in flights if other is not flight and other.get("status") != "cancelled" and _same_route(flight, other) and flight["origin"] == other["origin"]
-                 and gap(flight, other, route=False) <= dt.timedelta(hours=48)
-                 and not any(event.get("booking_action_id") not in {None, identity} and is_stored_flight(event, other) for event in events if isinstance(event, dict))), None)
+TOO_LATE = "This reminder rings at"
+
+
+def _booked_flight(ledger, identity, trip_id):
+    """The stored flight of a booking, and the one the owner takes: the same, or another day's if it was moved. None without one, and None for the second if it is off."""
+    from .trip_facts import facts
+    for trip in filter(None, [ledger.get("trip", trip_id)] if trip_id else ledger.list("trip")):
+        stored = (ledger.get("action", "pa:trip-facts:" + trip["trip_id"]) or {}).get("fields", {}).get("segments") or []
+        for event in trip["fields"].get("events") or []:
+            try:
+                if event.get("booking_action_id") != identity:
+                    continue
+                flights = facts(ledger, trip["trip_id"]).get("segments", [])
+                near = [(apart, flight["segment_id"], flight) for flight, raw in zip(flights, stored) if (apart := _apart(event, flight, raw)) is not None]
+                if near:
+                    own = min(near, key=lambda item: item[:2])[2]
+                    taken = own if own.get("status") != "cancelled" else next((flight for flight in flights if flight["segment_id"] == own.get("other_day")), None)
+                    return own, taken, flights, stored
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue  # An odd row proves nothing.
+    return None
+
+
+def _counts(found, reminder):
+    """(The departure that counts for a reminder, what isn't settled about it): the earliest one still ahead, as long as a time or a day is open."""
+    from .trip_facts import all_undecided, reports
+    own, taken, flights, stored = found
+    pair = [taken]
+    for flight in pair:  # Three open days hang together one by one, so follow them all.
+        pair += [other for other in flights if flight.get("twice") and other not in pair and other["scheduled_departure"] == flight["twice"]["scheduled_departure"]
+                 and all(other[key] == flight[key] for key in ("carrier", "number", "origin"))]
+    raw = next(raw for flight, raw in zip(flights, stored) if flight is taken)
+    # A booking that was read back after PA last heard of the flight is the newer word on it.
+    said = _said(reminder["fields"])
+    ahead_of_facts = bool(said) and own is taken and len(pair) == 1 and _instant(said["start"]) not in map(_instant, raw.get("moved_from") or []) and _instant(raw.get("timed_at") or raw["observed_at"]) <= _instant(said["at"])
+    times = [_instant(said["start"])] if ahead_of_facts else [_instant(flight["scheduled_departure"]) for flight in pair]
+    times += [_instant(row["scheduled_departure"]) for flight in pair for row in reports(flight)
+              if row["status"] != "cancelled" and not (ahead_of_facts and _instant(row.get("since") or row["observed_at"]) <= _instant(said["at"]))]
+    return min([at for at in times if at > dt.datetime.now(dt.timezone.utc)] or times), " ".join(all_undecided(pair))
+
+
+def for_departure(ledger, reminder):
+    """What a booking reminder is for when its time is set now. None if no stored flight tells."""
+    identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))
+    found = _booked_flight(ledger, identity, trip_id) if identity and not _other(ledger, identity) else None
+    try:
+        return [_counts(found, reminder)[0].isoformat()] if found and found[1] else None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 def outdated(ledger, reminder):
@@ -233,22 +275,35 @@ def outdated(ledger, reminder):
             try:
                 start, found = _start(event), []
                 flights = facts(ledger, trip["trip_id"]).get("segments", [])
+
+                def news(flight, raw, *booked):
+                    """Whether the flight moved after the reminder was saved, and what isn't settled about an earlier departure."""
+                    leaves = time(flight["scheduled_departure"])
+                    times = [*booked, *map(time, raw.get("moved_from") or []), *(time(pair.split("/")[0]) for pair in raw.get("refuted") or [])]
+                    since = raw.get("timed_at") or raw.get("observed_at") or ""
+                    late = any(abs(at - leaves) > near for at in times) and bool(since) and time(reminder["updated_at"]) <= time(since)
+                    # Only an earlier departure makes the reminder too late, and only until it has been set anew.
+                    early = any(row["status"] != "cancelled" and dt.datetime.now(dt.timezone.utc) < time(row["scheduled_departure"]) < leaves and time(reminder["updated_at"]) <= time(row.get("since") or row["observed_at"]) for row in reports(flight))
+                    return late, early
+
                 for flight, raw in zip(flights, stored):
                     leaves, zone = time(flight["scheduled_departure"]), ZoneInfo(flight["origin_timezone"])
-                    times = [leaves, *map(time, raw.get("moved_from") or []), *(time(pair.split("/")[0]) for pair in raw.get("refuted") or [])]
                     if (apart := _apart(event, flight, raw)) is not None:
-                        since = raw.get("timed_at") or raw.get("observed_at") or ""
-                        late = any(abs(at - leaves) > near for at in (*times, *([] if event.get("all_day") else [start]))) and bool(since) and time(reminder["updated_at"]) <= time(since)
-                        # Only an earlier departure makes the reminder too late, and only until it has been set anew.
-                        early = any(row["status"] != "cancelled" and dt.datetime.now(dt.timezone.utc) < time(row["scheduled_departure"]) < leaves and time(reminder["updated_at"]) <= time(row.get("since") or row["observed_at"]) for row in reports(flight))
+                        late, early = news(flight, raw, *([] if event.get("all_day") else [start]))
+                        # Saved for an earlier day, too: what counts is whether the reminder rings before that one leaves.
+                        early |= bool(flight.get("twice")) and dt.datetime.now(dt.timezone.utc) < time(flight["twice"]["scheduled_departure"]) <= min(leaves, time(reminder["fields"]["due_at"]))
                         found.append((apart, flight.get("status") == "cancelled", late, leaves.astimezone(zone).isoformat(), undecided(flight) if early else "", flight["segment_id"]))
                 if found:
                     _, cancelled, late, leaves, early, name = min(found)
                     gone = next(flight for flight in flights if flight["segment_id"] == name)
-                    if cancelled and (other := _twin(gone, flights, trip["fields"].get("events") or [], identity)):
-                        goes = time(other["scheduled_departure"]).astimezone(ZoneInfo(other["origin_timezone"])).isoformat()
-                        twin = f"{leaves} is saved as cancelled, but {other['carrier']} {other['number']} at {goes} is saved as on"
-                        cancelled = False
+                    if cancelled and (taken := next((flight for flight in flights if flight["segment_id"] == gone.get("other_day")), None)):
+                        goes, rings = time(taken["scheduled_departure"]).astimezone(ZoneInfo(taken["origin_timezone"])), reminder["fields"].get("due_at")
+                        # Its own time says for which day it is, not when it was last saved.
+                        if not rings or not time(rings) < goes or time(leaves) < goes and time(rings) < time(leaves):
+                            twin = f"{leaves} is saved as cancelled, but {taken['carrier']} {taken['number']} at {goes.isoformat()} is saved as on"
+                        # From now on, what happens to the flight taken is what counts.
+                        late, early = news(taken, next(raw for flight, raw in zip(flights, stored) if flight is taken))
+                        cancelled, leaves, early = False, goes.isoformat(), undecided(taken) if early else ""
                     off |= cancelled
                     unsettled = early or unsettled
                     moved = leaves if late else moved
@@ -256,6 +311,28 @@ def outdated(ledger, reminder):
                 continue  # An odd row proves nothing.
     if off:
         return BOOKING_OFF
+    meant = reminder["fields"].get("for_departure")
+    if isinstance(meant, list) and meant and (found := _booked_flight(ledger, identity, trip_id)) and found[1]:
+        # It says which departure it is for, so nothing has to be guessed from when it was saved.
+        own, taken, *_ = found
+        try:
+            (counts, still_open), rings, was = _counts(found, reminder), _instant(reminder["fields"].get("due_at")), _instant(meant[0])
+            fits, late = not (abs(counts - was) > near or still_open and counts < was), isinstance(rings, dt.datetime) and rings >= counts
+        except (AttributeError, KeyError, TypeError, ValueError):
+            fits = late = None  # A damaged note: what was found without it stays.
+        if fits is not None:
+            twin = unsettled = moved = ""
+        if fits and late and not reminder["fields"].get("after_departure"):
+            return (f"{TOO_LATE} {reminder['fields']['due_at']}, but its flight is saved for {counts.astimezone(ZoneInfo(taken['origin_timezone'])).isoformat()}, so that would be too late to leave. "
+                    "If the flight moved, save its new time first, with trip_watch_plan action=record_facts and source user, then this due_at again. If it is meant for after the departure, just save the same due_at once more. Until then set no alarm for it.")
+        if fits is False:
+            show = lambda flight: _instant(flight["scheduled_departure"]).astimezone(ZoneInfo(flight["origin_timezone"])).isoformat()
+            if still_open:
+                unsettled = still_open
+            elif own is not taken and abs(_instant(own["scheduled_departure"]) - was) <= near:
+                twin = f"{show(own)} is saved as cancelled, but {taken['carrier']} {taken['number']} at {show(taken)} is saved as on"
+            else:
+                moved = counts.astimezone(ZoneInfo(taken["origin_timezone"])).isoformat()
     if twin:
         return (f"This reminder's flight at {twin}. That may be the same flight, moved or saved twice. Don't cancel the reminder for that: tell the owner both and ask which one they take. If it is the one that is on, "
                 "work out the reminder's time for it and save it as due_at with status pending, with action_upsert, and pass the wakes it returns to pulse. If neither, set the reminder to cancelled. "
@@ -281,10 +358,12 @@ def open_question(ledger, reminder):
         for event in trip["fields"].get("events") or []:
             try:
                 if event.get("booking_action_id") == identity:
-                    near = [(apart, flight["segment_id"], undecided(flight)) for flight, raw in zip(facts(ledger, trip["trip_id"]).get("segments", []), stored)
-                            if (apart := _apart(event, flight, raw)) is not None]
+                    flights = facts(ledger, trip["trip_id"]).get("segments", [])
+                    near = [(apart, flight["segment_id"], flight) for flight, raw in zip(flights, stored) if (apart := _apart(event, flight, raw)) is not None]
                     if near:
-                        return min(near)[2]
+                        flight = min(near, key=lambda item: item[:2])[2]
+                        # The owner may have taken the same flight on another day.
+                        return undecided(next((other for other in flights if other["segment_id"] == flight.get("other_day")), flight))
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue  # An odd row proves nothing.
     return ""
@@ -352,7 +431,8 @@ def _slots(ledger, identity, reminders):
     found, free = {}, dict(saved)
     for alike in (lambda old, new: label(old["title"]) == label(new["label"]) and _instant(old["due_at"]) == _instant(new["due_at"]),
                   lambda old, new: label(old["title"]) == label(new["label"]),
-                  lambda old, new: _instant(old["due_at"]) == _instant(new["due_at"])):
+                  lambda old, new: label((said := _said(old)).get("label")) == label(new["label"]) and _instant(said.get("due")) == _instant(new["due_at"]),
+                  lambda old, new: _instant(old["due_at"]) == _instant(new["due_at"])):  # Moved and renamed since that readback.
         for i, new in enumerate(reminders):
             n = next((n for n, row in free.items() if alike({"title": None, "due_at": None, **row["fields"]}, new)), None) if i not in found else None
             if n:
@@ -373,6 +453,22 @@ def with_wake(row, wake, back=False):
     if not wake:
         return {**row, "next_step": "That time has already passed, so nothing will ring: tell the owner now."}
     return {**row, "wakes": [wake], "next_step": "Nothing rings at the new time yet, and the old wake now stays silent: " + ARM}
+
+
+def _said(fields):
+    """What a booking said about this reminder when it was read back; empty for an odd or older row."""
+    said = fields.get("readback")
+    return said if isinstance(said, dict) else {}
+
+
+def _readback(ledger, identity, item, reminder):
+    """What a readback says about one of its reminders. None for anything but a flight with a time."""
+    from .state import now
+    from .trips import _start
+    try:
+        return None if _other(ledger, identity) else {"start": _start(item).astimezone(dt.timezone.utc).isoformat(), "due": reminder["due_at"], "label": reminder["label"], "at": now()}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None, replaces=None):
@@ -420,6 +516,10 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         reminder_id, old = f"{identity}:reminder:{n}", known.get(n)
         fields = {"title": reminder["label"], "due_at": reminder["due_at"],
                   "timezone": item["timezone"], "booking_action_id": identity, "reminder_kind": "booking"}
+        said, before = _readback(ledger, identity, item, reminder), _said((old or {"fields": {}})["fields"])
+        replayed = bool(said) and before.get("start") == said["start"] and _instant(before.get("due")) == _instant(said["due"])
+        if said and not replayed:
+            fields.update(readback=said, for_departure=[said["start"]])
         if trip_id:
             fields["trip_ref"] = trip_id
         # A reminder the owner already handled stays handled unless its time changed.
@@ -433,8 +533,12 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
             doubtful.append(f"{reminder['label']} ({reminder_id}): {problem}")
             reminder_ids.append(reminder_id)
             continue
+        if replayed and not same and old["status"] in {"pending", *_HANDLED} and isinstance(_instant(old["fields"].get("due_at")), dt.datetime):  # The same readback once more, and its time was corrected since.
+            doubtful.append(f"{reminder['label']} ({reminder_id}): its time was corrected to {old['fields'].get('due_at')} after this readback, so it stays.")
+            reminder_ids.append(reminder_id)
+            continue
         ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
-                   remove=["auto_off", *([] if trip_id else ["trip_ref"])])
+                   remove=["auto_off", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"]), *([] if same else ["after_departure"])])
         if off:
             left_off.append(f"{reminder['label']} ({reminder_id}{', before: ' + str(old['fields'].get('title')) if renamed else ''})")
         elif keep and renamed:

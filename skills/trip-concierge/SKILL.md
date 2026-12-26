@@ -24,6 +24,7 @@ On yes, gather departure and arrival times with offsets; use itinerary-intake if
 Save flight facts for the watch: flat `trip_watch_plan action=record_facts` with trip_id, `source` ("user"; "inbox" for what a mail says), carrier, number,
 origin, destination, origin_timezone, destination_timezone, scheduled_departure and scheduled_arrival; one flight per call.
 If the result has `tell_owner`, do that: a mail doesn't change the times the owner gave.
+If a flight is saved twice, on two days: record the day they don't take as cancelled, or either one with `takes_both: true` if they fly both.
 Where PA says NOT SETTLED, name all reported times first and count from the earliest departure that is still ahead, until the owner has decided. In a scheduled run, that is a message to the owner.
 When the owner says that a cancelled flight is on again, record it with source "user" and `status: scheduled`.
 While arming after a yes, ignore any `next_step` it returns; the question is already answered.
