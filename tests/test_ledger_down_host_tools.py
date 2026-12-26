@@ -152,7 +152,7 @@ def test_an_incomplete_record_doesnt_count(profile, monkeypatch, fault):
         monkeypatch.setattr(os, "write", lambda handle, data: 0 if data.endswith(b"\n") and len(data) >= 65 else real(handle, data))
         start(profile)[1]("terminal")
         monkeypatch.setattr(os, "write", real)
-        assert record.exists()
+        assert not record.exists()  # Half a record is no record.
     else:
         prepare(pa, "waiting", "calendar_invite")
     malformed(ledger_path(profile))
@@ -200,3 +200,64 @@ def test_a_record_that_another_process_just_made_is_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(ScopeRecord, "read", read)
     record.sync(set())
     assert theirs in record.read()
+
+
+def test_a_repair_keeps_what_another_process_is_about_to_commit(tmp_path):
+    from personal_assistant.scope_record import ScopeRecord
+    ledger = tmp_path / "travel.sqlite"
+    ledger.write_bytes(b"")
+    record, mine, theirs = ScopeRecord(ledger), ScopeRecord.line("s", "s", "mail_send"), ScopeRecord.line("t", "t", "calendar_invite")
+    record.sync({mine})
+    record.path.write_text(record.path.read_text() + "torn\n")
+    ScopeRecord(ledger).add([theirs])  # After our look at the ledger, before our repair.
+    record.sync({mine})
+    assert {mine, theirs} <= record.read()
+
+
+def test_two_writers_wait_for_each_other(tmp_path):
+    from personal_assistant.scope_record import ScopeRecord
+    ledger = tmp_path / "travel.sqlite"
+    ledger.write_bytes(b"")
+    record, line = ScopeRecord(ledger), ScopeRecord.line("s", "s", "mail_send")
+    record.sync(set())
+    with record._locked():
+        other = threading.Thread(target=lambda: ScopeRecord(ledger).add([line]))
+        other.start()
+        other.join(0.3)
+        assert other.is_alive() and line not in record.read()
+    other.join(5)
+    assert line in record.read() and stat.S_IMODE(os.stat(f"{record.path}.lock").st_mode) == 0o600
+
+
+def test_an_old_record_doesnt_stay_if_it_cant_be_brought_up_to_date(tmp_path, monkeypatch):
+    from personal_assistant.scope_record import ScopeRecord
+    ledger = tmp_path / "travel.sqlite"
+    ledger.write_bytes(b"")
+    record, old, new = ScopeRecord(ledger), ScopeRecord.line("s", "s", "mail_send"), ScopeRecord.line("t", "t", "mail_send")
+    record.sync({old})
+    monkeypatch.setattr(os, "write", lambda handle, data: 0)  # The disk is full, and an older PA saved `new` meanwhile.
+    record.sync({old})  # Nothing to add: it stays.
+    assert record.read() is not None
+    with pytest.raises(OSError):
+        record.sync({old, new})
+    assert record.read() is None
+
+
+@pytest.mark.parametrize("make", [os.mkdir, os.mkfifo])
+def test_a_record_that_is_no_file_costs_no_handle_and_no_wait(tmp_path, make):
+    from personal_assistant.scope_record import ScopeRecord
+    ledger = tmp_path / "travel.sqlite"
+    ledger.write_bytes(b"")
+    record = ScopeRecord(ledger)
+    make(record.path)
+    before = len(os.listdir("/dev/fd"))
+    assert [record.read() for _ in range(20)] == [None] * 20 and len(os.listdir("/dev/fd")) == before
+
+
+def test_what_pa_refuses_to_prepare_leaves_no_mark(profile):
+    pa, call, _ = start(profile)
+    call("terminal")
+    assert "error" in pa("authorization_prepare", {"protocol": "pa.action-authorization/v1", "action_id": "odd", "tool_name": "terminal", "tool_args": ARGS})
+    malformed(ledger_path(profile))
+    _, call, _ = start(profile)
+    assert call("terminal") is None

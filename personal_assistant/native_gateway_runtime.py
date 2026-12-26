@@ -73,17 +73,14 @@ class NativeActionAuthorizationStore(ActionAuthorizationStore):
         task_id: str,
         at: str | None = None,
     ) -> dict[str, Any]:
-        tool_name = envelope.get("tool_name")
-        if tool_name in DIAGNOSTIC_TOOLS:
+        if envelope.get("tool_name") in DIAGNOSTIC_TOOLS:
             raise ValueError("read-only diagnostic tools cannot carry a governed scope")
-        if isinstance(tool_name, str) and tool_name and session_id and task_id:
-            self._index(session_id, task_id, tool_name)
         return super().prepare(envelope, session_id=session_id, task_id=task_id, at=at)
 
-    def _before_confirm_commit(self, session_id: str, task_id: str, tool_name: str) -> None:
-        # Index the scope the confirm transaction commits, before the commit, as prepare
-        # does, so no provider call can see the authorization while its scope is
-        # unindexed. A hint left by a rolled-back confirm only costs a database lookup.
+    def _before_scope_commit(self, session_id: str, task_id: str, tool_name: str) -> None:
+        # Index the scope before the commit, so no provider call can see the authorization
+        # while its scope is unindexed. What PA refuses never gets here; a hint left by a
+        # transaction that fails after this only costs a database lookup.
         if all(isinstance(value, str) and value for value in (session_id, task_id, tool_name)):
             self._index(session_id, task_id, tool_name)
 
