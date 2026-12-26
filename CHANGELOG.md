@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+## 0.41.0-rc.1 — 2026-12-28
+
+If an airline moves a flight to another day, PA asks which day the owner takes, and counts from the earlier one until then. Each booking reminder now knows which departure it is for. If PA's own database can't be opened, the agent's other tools keep working. If you come from a version before 0.40, read the notes of the versions in between, too: you get them all.
+
+**What an owner may notice**
+
+- **One flight, saved for two days (#484).** An airline that moves a flight by a day or more left PA with two flights and no question. Now PA notices two flights with the same number and route within a week, if no flight back lies between them and they don't have separate bookings. It names both days in a new chat, in the trip, in the day plan and when the reminder rings. In test chats about a flight moved to the day before, the alarm was set for that day in 2 of 2; with 0.40 it was 0 of 2.
+- **The owner takes one of them (#484).** The reminder, the time to leave and the day plan follow that day, up to a week away. Before, a reminder went off together with the old flight if the new one was more than two days away. In test chats, trip, reminder and alarm were on the chosen day in 4 of 4.
+- **The owner takes both (#484).** Say so once, and PA doesn't ask about these two again. A time or a cancellation that is still open stays open.
+- **Reminders know their departure (#484).** PA used to guess from save times whether a reminder still fits its flight. So a new title could silence a justified warning, and an old booking mail, read again, could bring back the wrong time. Now each booking reminder stores which departure it was set for.
+- **A reminder after the departure (#484)** isn't armed without a question: PA says that the flight's new time has to be saved first, or that the same time has to be saved once more if it is meant.
+- **"No reminder is set" (#485).** The trip status didn't mention the reminders saved with a booking, so the assistant once told the owner that none was set. The status now lists them, with a warning if their flight has moved or is cancelled.
+- **No setup offer for scripts (#487).** A single question that a script sends through the gateway, such as `hermes -z`, no longer gets "type /pa setup" in its answer. Somebody who continues such a run gets PA's help as before.
+
+**If PA's database can't be opened (#483).** Up to 0.40, PA then blocked every tool of the agent but five read-only ones, and a locked database cost ten seconds per call. Now only PA's own tools stay blocked, and the actions that PA guards until the owner's yes. For that, PA keeps a small folder beside its database, `travel.sqlite.scopes`, with fingerprints of those actions, but no names or contents. Reported by @vaibuep (#480).
+
+**In a running gateway.** GATEWAY
+
+**Known limits**
+
+- **HeartBeat's quiet hours, 22:00 to 08:00 unless changed, can hold an early alarm back.** For an early flight, set your own alarm too.
+- PA asks once too often in some cases: about a weekly flight whose way back isn't saved, after a rebooking to a later day while the old flight is still stored, and about a reminder that was corrected before this update, on a flight that had moved.
+- If the new day was saved as a second booking of its own, PA takes the two for separate flights: it doesn't ask, and both reminders stay.
+- A move that also changes the airport or the flight number, a flight sold under another airline's number, or a move by more than a week isn't noticed.
+- With three open days, PA asks about them pair by pair.
+- **The database record has to be made once.** Right after the update, the database has to open one time with this version. If it is broken before that, everything stays blocked, as before.
+- A script that continues its own earlier run still counts as a person (#486). A deleted database, or two PA processes in one chat, leave a gap in guarding actions, as before (#488).
+- **Going back.** An older version ignores what a reminder was set for, and shows a small extra note in some flights. If the assistant sends such a flight back exactly as shown, it is refused once. The warnings of 0.38 to 0.40 below still apply. Restart the gateway right after going back.
+- The other limits of 0.38 to 0.40 still hold, among them: time zone changes (#433), alarms set in another chat, no lock behind the yes for mail and invitations, and the calendar rule, which no code enforces. Rare cases of flights and reminders are in #472.
+- Not tried: a real airline mail, a real Telegram chat on this version, a real full disk, and a weaker model on the new texts.
+
+Python files change, so the gateway needs a restart.
+
+**No lab result in this release.** The scorecard in `releases/0.41.0-rc.1/` comes from automatic tests only, so every lab cell reads unproven.
+
 ## 0.40.0-rc.1 — 2026-12-27
 
 If an airline's mail gives another time for a flight than the one saved as the owner's word, PA names both until the owner decides, and counts from the earlier departure. A flight that is on again counts as on. PA's records can be searched by word. The pilot check held 0.39.0-rc.1 back for the first two, so the owner's pilot profile still runs 0.37.0-rc.1, and this version is next in line for that check. If you come from 0.37, read the notes of 0.38 and 0.39 below too: you get all three versions.
