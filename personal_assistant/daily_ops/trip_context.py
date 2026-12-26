@@ -141,9 +141,16 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
         return sorted(((abs((starts - at).total_seconds()), *known) for at, *known, named in watched
                        if at.tzinfo and known[0].tzinfo and abs((starts - at).total_seconds()) <= 90 * 60 and (not named or _names(event, known[5]))), key=lambda row: row[:2])
 
-    def not_settled(days):
-        one, other = (at.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).strftime("%d %b %H:%M") for at in sorted(days))
-        return f" · day not settled: saved for {one} and for {other}; check the airline"
+    def open_points(times, off, days):
+        """What isn't settled about this departure, the same with and without a calendar entry."""
+        local, text = lambda at, form: at.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).strftime(form), ""
+        if times:
+            form = "%H:%M" if len({local(at, "%Y-%m-%d") for at in times}) == 1 else "%d %b %H:%M"
+            text += f" · departure not settled: saved {local(times[0], form)}, newer report {local(times[1], form)}; check the airline"
+        if days:
+            one, other = (local(at, "%d %b %H:%M") for at in sorted(days))
+            text += f" · day not settled: saved for {one} and for {other}; check the airline"
+        return text + (" · a newer report says cancelled; check the airline" if off else "")
 
     for event in iter_events(events or []):
         start_data = event.get("start")
@@ -197,17 +204,12 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
                 f"at {local} · {int(minutes)}m drive + {buffer_min}m buffer · from {label}")
         if matched and not matched[0][2]:
             line = f"✈️ airport by {airport_time} — {title} (transfer time unknown)"
-        if matched and matched[0][3]:
-            days = {at.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).date() for at in matched[0][3]}
-            saved, reported = (at.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).strftime("%H:%M" if len(days) == 1 else "%d %b %H:%M") for at in matched[0][3])
-            line += f" · departure not settled: saved {saved}, newer report {reported}; check the airline"
-        if matched and matched[0][5]:
-            if leave_at in said:
+        if matched:
+            _, _, _, times, off, days, item = matched[0]
+            if (days or item.get("moved_day")) and leave_at in said:
                 continue  # The calendar has the flight on both days: one departure, one line.
             said.add(leave_at)
-            line += not_settled(matched[0][5])
-        if matched and matched[0][4]:
-            line += " · a newer report says cancelled; check the airline"
+            line += open_points(times, off, days)
         alerts.append({
             "line": line,
             "key": stable_id(occurrence, phase),
@@ -215,16 +217,16 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
             "phase": phase,
             "start": iso,
         })
-    for at, leave, known, _, _, days, item, named in watched:
-        # The calendar still has only the later day, so nothing in it speaks up for the earlier one.
-        remaining = round((leave - now_utc).total_seconds() / 60)
-        if named and leave not in said and remaining <= heads_up and now_utc <= min(days):
+    for at, leave, known, times, off, days, item, _ in watched:
+        # The calendar may have only the other day's entry, so nothing in it speaks up for this one.
+        first, remaining = min(days or [at]), round((leave - now_utc).total_seconds() / 60)
+        if (days or item.get("moved_day")) and leave not in said and remaining <= heads_up and now_utc <= first:
             said.add(leave)
             phase, clock = "now" if remaining <= 0 else "heads", leave.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).strftime("%H:%M")
             title = f"flight {item['carrier']} {item['number']}"
-            occurrence = stable_id("pa-leave-by", title, min(days).isoformat(), leave.isoformat())
+            occurrence = stable_id("pa-leave-by", title, first.isoformat(), leave.isoformat())
             line = f"✈️ {'LEAVE NOW' if phase == 'now' else f'leave in {remaining}m'} — {title} · airport leave-by {clock}" if known else f"✈️ airport by {clock} — {title} (transfer time unknown)"
-            alerts.append({"line": line + not_settled(days), "key": stable_id(occurrence, phase), "occurrence": occurrence, "phase": phase, "start": min(days).isoformat()})
+            alerts.append({"line": line + open_points(times, off, days), "key": stable_id(occurrence, phase), "occurrence": occurrence, "phase": phase, "start": first.isoformat()})
     return alerts
 
 

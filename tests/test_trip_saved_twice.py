@@ -339,6 +339,23 @@ def test_the_day_plan_speaks_up_without_a_calendar_entry_for_the_earlier_day(roo
     assert lines(root, at(-3, "08:00")) == [] == lines(root, at(-3, "12:30"))
 
 
+def test_the_day_plan_still_speaks_up_once_the_earlier_day_is_taken(root):  # Codex 9
+    record(root, "inbox", leg(-3))
+    record(root, "user", leg(0, status="cancelled"))
+    [line] = lines(root, at(-3, "09:00"))
+    assert "flight ZZ 712" in line and "09:30" in line and "not settled" not in line
+    [line] = lines(root, at(-3, "09:00"), ("Flight ZZ 712", at(-3)))  # Moved in the calendar, too: one line.
+    assert "Flight ZZ 712" in line
+
+
+def test_the_line_without_an_entry_names_everything_that_is_open(root):  # Codex 13
+    record(root, "inbox", leg(-3))
+    record(root, "user", leg(-3))
+    record(root, "inbox", leg(-3, "10:00", status="cancelled"))
+    [line] = lines(root, at(-3, "09:00"))
+    assert "says cancelled" in line and "day not settled" in line
+
+
 def test_the_day_plan_doesnt_take_another_entry_for_the_flight(root):
     record(root, "inbox", leg(1))
     [line] = lines(root, at(0, "09:00"), ("Team meeting", at(1, "12:30")))
