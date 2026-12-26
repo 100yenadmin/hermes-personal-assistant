@@ -477,6 +477,8 @@ def test_a_day_in_between_doesnt_mix_two_bookings(root):
     record(root, "inbox", leg(2))
     record(root, "inbox", leg(0, "10:00", status="cancelled"))
     assert "CANCELLED" in ringing(root, "fly:") and "CANCELLED" not in ringing(root, "fly2:")
+    assert at(0)[:10] not in ringing(root, "fly2:") and at(2)[:10] in ringing(root, "fly2:")  # Nobody is asked to give up the other booking's flight.
+    assert not any(at(0)[:10] in row["problem"] for row in outdated_reminders(Ledger(root), "porto") if row["action_id"].startswith("fly2:"))
 
 
 def test_a_reminder_from_before_says_everything_that_is_open(root):
