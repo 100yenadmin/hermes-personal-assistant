@@ -130,6 +130,8 @@ What you would want to know before installing. Nothing on this list runs on inst
 - action receipts;
 - records that only the shell ledger helper writes: browser checkpoints (page URLs, Browserbase session IDs), payment readiness (budget, funds status, which providers have a card on file) and connectivity profiles (device model, region, trip countries, budget).
 
+Beside it, the folder `travel.sqlite.scopes` holds one empty file per chat and tool that PA prepared an exact action for, named by a fingerprint (SHA-256), without names or contents. If the ledger can't be opened, PA uses it to keep only those tools and its own blocked. A file named `complete` says that none is missing.
+
 Optional features keep their own stores:
 - conversation delivery keeps a packet queue (`queue.sqlite3`) in the state folder you configure inside the profile. It stores each packet in full: for priority mail, the sender, subject, snippet and a body excerpt; for phone packets, the call content. Rows are never deleted automatically. The folder also holds a startup marker (gateway process ID and platform names) and a lock file;
 - Daily Ops keeps `state/daily-ops/state.json`, and reads `daily_ops.config.json` (account identities, calendar IDs, delivery destination, timezone, consent flags), which you create from the example;

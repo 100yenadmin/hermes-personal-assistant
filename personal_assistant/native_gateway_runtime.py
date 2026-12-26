@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 import errno
+import logging
 import sqlite3
 import threading
 from typing import Any
 
 from .action_gateway import ActionAuthorizationStore, Gateway, GatewayPolicy
+from .scope_record import ScopeRecord
+
+logger = logging.getLogger(__name__)
 
 # Local, read-only Hermes tools that stay available when PA durable state cannot
 # initialize, so an operator can still inspect the host. They can never carry a
 # governed exact-action scope, so passing them without the ledger cannot bypass
-# an approval. Every other tool stays blocked until PA state is readable.
+# an approval. What happens to the other tools depends on the scope record.
 DIAGNOSTIC_TOOLS = frozenset({
     "read_file",
     "search_files",
@@ -20,8 +24,15 @@ DIAGNOSTIC_TOOLS = frozenset({
     "skills_list",
 })
 
+# PA's own tools need the ledger, so they stay blocked without it.
+OWN_TOOLS = frozenset({"pa", "pa_call", "pa_desk"})
+
 STATE_UNAVAILABLE_RECOVERY = (
-    "PA durable state is unavailable. Read-only diagnostic tools remain available; "
+    "PA durable state is unavailable. Read-only diagnostic tools remain available, and so do the host's other tools; "
+    "PA's own tools and the actions it governs stay blocked until the PA ledger can be opened."
+)
+SCOPES_UNKNOWN_RECOVERY = (
+    "PA durable state is unavailable, and so is PA's record of the actions it governs. Read-only diagnostic tools remain available; "
     "governed and other tool calls stay blocked until the PA ledger can be opened."
 )
 
@@ -37,6 +48,7 @@ class NativeActionAuthorizationStore(ActionAuthorizationStore):
         key = (str(ledger.path.resolve()), profile_id)
         with self._scope_lock:
             self._scope_keys = _SCOPE_INDEXES.setdefault(key, set())
+        self._record = ScopeRecord(ledger.path)
         super().__init__(ledger, profile_id)
         with self.ledger.connect() as conn:
             rows = conn.execute(
@@ -45,11 +57,13 @@ class NativeActionAuthorizationStore(ActionAuthorizationStore):
                    where profile_id=? and session_id<>'' and task_id<>'' and tool_name<>''""",
                 (self.profile_id,),
             ).fetchall()
+        found = {(row["session_id"], row["task_id"], row["tool_name"]) for row in rows}
         with self._scope_lock:
-            self._scope_keys.update(
-                (row["session_id"], row["task_id"], row["tool_name"])
-                for row in rows
-            )
+            self._scope_keys.update(found)
+        try:
+            self._record.sync({ScopeRecord.line(*scope) for scope in found})
+        except OSError as exc:
+            logger.warning("PA could not update its record of governed actions: %s", type(exc).__name__)
 
     def prepare(
         self,
@@ -59,21 +73,24 @@ class NativeActionAuthorizationStore(ActionAuthorizationStore):
         task_id: str,
         at: str | None = None,
     ) -> dict[str, Any]:
-        tool_name = envelope.get("tool_name")
-        if tool_name in DIAGNOSTIC_TOOLS:
+        if envelope.get("tool_name") in DIAGNOSTIC_TOOLS:
             raise ValueError("read-only diagnostic tools cannot carry a governed scope")
-        if isinstance(tool_name, str) and tool_name and session_id and task_id:
-            with self._scope_lock:
-                self._scope_keys.add((session_id, task_id, tool_name))
         return super().prepare(envelope, session_id=session_id, task_id=task_id, at=at)
 
-    def _before_confirm_commit(self, session_id: str, task_id: str, tool_name: str) -> None:
-        # Index the scope the confirm transaction commits, before the commit, as prepare
-        # does, so no provider call can see the authorization while its scope is
-        # unindexed. A hint left by a rolled-back confirm only costs a database lookup.
+    def _before_scope_commit(self, session_id: str, task_id: str, tool_name: str) -> None:
+        # Index the scope before the commit, so no provider call can see the authorization
+        # while its scope is unindexed. What PA refuses never gets here; a hint left by a
+        # transaction that fails after this only costs a database lookup.
         if all(isinstance(value, str) and value for value in (session_id, task_id, tool_name)):
-            with self._scope_lock:
-                self._scope_keys.add((session_id, task_id, tool_name))
+            self._index(session_id, task_id, tool_name)
+
+    def _index(self, session_id: str, task_id: str, tool_name: str) -> None:
+        with self._scope_lock:
+            self._scope_keys.add((session_id, task_id, tool_name))
+        try:  # Outside the lock, which every tool call takes. Also for a scope that is there: an earlier try may not have reached the disk.
+            self._record.add([ScopeRecord.line(session_id, task_id, tool_name)])
+        except OSError:
+            raise ValueError("PA could not record that it governs this action, so nothing was prepared or confirmed; check the free disk space and the profile's state folder") from None
 
     def has_indexed_scope(self, tool_name: str, session_id: object, task_id: object) -> bool:
         if any(not isinstance(value, str) or not value for value in (tool_name, session_id, task_id)):
@@ -144,14 +161,26 @@ class NativeGateway(Gateway):
             return "MISSING"
         return "UNKNOWN"
 
+    @staticmethod
+    def passes_without_state(policy: GatewayPolicy, record: ScopeRecord, tool_name: object, tool_args: object,
+                             session_id: object, task_id: object) -> bool:
+        """True for a call that PA would let pass with a ledger, too: not PA's own, not denied, and in no recorded scope."""
+        if not isinstance(tool_name, str) or not tool_name or not isinstance(tool_args, dict) or tool_name in OWN_TOOLS or policy.classify(tool_name) == "denied":
+            return False
+        known = record.read()
+        if known is None:
+            return False
+        named = all(isinstance(value, str) and value for value in (session_id, task_id))
+        return not named or ScopeRecord.line(session_id, task_id, tool_name) not in known
+
     @classmethod
-    def state_unavailable_block(cls, tool_name: object, exc: Exception) -> dict[str, str]:
+    def state_unavailable_block(cls, tool_name: object, exc: Exception, *, scopes_known: bool = False) -> dict[str, str]:
         result = cls._block(
             "DENY_STATE_UNAVAILABLE",
             tool_name if isinstance(tool_name, str) else "",
         )
         result["diagnostic_code"] = "STATE_UNAVAILABLE_" + cls.state_failure_kind(exc)
-        result["recovery"] = STATE_UNAVAILABLE_RECOVERY
+        result["recovery"] = STATE_UNAVAILABLE_RECOVERY if scopes_known else SCOPES_UNKNOWN_RECOVERY
         return result
 
     def evaluate(self, payload: dict[str, Any]) -> dict[str, str] | None:

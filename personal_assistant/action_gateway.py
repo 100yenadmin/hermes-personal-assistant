@@ -351,6 +351,7 @@ class ActionAuthorizationStore:
                         pa_action_id, action_revision, target_path_json, target_digest,
                     ),
                 )
+            self._before_scope_commit(session_id, task_id, stored["tool_name"])
         return self.get(stored["action_id"])
 
     def prepare_governed(
@@ -516,15 +517,15 @@ class ActionAuthorizationStore:
                 "update actions set status='approved_revision',fields_json=?,updated_at=? where action_id=?",
                 (json.dumps(fields, ensure_ascii=False), stamp, pa_action_id),
             )
-            self._before_confirm_commit(
+            self._before_scope_commit(
                 session_id if rebind else authorization["session_id"],
                 task_id if rebind else authorization["task_id"],
                 authorization["tool_name"],
             )
         return self.get(authorization["action_id"])
 
-    def _before_confirm_commit(self, session_id: str, task_id: str, tool_name: str) -> None:
-        """Run inside the confirm transaction, with the row it confirms, before it commits."""
+    def _before_scope_commit(self, session_id: str, task_id: str, tool_name: str) -> None:
+        """Run inside the transaction that prepares or confirms an action, before it commits."""
 
     def cancel_governed(self, pa_action_id: str, *, at: str | None = None) -> dict[str, Any]:
         stamp = _timestamp(at) if at else _utc_now()
