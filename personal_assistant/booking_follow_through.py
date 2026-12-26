@@ -234,7 +234,7 @@ def _counts(found, reminder):
                      and all(other[key] == taken[key] for key in ("carrier", "number", "origin")))]
     raw = next(raw for flight, raw in zip(flights, stored) if flight is taken)
     # A booking that was read back after PA last heard of the flight is the newer word on it.
-    said = reminder["fields"].get("readback") or {}
+    said = _said(reminder["fields"])
     ahead_of_facts = bool(said) and own is taken and len(pair) == 1 and _instant(said["start"]) not in map(_instant, raw.get("moved_from") or []) and _instant(raw.get("timed_at") or raw["observed_at"]) <= _instant(said["at"])
     times = [_instant(said["start"])] if ahead_of_facts else [_instant(flight["scheduled_departure"]) for flight in pair]
     times += [_instant(row["scheduled_departure"]) for flight in pair for row in reports(flight)
@@ -429,8 +429,8 @@ def _slots(ledger, identity, reminders):
     found, free = {}, dict(saved)
     for alike in (lambda old, new: label(old["title"]) == label(new["label"]) and _instant(old["due_at"]) == _instant(new["due_at"]),
                   lambda old, new: label(old["title"]) == label(new["label"]),
-                  lambda old, new: _instant(old["due_at"]) == _instant(new["due_at"]),
-                  lambda old, new: label((said := old.get("readback") or {}).get("label")) == label(new["label"]) and _instant(said.get("due")) == _instant(new["due_at"])):  # Moved and renamed since that readback.
+                  lambda old, new: label((said := _said(old)).get("label")) == label(new["label"]) and _instant(said.get("due")) == _instant(new["due_at"]),
+                  lambda old, new: _instant(old["due_at"]) == _instant(new["due_at"])):  # Moved and renamed since that readback.
         for i, new in enumerate(reminders):
             n = next((n for n, row in free.items() if alike({"title": None, "due_at": None, **row["fields"]}, new)), None) if i not in found else None
             if n:
@@ -451,6 +451,12 @@ def with_wake(row, wake, back=False):
     if not wake:
         return {**row, "next_step": "That time has already passed, so nothing will ring: tell the owner now."}
     return {**row, "wakes": [wake], "next_step": "Nothing rings at the new time yet, and the old wake now stays silent: " + ARM}
+
+
+def _said(fields):
+    """What a booking said about this reminder when it was read back; empty for an odd or older row."""
+    said = fields.get("readback")
+    return said if isinstance(said, dict) else {}
 
 
 def _readback(ledger, identity, item, reminder):
@@ -508,7 +514,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         reminder_id, old = f"{identity}:reminder:{n}", known.get(n)
         fields = {"title": reminder["label"], "due_at": reminder["due_at"],
                   "timezone": item["timezone"], "booking_action_id": identity, "reminder_kind": "booking"}
-        said, before = _readback(ledger, identity, item, reminder), (old or {"fields": {}})["fields"].get("readback") or {}
+        said, before = _readback(ledger, identity, item, reminder), _said((old or {"fields": {}})["fields"])
         replayed = bool(said) and before.get("start") == said["start"] and _instant(before.get("due")) == _instant(said["due"])
         if said and not replayed:
             fields.update(readback=said, for_departure=[said["start"]])
@@ -525,12 +531,12 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
             doubtful.append(f"{reminder['label']} ({reminder_id}): {problem}")
             reminder_ids.append(reminder_id)
             continue
-        if replayed and not same and old["status"] == "pending" and isinstance(_instant(old["fields"].get("due_at")), dt.datetime):  # The same readback once more, and its time was corrected since.
+        if replayed and not same and old["status"] in {"pending", *_HANDLED} and isinstance(_instant(old["fields"].get("due_at")), dt.datetime):  # The same readback once more, and its time was corrected since.
             doubtful.append(f"{reminder['label']} ({reminder_id}): its time was corrected to {old['fields'].get('due_at')} after this readback, so it stays.")
             reminder_ids.append(reminder_id)
             continue
         ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
-                   remove=["auto_off", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"])])
+                   remove=["auto_off", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"]), *([] if same else ["after_departure"])])
         if off:
             left_off.append(f"{reminder['label']} ({reminder_id}{', before: ' + str(old['fields'].get('title')) if renamed else ''})")
         elif keep and renamed:

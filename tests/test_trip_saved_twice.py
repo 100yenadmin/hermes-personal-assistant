@@ -390,6 +390,64 @@ def test_the_same_time_again_isnt_meant_for_after_the_departure_unless_pa_asked(
     assert "too late to leave" in told["next_step"] and "wakes" not in told
 
 
+def test_a_renamed_reminder_is_found_before_another_one_at_that_time(root):
+    ledger = Ledger(root)
+    item = ledger.get("action", "fly")["fields"]["booked_item"]
+    both = [{"label": "Leave for the airport", "due_at": at(0, "09:00")}, {"label": "Pack", "due_at": at(0, "07:00")}]
+    complete(ledger, "fly", item, both, "porto")
+    rows = {row["fields"]["title"]: row["action_id"] for row in ledger.list("action") if row["fields"].get("reminder_kind") == "booking"}
+    save = lambda name, **fields: dispatch(root, {"operation": "action_upsert", "data": {"action_id": rows[name], "action_type": "commitment", "fields": fields}})
+    save("Leave for the airport", title="Taxi", due_at=at(0, "06:00")), save("Pack", title="Bags", due_at=at(0, "09:00"))
+    complete(Ledger(root), "fly", item, both, "porto")
+    assert {row["fields"]["title"]: row["fields"]["due_at"] for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking" and row["status"] == "pending"} == {
+        "Taxi": at(0, "06:00"), "Bags": at(0, "09:00")}
+
+
+def test_an_odd_readback_doesnt_stop_a_booking(root):
+    ledger = Ledger(root)
+    [row] = [row for row in ledger.list("action") if row["fields"].get("reminder_kind") == "booking"]
+    ledger.put("action", row["action_id"], {"readback": "mail"})
+    readback(root, 0, "12:00", at(0, "08:45"))
+    assert reminder(root)["due_at"] == at(0, "08:45")
+
+
+def test_the_old_readback_leaves_a_handled_reminder_alone(root):
+    move(root, at(0, "09:15"))
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    Ledger(root).put("action", row["action_id"], {}, status="dismissed")
+    readback(root, 0, "12:00", at(0, "09:00"))
+    after = Ledger(root).get("action", row["action_id"])
+    assert (after["status"], after["fields"]["due_at"]) == ("dismissed", at(0, "09:15"))
+
+
+def test_a_new_readback_time_drops_the_owners_exception(root):
+    move(root, at(0, "14:00")), move(root, at(0, "14:00"))
+    assert reminder(root)["after_departure"] is True
+    readback(root, 0, "12:00", at(0, "08:30"))
+    assert "after_departure" not in reminder(root)
+
+
+def test_a_dismissed_reminder_comes_back_with_the_same_check(root):
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    Ledger(root).put("action", row["action_id"], {}, status="dismissed")
+    record(root, "user", leg(0, "08:00"))
+    told = move(root, at(0, "09:00"))
+    assert "wakes" not in told and "too late to leave" in told["next_step"]
+
+
+def test_with_three_days_both_have_to_be_named(root):
+    record(root, "inbox", leg(1), leg(4))
+    with pytest.raises(ValueError, match="more than two days"):
+        record(root, "user", leg(1), takes_both=True)
+
+
+def test_two_trips_that_leave_at_the_same_time_both_get_their_line(root):
+    from personal_assistant.daily_ops.trip_context import leave_by_alerts
+    rows = [{"trip_id": name, "departure_at": at(0, clock), "other_day_at": at(2, clock), "leave_by_at": at(0, "09:30"), "carrier": "ZZ", "number": number} for name, clock, number in (("a", "12:00", "712"), ("b", "13:00", "99"))]
+    told = leave_by_alerts({"timezone": "UTC", "travel": {"leave_by": True}}, [], dt.datetime.fromisoformat(at(0, "09:00")), lambda *a: None, departures=rows)
+    assert len(told) == 2 and len({row["key"] for row in told}) == 2
+
+
 def test_other_records_keep_a_field_named_readback(root):
     dispatch(root, {"operation": "action_upsert", "data": {"action_id": "note-1", "action_type": "note", "status": "pending", "fields": {"title": "Entry", "readback": {"id": "e1"}}}})
     assert Ledger(root).get("action", "note-1")["fields"]["readback"] == {"id": "e1"}

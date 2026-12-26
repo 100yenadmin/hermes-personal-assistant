@@ -209,9 +209,9 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
             line = f"✈️ airport by {airport_time} — {title} (transfer time unknown)"
         if matched:
             _, _, _, times, off, days, item = matched[0]
-            if (days or item.get("moved_day")) and leave_at in said:
+            if (days or item.get("moved_day")) and (leave_at, item.get("trip_id")) in said:
                 continue  # The calendar has the flight on both days: one departure, one line.
-            said.add(leave_at)
+            said.add((leave_at, item.get("trip_id")))
             line += open_points(times, off, days)
         alerts.append({
             "line": line,
@@ -223,8 +223,8 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
     for at, leave, known, times, off, days, item, _ in watched:
         # The calendar may have only the other day's entry, so nothing in it speaks up for this one.
         first, remaining = min(days or [at]), round((leave - now_utc).total_seconds() / 60)
-        if (days or item.get("moved_day")) and leave not in said and remaining <= heads_up and now_utc <= first:
-            said.add(leave)
+        if (days or item.get("moved_day")) and (leave, item.get("trip_id")) not in said and remaining <= heads_up and now_utc <= first:
+            said.add((leave, item.get("trip_id")))
             phase, clock = "now" if remaining <= 0 else "heads", leave.astimezone(ZoneInfo(cfg.get("timezone") or "UTC")).strftime("%H:%M")
             title = f"flight {item['carrier']} {item['number']}"
             occurrence = stable_id("pa-leave-by", title, first.isoformat(), leave.isoformat())

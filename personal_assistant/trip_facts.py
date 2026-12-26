@@ -187,6 +187,9 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
         shown = [row for row in facts(ledger, trip_id).get('segments') or [] if _sound(row)]
         named = {id(seg): row for seg in incoming for row in shown if row['status'] != 'cancelled' and any(_apart({**row, 'scheduled_departure': known['scheduled_departure']}, seg) == dt.timedelta(0) for known in (*reports(row), row))}
         both_taken = {row['segment_id'] for row in named.values()}
+        alike = [row for row in shown if row['status'] not in {'cancelled', 'departed', 'landed'} and any(_apart(row, one) is not None for one in named.values())]
+        if len(both_taken) == 1 and len(alike) > 2:
+            raise ValueError('more than two days are saved for this flight: send both flights that the owner takes in one call with takes_both')
         if len(both_taken) == 1:
             both_taken |= {row['segment_id'] for row in shown for one in named.values() if one.get('twice') and _apart(row, one) is not None and row['scheduled_departure'] == one['twice']['scheduled_departure']}
         incoming = [seg for seg in incoming if id(seg) not in named]
