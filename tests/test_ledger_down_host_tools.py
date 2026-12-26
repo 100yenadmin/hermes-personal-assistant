@@ -263,6 +263,18 @@ def test_an_old_record_doesnt_count_if_it_cant_be_brought_up_to_date(record, mon
     assert record.read() == {MINE, THEIRS}
 
 
+def test_a_record_that_cant_be_changed_any_more_doesnt_count(record):
+    record.sync({MINE})
+    record.path.chmod(0o500)
+    if os.access(record.path, os.W_OK):
+        pytest.skip("filesystem or user ignores chmod permission bits")
+    with pytest.raises(OSError):
+        record.sync({MINE, THEIRS})
+    assert record.read() is None
+    record.path.chmod(0o700)
+    assert record.read() == {MINE}
+
+
 @pytest.mark.parametrize("make", [os.mkfifo, lambda path: path.write_text("x")])
 def test_something_else_in_its_place_costs_no_handle_and_no_wait(record, make):
     make(record.path)

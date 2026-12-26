@@ -43,7 +43,7 @@ class ScopeRecord:
         """The recorded scopes, or None if they can't be known. Without a ledger and a record there never were any."""
         try:
             with self._folder() as folder:
-                names = set(os.listdir(folder))
+                names = set(os.listdir(folder)) if os.access(self.path, os.W_OK) else set()  # What PA can't bring up to date may miss something.
         except FileNotFoundError:
             try:
                 os.lstat(self.ledger)
