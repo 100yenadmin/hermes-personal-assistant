@@ -57,7 +57,7 @@ Unknown tools are unscoped by default. A workflow cannot enlarge the one-shot ex
 
 The callback classifies a fixed set of local, read-only diagnostic tools (`read_file`, `search_files`, `session_search`, `skill_view`, `skills_list`) before it constructs the PA ledger. These calls pass even when durable state is missing, unreadable, locked, or malformed, so an operator can still inspect the host. They cannot carry a governed scope: `authorization_prepare` rejects them, and the always-denied policy still applies.
 
-PA also keeps a small record beside the ledger, `<ledger file>.scopes`: one SHA-256 line for each session, task and tool that an action was ever prepared for. PA adds the line before the ledger commits the action; if it can't, nothing is prepared. The record holds no names, arguments or approvals, and is brought up to the ledger whenever that opens. It counts only once it has been written completely.
+PA also keeps a small record beside the ledger, the folder `<ledger file>.scopes`: one empty file, named by its SHA-256, for each session, task and tool that an action was ever prepared for. PA makes the file before the ledger commits the action; if it can't, nothing is prepared. The record holds no names, arguments or approvals, and is brought up to the ledger whenever that opens. It counts only with the file `complete`, which PA makes last.
 
 When ledger construction fails, the record decides:
 

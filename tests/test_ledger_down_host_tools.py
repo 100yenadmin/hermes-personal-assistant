@@ -1,5 +1,6 @@
 """A PA ledger that can't be opened stops PA and what it governs, not the host's other tools (#480)."""
 import os
+import shutil
 import sqlite3
 import stat
 import threading
@@ -94,8 +95,8 @@ def test_a_locked_ledger_makes_the_host_wait_once(profile, monkeypatch):
     assert call("pa") is None and call("terminal") is None  # Healed without a restart.
 
 
-@pytest.mark.parametrize("spoil", [lambda p: p.write_text("not a scope\n"), lambda p: p.write_text(p.read_text()[:-5]), lambda p: p.chmod(0), lambda p: p.unlink(),
-                                   lambda p: (p.unlink(), p.symlink_to("/dev/null"))])
+@pytest.mark.parametrize("spoil", [lambda p: (p / "complete").unlink(), lambda p: p.chmod(0), lambda p: shutil.rmtree(p), lambda p: (shutil.rmtree(p), p.write_text("x")),
+                                   lambda p: (p.rename(p.with_name("elsewhere")), p.symlink_to("elsewhere"))])
 def test_without_a_readable_record_everything_stays_blocked_as_before(profile, spoil):
     pa, _, _ = start(profile)
     prepare(pa, "waiting", "mail_send")
@@ -111,7 +112,7 @@ def test_without_a_readable_record_everything_stays_blocked_as_before(profile, s
     assert call("read_file") is None
 
     ledger_path(profile).write_bytes(good)  # Once the ledger opens again, PA repairs the record from it where it may.
-    if not record.is_symlink() and not (record.exists() and stat.S_IMODE(record.stat().st_mode) == 0):
+    if not record.exists() or record.is_dir() and not record.is_symlink() and stat.S_IMODE(record.stat().st_mode):
         assert call("terminal") is None
         malformed(ledger_path(profile))
         _, call, _ = start(profile)
@@ -122,8 +123,9 @@ def test_the_record_holds_only_fingerprints_and_is_private(profile):
     pa, _, _ = start(profile)
     prepare(pa, "waiting", "mail_send"), prepare(pa, "waiting-2", "mail_send")
     record = ledger_path(profile).with_name("travel.sqlite.scopes")
-    lines = record.read_text().splitlines()
-    assert len(lines) == 2 and {len(line) for line in lines} == {64} and stat.S_IMODE(record.stat().st_mode) == 0o600
+    files = list(record.iterdir())
+    assert sorted(len(file.name) for file in files) == [8, 64] and all(file.stat().st_size == 0 and stat.S_IMODE(file.stat().st_mode) == 0o600 for file in files)
+    assert stat.S_IMODE(record.stat().st_mode) == 0o700
 
 
 def test_nothing_is_prepared_if_the_record_cant_be_written(profile, monkeypatch):
@@ -139,6 +141,14 @@ def test_nothing_is_prepared_if_the_record_cant_be_written(profile, monkeypatch)
     assert "unknown action" in pa("authorization_status", {"action_id": "waiting"})
 
 
+def full_disk(real):
+    def opened(path, flags, *args, dir_fd=None, **kwargs):
+        if dir_fd is not None and flags & os.O_CREAT:
+            raise OSError(28, "No space left on device")
+        return real(path, flags, *args, dir_fd=dir_fd, **kwargs)
+    return opened
+
+
 @pytest.mark.parametrize("fault", ["full disk at the first start", "record deleted while PA runs"])
 def test_an_incomplete_record_doesnt_count(profile, monkeypatch, fault):
     pa, call, _ = start(profile)
@@ -146,13 +156,13 @@ def test_an_incomplete_record_doesnt_count(profile, monkeypatch, fault):
     pa("authorization_confirm", {"action_id": "sent", "confirmation": "approved"})
     assert call("mail_send", ARGS) is None and call("mail_send", ARGS)["reason_code"] == "DENY_ALREADY_CLAIMED"
     record = ledger_path(profile).with_name("travel.sqlite.scopes")
-    record.unlink()
+    shutil.rmtree(record)
     if fault.startswith("full"):
-        real = os.write
-        monkeypatch.setattr(os, "write", lambda handle, data: 0 if data.endswith(b"\n") and len(data) >= 65 else real(handle, data))
+        real = os.open
+        monkeypatch.setattr(os, "open", full_disk(real))
         start(profile)[1]("terminal")
-        monkeypatch.setattr(os, "write", real)
-        assert not record.exists()  # Half a record is no record.
+        monkeypatch.setattr(os, "open", real)
+        assert record.is_dir() and not list(record.iterdir())
     else:
         prepare(pa, "waiting", "calendar_invite")
     malformed(ledger_path(profile))
@@ -184,71 +194,56 @@ def test_an_impossible_ledger_path_still_leaves_the_guard_in_place(profile, monk
     assert call("terminal")["action"] == "block" and call("pa")["action"] == "block"
 
 
-def test_a_record_that_another_process_just_made_is_kept(tmp_path, monkeypatch):
+@pytest.fixture
+def record(tmp_path):
     from personal_assistant.scope_record import ScopeRecord
-    ledger = tmp_path / "travel.sqlite"
-    ledger.write_bytes(b"")
-    record, theirs = ScopeRecord(ledger), ScopeRecord.line("s", "s", "mail_send")
-    real = ScopeRecord.read
+    (tmp_path / "travel.sqlite").write_bytes(b"")
+    return ScopeRecord(tmp_path / "travel.sqlite")
+
+
+MINE, THEIRS = "a" * 64, "b" * 64
+
+
+@pytest.mark.parametrize("before", [False, True])
+def test_a_start_keeps_what_another_process_is_about_to_commit(record, monkeypatch, before):
+    if before:
+        record.add([MINE])  # Another start stopped halfway.
+    real = type(record).read
 
     def read(self):
         found = real(self)
-        monkeypatch.setattr(ScopeRecord, "read", real)
-        ScopeRecord(ledger).add([theirs])  # Between our look at the file and our write.
+        monkeypatch.setattr(type(record), "read", real)
+        type(record)(record.ledger).add([THEIRS])  # Between our look and our write.
         return found
 
-    monkeypatch.setattr(ScopeRecord, "read", read)
-    record.sync(set())
-    assert theirs in record.read()
+    monkeypatch.setattr(type(record), "read", read)
+    record.sync({MINE})
+    assert record.read() == {MINE, THEIRS}
 
 
-def test_a_repair_keeps_what_another_process_is_about_to_commit(tmp_path):
-    from personal_assistant.scope_record import ScopeRecord
-    ledger = tmp_path / "travel.sqlite"
-    ledger.write_bytes(b"")
-    record, mine, theirs = ScopeRecord(ledger), ScopeRecord.line("s", "s", "mail_send"), ScopeRecord.line("t", "t", "calendar_invite")
-    record.sync({mine})
-    record.path.write_text(record.path.read_text() + "torn\n")
-    ScopeRecord(ledger).add([theirs])  # After our look at the ledger, before our repair.
-    record.sync({mine})
-    assert {mine, theirs} <= record.read()
+def test_many_writers_at_once_lose_nothing(record):
+    names = [f"{n:064x}" for n in range(60)]
+    threads = [threading.Thread(target=lambda part: ([type(record)(record.ledger).add([name]) for name in part], record.sync(set(part))), args=(names[n::6],)) for n in range(6)]
+    [thread.start() for thread in threads], [thread.join() for thread in threads]
+    assert record.read() == set(names)
 
 
-def test_two_writers_wait_for_each_other(tmp_path):
-    from personal_assistant.scope_record import ScopeRecord
-    ledger = tmp_path / "travel.sqlite"
-    ledger.write_bytes(b"")
-    record, line = ScopeRecord(ledger), ScopeRecord.line("s", "s", "mail_send")
-    record.sync(set())
-    with record._locked():
-        other = threading.Thread(target=lambda: ScopeRecord(ledger).add([line]))
-        other.start()
-        other.join(0.3)
-        assert other.is_alive() and line not in record.read()
-    other.join(5)
-    assert line in record.read() and stat.S_IMODE(os.stat(f"{record.path}.lock").st_mode) == 0o600
-
-
-def test_an_old_record_doesnt_stay_if_it_cant_be_brought_up_to_date(tmp_path, monkeypatch):
-    from personal_assistant.scope_record import ScopeRecord
-    ledger = tmp_path / "travel.sqlite"
-    ledger.write_bytes(b"")
-    record, old, new = ScopeRecord(ledger), ScopeRecord.line("s", "s", "mail_send"), ScopeRecord.line("t", "t", "mail_send")
-    record.sync({old})
-    monkeypatch.setattr(os, "write", lambda handle, data: 0)  # The disk is full, and an older PA saved `new` meanwhile.
-    record.sync({old})  # Nothing to add: it stays.
-    assert record.read() is not None
+def test_an_old_record_doesnt_count_if_it_cant_be_brought_up_to_date(record, monkeypatch):
+    record.sync({MINE})
+    real = os.open
+    monkeypatch.setattr(os, "open", full_disk(real))  # And an older PA saved THEIRS meanwhile.
+    record.sync({MINE})  # Nothing to add: it stays.
+    assert record.read() == {MINE}
     with pytest.raises(OSError):
-        record.sync({old, new})
+        record.sync({MINE, THEIRS})
+    monkeypatch.setattr(os, "open", real)
     assert record.read() is None
+    record.sync({MINE, THEIRS})
+    assert record.read() == {MINE, THEIRS}
 
 
-@pytest.mark.parametrize("make", [os.mkdir, os.mkfifo])
-def test_a_record_that_is_no_file_costs_no_handle_and_no_wait(tmp_path, make):
-    from personal_assistant.scope_record import ScopeRecord
-    ledger = tmp_path / "travel.sqlite"
-    ledger.write_bytes(b"")
-    record = ScopeRecord(ledger)
+@pytest.mark.parametrize("make", [os.mkfifo, lambda path: path.write_text("x")])
+def test_something_else_in_its_place_costs_no_handle_and_no_wait(record, make):
     make(record.path)
     before = len(os.listdir("/dev/fd"))
     assert [record.read() for _ in range(20)] == [None] * 20 and len(os.listdir("/dev/fd")) == before
