@@ -226,14 +226,20 @@ def _booked_flight(ledger, identity, trip_id):
     return None
 
 
+def _linked(taken, flights):
+    """A flight and every other day that is still open for it. Three open days hang together one by one, so follow them all."""
+    found = [taken]
+    for flight in found:
+        found += [other for other in flights if flight.get("twice") and other not in found and other["scheduled_departure"] == flight["twice"]["scheduled_departure"]
+                  and all(other[key] == flight[key] for key in ("carrier", "number", "origin"))]
+    return found
+
+
 def _counts(found, reminder):
     """(The departure that counts for a reminder, what isn't settled about it): the earliest one still ahead, as long as a time or a day is open."""
     from .trip_facts import all_undecided, reports
     own, taken, flights, stored = found
-    pair = [taken]
-    for flight in pair:  # Three open days hang together one by one, so follow them all.
-        pair += [other for other in flights if flight.get("twice") and other not in pair and other["scheduled_departure"] == flight["twice"]["scheduled_departure"]
-                 and all(other[key] == flight[key] for key in ("carrier", "number", "origin"))]
+    pair = _linked(taken, flights)
     raw = next(raw for flight, raw in zip(flights, stored) if flight is taken)
     # A booking that was read back after PA last heard of the flight is the newer word on it.
     said = _said(reminder["fields"])
@@ -349,7 +355,7 @@ def outdated(ledger, reminder):
 
 def open_question(ledger, reminder):
     """Both departure times, if the flight of this booking reminder has a report that the owner hasn't decided about."""
-    from .trip_facts import facts, undecided
+    from .trip_facts import all_undecided, facts
     identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))
     if not identity or _other(ledger, identity):
         return ""
@@ -363,7 +369,7 @@ def open_question(ledger, reminder):
                     if near:
                         flight = min(near, key=lambda item: item[:2])[2]
                         # The owner may have taken the same flight on another day.
-                        return undecided(next((other for other in flights if other["segment_id"] == flight.get("other_day")), flight))
+                        return " ".join(all_undecided(_linked(next((other for other in flights if other["segment_id"] == flight.get("other_day")), flight), flights)))
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue  # An odd row proves nothing.
     return ""
