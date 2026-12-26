@@ -295,6 +295,76 @@ def test_no_replacement_is_claimed_for_flights_that_are_two(root):  # Codex 4
     assert lost["reason"] == "cancelled" and "also_saved_for" not in lost
 
 
+def test_a_report_on_the_other_day_counts_too(root):  # Codex b1
+    record(root, "inbox", leg(-2))
+    remind(root, -2)
+    record(root, "user", leg(-2))
+    remind(root, -2)
+    record(root, "inbox", leg(-2, "08:00"))
+    [doubt] = problems(root)
+    assert "08:00" in doubt and "is saved twice" in doubt
+
+
+def readback(root, day, clock, due, label="Leave for the airport"):
+    ledger = Ledger(root)
+    item = {**ledger.get("action", "fly")["fields"]["booked_item"], "start": at(day, clock), "end": at(day, f"{int(clock[:2]) + 1}:00")}
+    ledger.put("action", "fly", {"booked_item": item})
+    return complete(ledger, "fly", item, [{"label": label, "due_at": due}], "porto")
+
+
+def reminder(root):
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    return row["fields"]
+
+
+def test_the_old_readback_once_more_doesnt_undo_a_correction(root):  # Codex b2
+    record(root, "inbox", leg(2))
+    take(root, 2, off=0)
+    told = readback(root, 0, "12:00", at(0, "09:00"))
+    assert reminder(root)["due_at"] == at(2, "09:30") and "was corrected" in told["next_step"] and problems(root) == []
+
+
+def test_a_rebooking_is_ahead_of_the_stored_flight_until_that_catches_up(root):  # Codex b3 and b6
+    for _ in range(2):  # The same readback twice changes nothing.
+        readback(root, 0, "15:00", at(0, "11:30"))
+        assert problems(root) == []
+    record(root, "user", leg(0, "15:00"))
+    assert problems(root) == []
+    record(root, "user", leg(0))
+    [doubt] = problems(root)
+    assert f"now leaves at {at(0)}" in doubt
+
+
+def test_a_reported_time_with_takes_both_settles_only_the_day(root):  # Codex b4
+    record(root, "inbox", leg(0, "16:00"), leg(3))
+    record(root, "user", leg(0, "16:00"), takes_both=True)
+    note = _flights(Ledger(root), "porto")["flights_note"]
+    assert "is saved twice" not in note and "but a newer report" in note
+    assert tw.status(Ledger(root), "porto")["leave_by"]["at"][11:16] == "09:30"
+
+
+def test_a_slightly_earlier_report_is_told_at_the_reminder(root):  # Codex b5
+    remind(root, 0)
+    record(root, "inbox", leg(0, "11:50"))
+    [doubt] = problems(root)
+    assert "11:50" in doubt
+
+
+def test_a_check_in_reminder_from_before_this_version_isnt_too_late_unnoticed(root):  # Codex b7
+    ledger = Ledger(root)
+    [row] = [row for row in ledger.list("action") if row["fields"].get("reminder_kind") == "booking"]
+    ledger.put("action", row["action_id"], {"due_at": at(-1)}, remove=["for_departure", "readback"])
+    record(root, "inbox", leg(-1))
+    assert len(problems(root)) == 1
+
+
+def test_the_one_line_is_the_flights_own(root):  # Codex b8
+    record(root, "inbox", leg(3))
+    record(root, "user", leg(0, status="cancelled"))
+    [line] = lines(root, at(3, "09:00"), ("Planning meeting", at(3, "11:30")), ("Flight ZZ 712", at(3)))
+    assert "Flight ZZ 712" in line
+
+
 @pytest.mark.parametrize("others", [[leg(1, route=("OPO", "LIS"), number="713"), leg(4)], [leg(4, route=("LIS", "FAO"))]])
 def test_a_flight_that_isnt_the_same_one_keeps_no_reminder(root, others):  # Codex 5
     record(root, "inbox", *others)

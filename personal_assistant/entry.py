@@ -401,9 +401,9 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         from .booking_follow_through import BOOKING_OFF, for_departure, moves_reminder, outdated, reminder_wake, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         if booked:
-            fields = {key: value for key, value in fields.items() if key != "for_departure"}  # PA's own note.
+            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback")}  # PA's own notes.
             if isinstance(fields.get("due_at"), str):
-                if meant := for_departure(ledger, str(existing["fields"].get("booking_action_id") or ""), str(existing["fields"].get("trip_ref") or "")):
+                if meant := for_departure(ledger, existing):
                     fields["for_departure"] = meant
                 else:
                     data["remove"] = [*(data.get("remove") or []), "for_departure"]

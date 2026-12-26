@@ -185,7 +185,7 @@ def record_facts(ledger, trip_id, segments, source, *, observed_at=None, expecte
     both_taken = set()
     if takes_both:  # It answers which day, for the flights that are named or, with one of them, for its pair. A time or a cancellation that is still open stays open.
         shown = [row for row in facts(ledger, trip_id).get('segments') or [] if _sound(row)]
-        named = {id(seg): row for seg in incoming for row in shown if row['status'] != 'cancelled' and _apart(row, seg) == dt.timedelta(0)}
+        named = {id(seg): row for seg in incoming for row in shown if row['status'] != 'cancelled' and any(_apart({**row, 'scheduled_departure': known['scheduled_departure']}, seg) == dt.timedelta(0) for known in (*reports(row), row))}
         both_taken = {row['segment_id'] for row in named.values()}
         if len(both_taken) == 1:
             both_taken |= {row['segment_id'] for row in shown for one in named.values() if one.get('twice') and _apart(row, one) is not None and row['scheduled_departure'] == one['twice']['scheduled_departure']}

@@ -152,7 +152,10 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
             text += f" · day not settled: saved for {one} and for {other}; check the airline"
         return text + (" · a newer report says cancelled; check the airline" if off else "")
 
-    for event in iter_events(events or []):
+    ordered = list(iter_events(events or []))
+    if any(row[5] or row[6].get("moved_day") for row in watched):  # One line per departure then, and it should be the flight's own.
+        ordered.sort(key=lambda event: not any((row[5] or row[6].get("moved_day")) and _names(event, row[6]) for row in watched))
+    for event in ordered:
         start_data = event.get("start")
         if not isinstance(start_data, dict) or not isinstance(start_data.get("dateTime"), str):
             continue  # all-day events have no exact leave time
