@@ -582,7 +582,7 @@ def departures(ledger, at=None):
             airport, leave = (timing["at_airport_by"] or {}).get("at", airport), (timing["leave_by"] or {}).get("at", leave)
         except (KeyError, TypeError, ValueError):
             pass
-        result.append({"trip_id": trip_id, "departure_at": first.get("saved_departure") or first.get("scheduled_departure", inputs["departure_at"]),
+        result.append({"trip_id": trip_id, "departure_at": first.get("saved_departure") or first.get("scheduled_departure", inputs["departure_at"]), **({"timezone": first["origin_timezone"]} if first.get("origin_timezone") else {}),
                        "at_airport_by_at": airport, **({"leave_by_at": leave} if leave else {}),
                        **_open_departure(first, any(s.get("other_day") == first.get("segment_id") for s in flight.get("segments", []) if s.get("other_day"))), "airport_lead_minutes": inputs["airport_lead_minutes"]})
     return result
