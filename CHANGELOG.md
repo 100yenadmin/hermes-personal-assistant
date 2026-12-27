@@ -39,6 +39,8 @@ If an airline moves a flight to another day, PA asks which day the owner takes, 
 - The other limits of 0.38 to 0.40 still hold, among them: time zone changes (#433), alarms set in another chat, no lock behind the yes for mail and invitations, and the calendar rule, which no code enforces. Rare cases of flights and reminders are in #472.
 - The nine test chats about a flight on two days ran before the last small fixes and before #485 was merged; all chats used a stand-in for HeartBeat. Not tried: an alarm set with the real HeartBeat while another one rings, a whole `hermes -z` through a gateway, a real airline mail, a real Telegram chat on this version, a real full disk, and a weaker model on the new texts.
 
+**The README's list of what PA touches was incomplete.** "What it touches" now also names the calendar file with the booking reference that PA writes for each booking, the `imports/` and `exports/` folders, the reminders, and what the desk and its optional hooks store. None of this is new in 0.41.
+
 Python files change, so the gateway needs a restart.
 
 **No lab result in this release.** The scorecard in `releases/0.41.0-rc.1/` comes from automatic tests only, so every lab cell reads unproven.
