@@ -123,7 +123,10 @@ def _flights(ledger, trip_id: str) -> dict[str, Any]:
             continue
     if not shown:
         return {}
-    notes = ["What PA last saved about these flights, not the airline's live times.", *unsettled]
+    from .booking_follow_through import nothing_set
+    booked = {event.get("booking_action_id") for event in events if isinstance(event, dict)} - {None}
+    silent = [text for row in (ledger.list("action") if booked else ()) if isinstance(row["fields"], dict) and row["fields"].get("booking_action_id") in booked and (text := nothing_set(ledger, row))]
+    notes = ["What PA last saved about these flights, not the airline's live times.", *unsettled, *dict.fromkeys(silent)]
     both = [f for f, raw in zip(flights, stored) if raw.get("separate") and f.get("status") != "cancelled" and not f.get("twice")]
     for name in dict.fromkeys(f"{f['carrier']} {f['number']}" for f in both):
         days = [time(f["scheduled_departure"]).astimezone(ZoneInfo(f["origin_timezone"])).strftime("%Y-%m-%d") for f in both if f"{f['carrier']} {f['number']}" == name]

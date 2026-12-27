@@ -175,7 +175,7 @@ def reminder_wake(reminder_id, due_at):
         # A moved or cancelled reminder keeps its old wake, so the wake checks the stored row first.
         "note": (f'Read pa(operation="context", data={{"kind":"action","action_id":"{reminder_id}"}}). If its '
                  f'status is pending and its due_at is {due_at}, tell the owner, say so if it is over 15 minutes late, '
-                 "and set the status to dismissed with action_upsert. Otherwise change nothing and stay silent."),
+                 "set the status to dismissed with action_upsert, and do what a next_step in its answer says. Otherwise change nothing and stay silent."),
         # The owner asked for this booking. Without this, pulse refuses dates over 14 days ahead and may drop the wake.
         "trigger": {"kind": "at", "at": due_at}, "owner_asked": True}
 
@@ -261,7 +261,41 @@ def _counts(found, reminder):
     times = [_instant(said["start"])] if ahead_of_facts else [_instant(flight["scheduled_departure"]) for flight in pair]
     times += [_instant(row["scheduled_departure"]) for flight in pair for row in reports(flight)
               if row["status"] != "cancelled" and not (ahead_of_facts and _instant(row.get("since") or row["observed_at"]) <= _instant(said["at"]))]
+    if rang := reminder["fields"].get("rang_for"):  # It has rung for that departure already, and was set again for a later one.
+        times = [at for at in times if abs(at - _instant(rang)) > dt.timedelta(minutes=15)] or times
     return min([at for at in times if at > dt.datetime.now(dt.timezone.utc)] or times), _open_text(pair)
+
+
+def later_departure(ledger, reminder):
+    """For a booking reminder that has rung for an early departure: the next one that is still possible, and when it would have to ring for that. Else None."""
+    fields = reminder["fields"]
+    if not isinstance(fields, dict) or fields.get("reminder_kind") != "booking" or reminder["status"] not in _HANDLED or not isinstance(fields.get("for_departure"), list):
+        return None
+    try:
+        meant, rings, now = _instant(fields["for_departure"][0]), _instant(fields["due_at"]), dt.datetime.now(dt.timezone.utc)
+        identity = str(fields.get("booking_action_id") or "")
+        found = _booked_flight(ledger, identity, str(fields.get("trip_ref") or "")) if identity and not _other(ledger, identity) else None
+        if rings >= meant or not found or not found[1] or found[1].get("status") in {"departed", "landed"}:
+            return None
+        from .trip_facts import reports
+        days = _linked(found[1], found[2], found[4])
+        times = [_instant(row["scheduled_departure"]) for flight in days for row in (flight, *reports(flight)) if row.get("status") != "cancelled"]
+        after = min((at for at in times if at > now and at > meant + dt.timedelta(minutes=15)), default=None)
+        return (after.astimezone(ZoneInfo(found[1]["origin_timezone"])), (after - (meant - rings)).astimezone(rings.tzinfo)) if after else None
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return None  # An odd row proves nothing.
+
+
+def nothing_set(ledger, reminder):
+    """What to say and do if a reminder has rung for an early departure and a later one is still possible."""
+    if not (later := later_departure(ledger, reminder)):
+        return ""
+    leaves, rings = later
+    text = f"This reminder was for an earlier departure and is done, but the flight may leave, or leaves, at {leaves.isoformat()}, and no alarm is set for that. "
+    if rings <= dt.datetime.now(dt.timezone.utc):
+        return text + f"With the same time to spare it would have rung at {rings.isoformat()}, so tell the owner now, unless they are on their way or have left."
+    return text + (f"Unless the owner has left or wants none, save this same reminder with due_at {rings.isoformat()} and status pending, with action_upsert, pass the wakes it returns to pulse, and tell the owner. "
+                   "If you can't set it, tell them that no alarm is set for that departure.")
 
 
 def for_departure(ledger, reminder):
@@ -395,11 +429,14 @@ def reminders_ahead(ledger, trip_id, at):
     booked = {str(event.get("booking_action_id")) for event in ((ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []) if isinstance(event, dict)} - {"None"}
     for row in ledger.list("action"):
         fields = row["fields"]
-        if row["status"] != "pending" or not isinstance(fields, dict) or fields.get("reminder_kind") != "booking" or fields.get("trip_ref") != trip_id and str(fields.get("booking_action_id")) not in booked:
+        if row["status"] not in {"pending", *_HANDLED} or not isinstance(fields, dict) or fields.get("reminder_kind") != "booking" or fields.get("trip_ref") != trip_id and str(fields.get("booking_action_id")) not in booked:
             continue
         try:
             due = dt.datetime.fromisoformat(fields["due_at"].replace("Z", "+00:00"))
-            if due > at - dt.timedelta(hours=3):
+            if row["status"] != "pending":
+                if missing := nothing_set(ledger, row):
+                    ahead.append((due, {"action_id": row["action_id"], "title": fields.get("title"), "due_at": fields["due_at"], "done": True, "problem": missing}))
+            elif due > at - dt.timedelta(hours=3):
                 problem = outdated(ledger, row)
                 ahead.append((due, {"action_id": row["action_id"], "title": fields.get("title"), "due_at": fields["due_at"], **({"already_due": True} if due <= at else {}), **({"problem": problem} if problem else {})}))
         except (AttributeError, KeyError, TypeError, ValueError):
@@ -412,8 +449,8 @@ def outdated_reminders(ledger, trip_id):
     booked = {str(event.get("booking_action_id")) for event in ((ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []) if isinstance(event, dict)} - {"None"}
     return [{"action_id": row["action_id"], "title": row["fields"].get("title"), "due_at": row["fields"].get("due_at"), "problem": problem}
             for row in (ledger.list("action") if booked else ())
-            if row["status"] == "pending" and row["fields"].get("reminder_kind") == "booking" and str(row["fields"].get("booking_action_id")) in booked
-            and (problem := outdated(ledger, row))]
+            if row["fields"].get("reminder_kind") == "booking" and str(row["fields"].get("booking_action_id")) in booked
+            and (problem := outdated(ledger, row) if row["status"] == "pending" else nothing_set(ledger, row))]
 
 
 def back_on(ledger, trip_id, before, bookings=()):

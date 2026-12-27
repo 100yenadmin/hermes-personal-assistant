@@ -398,11 +398,11 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import BOOKING_OFF, TOO_LATE, for_departure, moves_reminder, outdated, reminder_wake, with_wake
+        from .booking_follow_through import BOOKING_OFF, TOO_LATE, for_departure, later_departure, moves_reminder, nothing_set, outdated, reminder_wake, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted = ""
         if booked or fields.get("reminder_kind") == "booking":
-            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure")}  # PA's own notes.
+            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for")}  # PA's own notes.
         if booked:
             if isinstance(fields.get("due_at"), str):
                 doubted = outdated(ledger, existing) if fields["due_at"] == existing["fields"].get("due_at") and existing["status"] == "pending" else ""
@@ -410,7 +410,12 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                     fields["after_departure"] = True  # Saved a second time after PA said so: it is meant.
                 elif fields["due_at"] != existing["fields"].get("due_at"):
                     data["remove"] = [*(data.get("remove") or []), "after_departure"]
-                if meant := for_departure(ledger, existing):
+                if fields["due_at"] != existing["fields"].get("due_at"):
+                    if later_departure(ledger, existing):  # Set again after it has rung for the earlier one.
+                        fields["rang_for"] = existing["fields"]["for_departure"][0]
+                    else:
+                        data["remove"] = [*(data.get("remove") or []), "rang_for"]
+                if meant := for_departure(ledger, {**existing, "fields": {**existing["fields"], "rang_for": fields.get("rang_for")}}):
                     fields["for_departure"] = meant
                 else:
                     data["remove"] = [*(data.get("remove") or []), "for_departure"]
@@ -439,7 +444,8 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                 raise ValueError("nothing was changed. " + problem)
             wake = reminder_wake(identity, existing["fields"]["due_at"])
             return armable(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake, back=True)
-        return _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
+        row = _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
+        return {**row, "next_step": missing} if booked and data.get("status") and (missing := nothing_set(ledger, row)) else row
     identity = data.pop("action_id")
     if str(identity).startswith("pa:browser-session:"):  # Every remaining op here mutates the action row.
         raise ValueError("browser_session records are lifecycle-owned")
