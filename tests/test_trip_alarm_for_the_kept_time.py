@@ -312,6 +312,13 @@ def test_closing_it_with_its_time_keeps_what_it_was_for(root, clock):  # noqa: F
     assert f"due_at {at(0, '09:00')}" in told["next_step"]
 
 
+def test_the_same_instant_written_differently_is_no_new_time(early):
+    zulu = at(0, "07:00").replace("+00:00", "Z")
+    [row] = [row for row in Ledger(early).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    told = dispatch(early, {"operation": "action_upsert", "data": {"action_id": row["action_id"], "action_type": "commitment", "status": "dismissed", "fields": {"due_at": zulu}}})
+    assert at(0, "09:00") in told["next_step"] and reminder(early)["due_at"] == at(0, "07:00")
+
+
 def test_a_newer_readback_settles_it(root):  # noqa: F811  # Codex 3
     from test_trip_saved_twice import readback
     readback(root, 0, "10:00", at(0, "07:00"))
@@ -357,9 +364,9 @@ def test_a_cancelled_reminder_stays_off(early):
 
 def test_abroad_the_leave_line_shows_the_airports_clock(root):  # noqa: F811
     from personal_assistant.daily_ops.trip_context import leave_by_alerts
-    row = {"trip_id": "porto", "departure_at": at(0), "reported_departure_at": at(0, "10:00"), "leave_by_at": at(0, "07:30"), "carrier": "ZZ", "number": "712", "timezone": "Europe/London"}
-    event = {"id": "e", "summary": "Flight ZZ 712", "start": {"dateTime": at(0)}, "end": {"dateTime": at(0, "13:00")}}
-    now = dt.datetime.fromisoformat(at(0, "07:10"))
+    row = {"trip_id": "porto", "departure_at": "2027-01-14T12:00:00+00:00", "reported_departure_at": "2027-01-14T10:00:00+00:00", "leave_by_at": "2027-01-14T07:30:00+00:00", "carrier": "ZZ", "number": "712", "timezone": "Europe/London"}
+    event = {"id": "e", "summary": "Flight ZZ 712", "start": {"dateTime": "2027-01-14T12:00:00+00:00"}, "end": {"dateTime": "2027-01-14T13:00:00+00:00"}}
+    now = dt.datetime.fromisoformat("2027-01-14T07:10:00+00:00")
     told = lambda zone: leave_by_alerts({"timezone": zone, "travel": {"leave_by": True}}, [event], now, lambda *a: None, departures=[row])[0]["line"]
     assert "saved 12:00, newer report 10:00" in told("Asia/Bangkok") and "leave-by 07:30" in told("Asia/Bangkok") and told("Asia/Bangkok").endswith("London time")
     assert "London time" not in told("Europe/London")

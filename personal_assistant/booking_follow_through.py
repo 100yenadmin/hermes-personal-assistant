@@ -571,6 +571,11 @@ def _instant(text):
     return due if due.utcoffset() is not None else text
 
 
+def same_instant(one, other):
+    one, other = _instant(one), _instant(other)
+    return isinstance(one, dt.datetime) and one == other
+
+
 def _slots(ledger, identity, reminders):
     """Which saved reminder each new one is, by what it says and when, never by its place in the list: (slot per new one, the saved rows found again, all saved rows)."""
     saved = {n: row for n in range(1, 4) if (row := ledger.get("action", f"{identity}:reminder:{n}"))}
