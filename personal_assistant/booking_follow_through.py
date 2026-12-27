@@ -328,6 +328,16 @@ def later_departure(ledger, reminder):
         return None  # An odd row proves nothing.
 
 
+def snoozed(ledger, reminder, due_at):
+    """What it has rung for, if a reminder is put off a little while a later departure is open: it is still for the one it has just rung for. Else None."""
+    if not (later := later_departure(ledger, reminder)):
+        return None
+    meant, rang, due = _instant(reminder["fields"]["for_departure"][0]), _instant(reminder["fields"]["due_at"]), _instant(due_at)
+    if not isinstance(due, dt.datetime) or not rang < due < min(meant, rang + (later[1] - rang) / 2):
+        return None
+    return [at for at in reminder["fields"]["rang_for"] if _instant(at) != meant]
+
+
 def nothing_set(ledger, reminder):
     """What to say and do if a reminder has rung for an early departure and a later one is still possible."""
     if not (later := later_departure(ledger, reminder)):

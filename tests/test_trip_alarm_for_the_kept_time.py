@@ -211,6 +211,16 @@ def test_again_in_a_quarter_of_an_hour(root, clock):  # noqa: F811  # Review b1
     assert "next_step" not in finish(root) and problems(root) == []
 
 
+def test_put_off_a_little_while_two_times_are_open(early, clock):  # Review c1
+    finish(early)
+    assert move(early, at(0, "07:15"))["wakes"] and reminder(early)["for_departure"] == [at(0, "10:00")]
+    clock(at(0, "07:15"))
+    told = finish(early)["next_step"]
+    assert at(0, "12:00") in told
+    move(early, at(0, "09:00")), clock(at(0, "09:00"))
+    assert "next_step" not in finish(early) and problems(early) == []
+
+
 def test_check_in_put_off_to_the_evening(root, two, clock):  # noqa: F811  # Review b1
     clock(at(-1, "12:00")), two("Check in", status="dismissed")
     told = two("Check in", status="pending", fields={"due_at": at(-1, "20:00")})

@@ -398,7 +398,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import BOOKING_OFF, TOO_LATE, for_departure, moves_reminder, nothing_set, outdated, reminder_wake, rung, with_wake
+        from .booking_follow_through import BOOKING_OFF, TOO_LATE, for_departure, moves_reminder, nothing_set, outdated, reminder_wake, rung, snoozed, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted = ""
         if booked or fields.get("reminder_kind") == "booking":
@@ -410,7 +410,10 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                     fields["after_departure"] = True  # Saved a second time after PA said so: it is meant.
                 elif fields["due_at"] != existing["fields"].get("due_at"):
                     data["remove"] = [*(data.get("remove") or []), "after_departure"]
-                if meant := for_departure(ledger, existing):
+                again = snoozed(ledger, existing, fields["due_at"])
+                if again is not None:
+                    fields["rang_for"] = again
+                if meant := for_departure(ledger, existing if again is None else {**existing, "fields": {**existing["fields"], "rang_for": again}}):
                     fields["for_departure"] = meant
                 elif not existing["fields"].get("rang_for"):
                     data["remove"] = [*(data.get("remove") or []), "for_departure"]
