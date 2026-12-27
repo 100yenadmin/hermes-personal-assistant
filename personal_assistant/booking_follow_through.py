@@ -313,7 +313,13 @@ def later_departure(ledger, reminder):
         taken, flights = found[1], found[2]
         if any(flight.get("status") in {"departed", "landed"} and (flight is taken or _instant(flight["scheduled_departure"]) in rang and all(flight[key] == taken[key] for key in ("carrier", "number", "origin"))) for flight in flights):
             return None  # They have flown.
-        after = min((at for at in _possible(found, reminder, _open_days(found, reminder)) if at > max(_now(), meant) and at not in rang), default=None)
+        near = dt.timedelta(minutes=15)  # A departure this close needs no second alarm.
+        after = min((at for at in _possible(found, reminder, _open_days(found, reminder)) if at > max(_now(), meant + near) and at not in rang), default=None)
+        for other in (ledger.get("action", f"{identity}:reminder:{n}") for n in range(1, 4)) if after else ():
+            if other and other["action_id"] != reminder["action_id"] and (
+                    (other["status"] == "pending" or other["status"] == "dismissed" and _rang(other["fields"])) and _instant(other["fields"]["due_at"]) > rings  # The later one speaks for both.
+                    or other["status"] == "dismissed" and any(abs(at - after) <= near for at in _rang(other["fields"]))):
+                return None
         return (after.astimezone(ZoneInfo(taken["origin_timezone"])), (after - (meant - rings)).astimezone(rings.tzinfo)) if after else None
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return None  # An odd row proves nothing.
@@ -324,11 +330,13 @@ def nothing_set(ledger, reminder):
     if not (later := later_departure(ledger, reminder)):
         return ""
     leaves, rings = later
-    text = f"This reminder was for an earlier departure and is done, but the flight may leave, or leaves, at {leaves.isoformat()}, and no alarm is set for that. "
+    name = f'"{" ".join(str(reminder["fields"].get("title") or "").split())[:80]}" ({reminder["action_id"]})'
+    text = f"The reminder {name} was for an earlier departure and is done, but the flight may leave, or leaves, at {leaves.isoformat()}, and no alarm is set for that. "
+    stop = " If the owner has left or wants none, set this reminder to cancelled with action_upsert: then this isn't said again."
     if rings <= _now():
-        return text + f"With the same time to spare it would have rung at {rings.isoformat()}, so tell the owner now, unless they are on their way or have left."
-    return text + (f"Unless the owner has left or wants none, save this same reminder with due_at {rings.isoformat()} and status pending, with action_upsert, pass the wakes it returns to pulse, and tell the owner. "
-                   "If you can't set it, tell them that no alarm is set for that departure.")
+        return text + f"With the same time to spare it would have rung at {rings.isoformat()}, so tell the owner now." + stop
+    return text + (f"Save it again with due_at {rings.isoformat()} and status pending, with action_upsert, pass the wakes it returns to pulse, and tell the owner. "
+                   "If you can't set it, tell them that no alarm is set for that departure.") + stop
 
 
 def for_departure(ledger, reminder):

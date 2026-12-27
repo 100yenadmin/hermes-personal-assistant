@@ -171,6 +171,59 @@ def test_they_flew_on_the_other_day(root, clock, state):  # noqa: F811  # Codex 
     assert problems(root) == []
 
 
+@pytest.fixture
+def two(root, clock):  # noqa: F811
+    """A check-in reminder the day before, and one to leave."""
+    clock(at(-3, "12:00"))
+    ledger = Ledger(root)
+    item = ledger.get("action", "fly")["fields"]["booked_item"]
+    bft.complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at(0, "09:00")}, {"label": "Check in", "due_at": at(-1, "12:00")}], "porto")
+    rows = {row["fields"]["title"]: row["action_id"] for row in ledger.list("action") if row["fields"].get("reminder_kind") == "booking"}
+    return lambda name, **data: dispatch(root, {"operation": "action_upsert", "data": {"action_id": rows[name], "action_type": "commitment", "fields": data.pop("fields", {}), **data}})
+
+
+def test_a_check_in_reminder_leaves_it_to_the_one_that_is_still_to_ring(root, two, clock):  # noqa: F811  # Review 1
+    record(root, "inbox", leg(0, "10:00"))
+    two("Check in", fields={"due_at": at(-1, "10:00")}), two("Leave for the airport", fields={"due_at": at(0, "07:00")})
+    clock(at(-1, "10:00"))
+    assert "next_step" not in two("Check in", status="dismissed") and problems(root) == []
+    record(root, "user", leg(0))
+    two("Leave for the airport", fields={"due_at": at(0, "09:00")})
+    assert problems(root) == [] and "no alarm is set" not in _flights(Ledger(root), "porto")["flights_note"]
+    clock(at(0, "09:00")), two("Leave for the airport", status="dismissed")
+    assert problems(root) == []
+
+
+def test_with_two_reminders_the_one_to_leave_is_missed(root, two, clock):  # noqa: F811  # Review 1 and 5
+    record(root, "inbox", leg(0, "10:00"))
+    two("Check in", fields={"due_at": at(-1, "10:00")}), two("Leave for the airport", fields={"due_at": at(0, "07:00")})
+    clock(at(-1, "10:00")), two("Check in", status="dismissed"), clock(at(0, "07:00"))
+    told = two("Leave for the airport", status="dismissed")["next_step"]
+    assert '"Leave for the airport" (fly:reminder:' in told and at(0, "09:00") in told
+    assert [text for text in problems(root) if "Check in" in text] == []
+
+
+def test_a_few_minutes_later_needs_no_second_alarm(root, clock):  # noqa: F811  # Review 2
+    clock(at(0, "09:00"))
+    record(root, "inbox", leg(0, "12:06"))
+    assert "next_step" not in finish(root)
+    record(root, "user", leg(0, "12:03"))
+    assert problems(root) == []
+
+
+def test_it_can_be_ended(early):  # Review 3
+    assert "set this reminder to cancelled" in finish(early)["next_step"]
+    finish(early, "cancelled")
+    assert problems(early) == [] and "booking_reminders" not in status(early)
+
+
+def test_closing_it_with_its_time_keeps_what_it_was_for(root, clock):  # noqa: F811  # Review 6
+    clock(at(-2, "12:00")), record(root, "inbox", leg(-1)), move(root, at(-1, "09:00")), clock(at(-1, "12:30"))
+    [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
+    told = dispatch(root, {"operation": "action_upsert", "data": {"action_id": row["action_id"], "action_type": "commitment", "status": "dismissed", "fields": {"due_at": at(-1, "09:00")}}})
+    assert f"due_at {at(0, '09:00')}" in told["next_step"]
+
+
 def test_a_newer_readback_settles_it(root):  # noqa: F811  # Codex 3
     from test_trip_saved_twice import readback
     readback(root, 0, "10:00", at(0, "07:00"))

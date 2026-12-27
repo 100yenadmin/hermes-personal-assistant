@@ -404,7 +404,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         if booked or fields.get("reminder_kind") == "booking":
             fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for")}  # PA's own notes.
         if booked:
-            if isinstance(fields.get("due_at"), str):
+            if isinstance(fields.get("due_at"), str) and not (data.get("status") in {"dismissed", "completed", "cancelled"} and fields["due_at"] == existing["fields"].get("due_at")):
                 doubted = outdated(ledger, existing) if fields["due_at"] == existing["fields"].get("due_at") and existing["status"] == "pending" else ""
                 if doubted.startswith(TOO_LATE):
                     fields["after_departure"] = True  # Saved a second time after PA said so: it is meant.
