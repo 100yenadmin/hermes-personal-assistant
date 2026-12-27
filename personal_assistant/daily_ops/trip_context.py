@@ -156,6 +156,7 @@ def leave_by_alerts(cfg: dict, events: list[dict], now_utc: dt.datetime, route_m
         local, text = lambda at, form: at.astimezone(zone).strftime(form), ""
         if times:
             form = "%H:%M" if len({local(at, "%Y-%m-%d") for at in times}) == 1 else "%d %b %H:%M"
+            form += " %Z" if len({local(at, form) for at in times}) < len(times) else ""  # The hour that comes twice when the clocks go back.
             text += f" · departure not settled: saved {local(times[0], form)}, newer report {local(times[1], form)}; check the airline"
         if days:
             one, other = (local(at, "%d %b %H:%M") for at in sorted(days))

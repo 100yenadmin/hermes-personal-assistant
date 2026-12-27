@@ -1,12 +1,37 @@
 """The early alarm has rung for a reported departure and is done. If the later one is right after all, or nobody answers, PA says that nothing is set for it."""
 import datetime as dt
+import types
 
 import pytest
 
+from personal_assistant import booking_follow_through as bft, trip_facts, trip_math
 from personal_assistant.context import _flights
 from personal_assistant.entry import dispatch
 from personal_assistant.state import Ledger
 from test_trip_saved_twice import at, leg, lines, move, problems, record, reminder, root  # noqa: F401  (root is the fixture)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Sets the time for the reminders and the flights."""
+    def set_to(text):
+        moment = dt.datetime.fromisoformat(text)
+
+        class Fixed(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return moment.astimezone(tz)
+
+        shim = types.SimpleNamespace(**{**vars(dt), "datetime": Fixed})
+        for module in (bft, trip_facts, trip_math):
+            monkeypatch.setattr(module, "dt", shim)
+        monkeypatch.setattr(bft, "_now", lambda: moment)
+    return set_to
+
+
+@pytest.fixture(autouse=True)
+def _ringing(clock):
+    clock(at(0, "07:00"))
 
 
 def finish(root, status="dismissed"):
@@ -58,23 +83,99 @@ def test_nothing_is_said_if_the_early_departure_was_right(early):
     assert "next_step" not in finish(early) and problems(early) == []
 
 
-def test_nothing_is_said_about_an_ordinary_reminder(root):  # noqa: F811
+def test_nothing_is_said_about_an_ordinary_reminder(root, clock):  # noqa: F811
+    clock(at(0, "09:00"))
     assert "next_step" not in finish(root) and problems(root) == [] and "booking_reminders" not in status(root)
 
 
-def test_a_later_report_alone_counts_too(root):  # noqa: F811
+def test_a_later_report_alone_counts_too(root, clock):  # noqa: F811
     record(root, "inbox", leg(0, "15:00"))
+    clock(at(0, "09:00"))
     told = finish(root)["next_step"]
     assert at(0, "15:00") in told and at(0, "12:00") in told
 
 
-def test_the_other_open_day_counts_too(root):  # noqa: F811
+def test_the_other_open_day_counts_too(root, clock):  # noqa: F811
+    clock(at(-2, "12:00"))
     record(root, "inbox", leg(-1))
     move(root, at(-1, "09:00"))
+    clock(at(-1, "09:00"))
     told = finish(root)["next_step"]
     assert at(0, "12:00") in told and at(0, "09:00") in told
+    clock(at(-1, "12:01"))  # The first day has passed, and nobody has answered.
+    assert at(0, "12:00") in status(root)["booking_reminders"][0]["problem"]
     record(root, "user", leg(0, status="cancelled"))
     assert problems(root) == []
+
+
+def test_only_an_alarm_that_rang_leaves_one_missing(early, clock):  # Codex 5
+    clock(at(0, "05:30"))
+    assert "next_step" not in finish(early) and problems(early) == []  # Dismissed on purpose, before its time.
+
+
+@pytest.mark.parametrize("state", ["completed", "confirmed"])
+def test_something_done_isnt_an_alarm(early, state):  # Codex 5
+    assert "next_step" not in finish(early, state) and problems(early) == []
+
+
+def test_each_departure_is_rung_for_once(early, clock):  # Codex 2
+    record(early, "inbox", leg(0, "11:00"))
+    assert at(0, "08:00") in finish(early)["next_step"]
+    move(early, at(0, "08:00")), clock(at(0, "08:00"))
+    assert at(0, "09:00") in finish(early)["next_step"]
+    move(early, at(0, "09:00")), clock(at(0, "09:00"))
+    assert "next_step" not in finish(early) and problems(early) == []
+
+
+def test_a_new_report_close_to_the_one_it_rang_for_counts(early):  # Codex 1
+    finish(early), move(early, at(0, "09:55"))
+    record(early, "inbox", leg(0, "09:45"))
+    [doubt] = problems(early)
+    assert "09:45" in doubt
+
+
+def test_the_same_time_again_keeps_what_it_is_for(early):  # Codex 8
+    finish(early), move(early, at(0, "09:00")), move(early, at(0, "09:00"))
+    assert problems(early) == [] and reminder(early)["for_departure"] == [at(0, "12:00")]
+
+
+def test_a_newer_readback_settles_it(root):  # noqa: F811  # Codex 3
+    from test_trip_saved_twice import readback
+    readback(root, 0, "10:00", at(0, "07:00"))
+    assert "next_step" not in finish(root) and problems(root) == []
+
+
+def test_another_booking_time_starts_afresh(early):  # Codex 6
+    from test_trip_saved_twice import readback
+    finish(early)
+    readback(early, 0, "13:00", at(0, "10:00"))
+    assert "rang_for" not in reminder(early)
+
+
+def test_a_booking_that_is_off_asks_for_nothing(early):  # Codex 7
+    finish(early)
+    Ledger(early).put("action", "fly", {}, status="cancelled")
+    assert problems(early) == [] and "booking_reminders" not in status(early)
+
+
+def test_an_odd_row_doesnt_stop_a_new_chat(early):  # Codex 9
+    Ledger(early).put("action", "odd", {"booking_action_id": ["fly"]}, status="pending", action_type="note")
+    assert _flights(Ledger(early), "porto")["flights_note"]
+
+
+def test_the_first_note_of_a_new_chat_says_it(early):
+    from personal_assistant.trips import session_note
+    assert "NO ALARM SET" not in session_note(Ledger(early))
+    finish(early)
+    assert f"NO ALARM SET for the departure at {at(0)[:10]} 12:00" in session_note(Ledger(early))
+
+
+def test_the_hour_that_comes_twice_shows_which_one(root):  # noqa: F811  # Codex 10
+    from personal_assistant.daily_ops.trip_context import leave_by_alerts
+    row = {"trip_id": "porto", "departure_at": "2027-10-31T00:30:00+00:00", "reported_departure_at": "2027-10-31T01:30:00+00:00", "leave_by_at": "2027-10-30T22:00:00+00:00", "carrier": "ZZ", "number": "712", "timezone": "Europe/London"}
+    event = {"id": "e", "summary": "Flight ZZ 712", "start": {"dateTime": "2027-10-31T00:30:00+00:00"}, "end": {"dateTime": "2027-10-31T01:30:00+00:00"}}
+    [told] = leave_by_alerts({"timezone": "UTC", "travel": {"leave_by": True}}, [event], dt.datetime.fromisoformat("2027-10-30T21:40:00+00:00"), lambda *a: None, departures=[row])
+    assert "saved 01:30 BST, newer report 01:30 GMT" in told["line"]
 
 
 def test_a_cancelled_reminder_stays_off(early):
