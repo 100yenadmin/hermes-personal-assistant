@@ -432,12 +432,12 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                     fields["for_departure"] = meant
                 elif not existing["fields"].get("rang_for"):
                     data["remove"] = [*(data.get("remove") or []), "for_departure"]
-            if rang := rung(existing, data.get("status")):
+            if data.get("status") == "dismissed" and existing["status"] == "pending" and existing["fields"].get("rang_due") and outdated(ledger, existing).startswith(ALREADY_RUNG):
+                # Closed because PA asked for it, also at its own time: no new ring, and not given up. If the flight moves again, what counts is when it last rang.
+                fields.update(for_departure=[existing["fields"]["rang_for"][-1]], due_at=existing["fields"]["rang_due"])
+            elif rang := rung(existing, data.get("status")):
                 fields.update(rang_for=rang, rang_due=existing["fields"]["due_at"])
                 data["remove"] = [*(data.get("remove") or []), "snoozed"]
-            elif data.get("status") == "dismissed" and existing["status"] == "pending" and existing["fields"].get("rang_due") and outdated(ledger, existing).startswith(ALREADY_RUNG):
-                # Closed because PA asked for it, not given up: if the flight moves again, what counts is when it last rang.
-                fields.update(for_departure=[existing["fields"]["rang_for"][-1]], due_at=existing["fields"]["rang_due"])
             before = existing["fields"].get("auto_off")
             if data.get("status") == "cancelled" and fields.get("auto_off") is not False and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
                 fields = {**fields, "auto_off": True}  # It goes off with its booking, unless the caller says that the owner wants it off for good.

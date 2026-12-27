@@ -221,13 +221,14 @@ def test_put_off_a_little_while_two_times_are_open(early, clock):  # Review c1
     assert "next_step" not in finish(early) and problems(early) == []
 
 
-def test_the_flight_moves_again_after_the_later_alarm_was_taken_off(early, clock):  # Codex c1
-    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:15"))
-    record(early, "user", leg(0, "10:00")), finish(early), clock(at(0, "07:30"))
-    assert problems(early) == []
+@pytest.mark.parametrize("closed", ["07:15", "09:00"])  # Before its time, or when it rings.
+def test_the_flight_moves_again_after_the_later_alarm_was_taken_off(early, clock, closed):  # Codex c1
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:10"))
+    record(early, "user", leg(0, "10:00")), clock(at(0, closed)), finish(early)
+    assert problems(early) == [] and reminder(early)["rang_for"] == [at(0, "10:00")]
     record(early, "user", leg(0, "11:30"))
     [doubt] = problems(early)
-    assert f"due_at {at(0, '08:30')}" in doubt
+    assert at(0, "11:30") in doubt and at(0, "08:30") in doubt
 
 
 @pytest.mark.parametrize("closed", [False, True])
