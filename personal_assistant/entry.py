@@ -1,5 +1,6 @@
 """One small structured interface, bound to the installing Hermes profile."""
 from copy import deepcopy
+import datetime as dt
 import inspect
 import json
 from pathlib import Path
@@ -398,11 +399,11 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import BOOKING_OFF, TOO_LATE, for_departure, moves_reminder, nothing_set, outdated, reminder_wake, rung, snoozed, with_wake
+        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, TOO_LATE, for_departure, moves_reminder, nothing_set, once_more, outdated, reminder_wake, rung, snoozed, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted = ""
         if booked or fields.get("reminder_kind") == "booking":
-            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for")}  # PA's own notes.
+            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for", "rang_due")}  # PA's own notes.
         if booked:
             if isinstance(fields.get("due_at"), str) and not (data.get("status") in {"dismissed", "completed", "cancelled"} and fields["due_at"] == existing["fields"].get("due_at")):
                 doubted = outdated(ledger, existing) if fields["due_at"] == existing["fields"].get("due_at") and existing["status"] == "pending" else ""
@@ -411,6 +412,9 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                 elif fields["due_at"] != existing["fields"].get("due_at"):
                     data["remove"] = [*(data.get("remove") or []), "after_departure"]
                 again = snoozed(ledger, existing, fields["due_at"])
+                left = once_more(ledger, existing) if fields["due_at"] != existing["fields"].get("due_at") else None
+                if left:
+                    again = [at for at in existing["fields"]["rang_for"] if abs(dt.datetime.fromisoformat(at) - left) > dt.timedelta(minutes=15)]
                 if again is not None:
                     fields["rang_for"] = again
                 if meant := for_departure(ledger, existing if again is None else {**existing, "fields": {**existing["fields"], "rang_for": again}}):
@@ -418,7 +422,10 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                 elif not existing["fields"].get("rang_for"):
                     data["remove"] = [*(data.get("remove") or []), "for_departure"]
             if rang := rung(existing, data.get("status")):
-                fields["rang_for"] = rang
+                fields.update(rang_for=rang, rang_due=existing["fields"]["due_at"])
+            elif data.get("status") == "dismissed" and existing["status"] == "pending" and existing["fields"].get("rang_due") and outdated(ledger, existing).startswith(ALREADY_RUNG):
+                # Closed because PA asked for it, not given up: if the flight moves again, what counts is when it last rang.
+                fields.update(for_departure=[existing["fields"]["rang_for"][-1]], due_at=existing["fields"]["rang_due"])
             before = existing["fields"].get("auto_off")
             if data.get("status") == "cancelled" and fields.get("auto_off") is not False and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
                 fields = {**fields, "auto_off": True}  # It goes off with its booking, unless the caller says that the owner wants it off for good.

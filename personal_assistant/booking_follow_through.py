@@ -204,6 +204,7 @@ def _other(ledger, identity):
 
 
 TOO_LATE = "This reminder rings at"
+ALREADY_RUNG = "This reminder has already rung for"
 
 
 def _booked_flight(ledger, identity, trip_id):
@@ -288,7 +289,8 @@ def _counts(found, reminder):
     days = _open_days(found, reminder)
     possible, meant = _possible(found, reminder, days), {_instant(at) for at in reminder["fields"].get("for_departure") or []}
     # "Again in 15 minutes" is for the departure it has just rung for, as long as that one is still possible.
-    times = [at for at in possible if at not in _rang(reminder["fields"])] or [at for at in possible if at in meant]
+    covered = lambda at: any(dt.timedelta(0) <= at - rang <= dt.timedelta(minutes=15) for rang in _rang(reminder["fields"]))
+    times = [at for at in possible if not covered(at)] or [at for at in possible if at in meant]
     return min([at for at in times if at > _now()] or times, default=None), _open_text(_linked(found[1], found[2], found[4]))
 
 
@@ -326,6 +328,19 @@ def later_departure(ledger, reminder):
         return (after.astimezone(ZoneInfo(taken["origin_timezone"])), (after - (meant - rings)).astimezone(rings.tzinfo)) if after else None
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return None  # An odd row proves nothing.
+
+
+def once_more(ledger, reminder):
+    """The departure that is left if a reminder has rung for all of them and the owner wants it again at another time. Else None."""
+    fields = reminder["fields"]
+    try:
+        identity = str(fields.get("booking_action_id") or "")
+        found = _booked_flight(ledger, identity, str(fields.get("trip_ref") or "")) if identity and _rang(fields) and not _other(ledger, identity) else None
+        if not found or not found[1] or _counts(found, reminder)[0]:
+            return None
+        return min((at for at in _possible(found, reminder, _open_days(found, reminder)) if at > _now()), default=None)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 def snoozed(ledger, reminder, due_at):
@@ -426,7 +441,7 @@ def outdated(ledger, reminder):
         try:
             (counts, still_open), rings, was = _counts(found, reminder), _instant(reminder["fields"].get("due_at")), _instant(meant[0])
             if counts is None:
-                return ("This reminder has already rung for this flight's departure, and no other one is left. Set it to dismissed with action_upsert, and cancel its wake if pulse list shows one. "
+                return (f"{ALREADY_RUNG} this flight's departure, and no other one is left. Set it to dismissed with action_upsert, and cancel its wake if pulse list shows one. "
                         "If it is ringing now, say nothing about it.")
             fits, late = not (abs(counts - was) > near or still_open and counts < was), isinstance(rings, dt.datetime) and rings >= counts
         except (AttributeError, KeyError, TypeError, ValueError):
@@ -670,7 +685,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
             reminder_ids.append(reminder_id)
             continue
         ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
-                   remove=["auto_off", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"]), *([] if same else ["after_departure"]), *([] if replayed else ["rang_for"])])
+                   remove=["auto_off", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"]), *([] if same else ["after_departure"]), *([] if replayed else ["rang_for", "rang_due"])])
         if off:
             left_off.append(f"{reminder['label']} ({reminder_id}{', before: ' + str(old['fields'].get('title')) if renamed else ''})")
         elif keep and renamed:

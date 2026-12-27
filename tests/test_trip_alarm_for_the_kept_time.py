@@ -221,6 +221,34 @@ def test_put_off_a_little_while_two_times_are_open(early, clock):  # Review c1
     assert "next_step" not in finish(early) and problems(early) == []
 
 
+def test_the_flight_moves_again_after_the_later_alarm_was_taken_off(early, clock):  # Codex c1
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:15"))
+    record(early, "user", leg(0, "10:00")), finish(early), clock(at(0, "07:30"))
+    assert problems(early) == []
+    record(early, "user", leg(0, "11:30"))
+    [doubt] = problems(early)
+    assert f"due_at {at(0, '08:30')}" in doubt
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_the_owner_wants_it_again_at_another_time(early, clock, closed):  # Codex c2
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:15"))
+    record(early, "user", leg(0, "10:00"))
+    if closed:
+        finish(early)
+    assert move(early, at(0, "08:00"))["wakes"][0]["trigger"]["at"] == at(0, "08:00") and problems(early) == []
+    clock(at(0, "08:00"))
+    assert "next_step" not in finish(early) and problems(early) == []
+
+
+def test_two_reports_a_few_minutes_apart_are_one(early, clock):  # Codex c3
+    record(early, "inbox", leg(0, "10:10"))
+    assert at(0, "09:00") in finish(early)["next_step"]
+    assert move(early, at(0, "09:00"))["wakes"] and reminder(early)["for_departure"] == [at(0, "12:00")]
+    clock(at(0, "09:00"))
+    assert "next_step" not in finish(early) and problems(early) == []
+
+
 def test_check_in_put_off_to_the_evening(root, two, clock):  # noqa: F811  # Review b1
     clock(at(-1, "12:00")), two("Check in", status="dismissed")
     told = two("Check in", status="pending", fields={"due_at": at(-1, "20:00")})
