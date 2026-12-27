@@ -149,6 +149,18 @@ def test_a_new_pair_of_times_after_it_has_rung(root, clock):  # noqa: F811  # Co
     assert at(0, "10:30") in problems(root)[0]
 
 
+def test_the_last_ring_counts_not_the_latest_departure(root, clock):  # noqa: F811
+    clock(at(0, "09:00")), finish(root)
+    record(root, "user", leg(0, "11:30")), record(root, "inbox", leg(0, "10:30"))
+    move(root, at(0, "09:30")), clock(at(0, "09:30")), finish(root)
+    assert reminder(root)["rang_for"] == [at(0, "12:00"), at(0, "10:30")]
+    move(root, at(0, "10:30")), record(root, "user", leg(0, "10:30")), finish(root)
+    assert problems(root) == []
+    record(root, "user", leg(0, "11:30"))
+    [doubt] = problems(root)
+    assert at(0, "11:30") in doubt
+
+
 def test_given_up_after_it_was_set_again(early, clock):  # Codex b3
     finish(early), move(early, at(0, "09:00")), clock(at(0, "07:30"))
     assert "next_step" not in finish(early) and problems(early) == []

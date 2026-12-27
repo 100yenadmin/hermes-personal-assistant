@@ -300,7 +300,7 @@ def rung(reminder, status):
     due, meant = _instant(fields.get("due_at")), fields.get("for_departure")
     if status != "dismissed" or reminder["status"] != "pending" or not isinstance(due, dt.datetime) or not isinstance(meant, list) or not meant or _now() < due - dt.timedelta(minutes=1):
         return None
-    return sorted({*(fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []), meant[0]})
+    return [*(at for at in (fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []) if at != meant[0]), meant[0]]  # In the order in which it rang.
 
 
 def later_departure(ledger, reminder):

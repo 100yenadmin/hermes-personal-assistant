@@ -416,7 +416,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                 base, put_off, changed = existing, existing["fields"].get("snoozed"), fields["due_at"] != existing["fields"].get("due_at")
                 if changed and put_off:  # Put off once already: decide anew from when it really rang.
                     base = {**existing, "status": "dismissed", "fields": {**existing["fields"], "for_departure": [put_off], "due_at": existing["fields"].get("rang_due"),
-                                                                          "rang_for": sorted({*(existing["fields"].get("rang_for") or []), put_off})}}
+                                                                          "rang_for": [*(at for at in existing["fields"].get("rang_for") or [] if at != put_off), put_off]}}
                     fields["rang_for"] = base["fields"]["rang_for"]
                 again = snoozed(ledger, base, fields["due_at"])
                 if again is not None:
