@@ -104,8 +104,9 @@ def test_the_other_open_day_counts_too(root, clock):  # noqa: F811
     assert at(0, "12:00") in told and at(0, "09:00") in told
     clock(at(-1, "12:01"))  # The first day has passed, and nobody has answered.
     assert at(0, "12:00") in status(root)["booking_reminders"][0]["problem"]
+    assert move(root, at(0, "09:00"))["wakes"] and problems(root) == []
     record(root, "user", leg(0, status="cancelled"))
-    assert problems(root) == []
+    assert "is off, so set no alarm" in problems(root)[0]
 
 
 def test_only_an_alarm_that_rang_leaves_one_missing(early, clock):  # Codex 5
@@ -137,6 +138,37 @@ def test_a_new_report_close_to_the_one_it_rang_for_counts(early):  # Codex 1
 def test_the_same_time_again_keeps_what_it_is_for(early):  # Codex 8
     finish(early), move(early, at(0, "09:00")), move(early, at(0, "09:00"))
     assert problems(early) == [] and reminder(early)["for_departure"] == [at(0, "12:00")]
+
+
+def test_a_new_pair_of_times_after_it_has_rung(root, clock):  # noqa: F811  # Codex b2
+    clock(at(0, "09:00")), finish(root)
+    record(root, "user", leg(0, "11:30")), record(root, "inbox", leg(0, "10:30"))
+    move(root, at(0, "09:30")), clock(at(0, "09:30"))
+    assert at(0, "11:30") in finish(root)["next_step"] and at(0, "10:30") in finish(root)["next_step"]
+    record(root, "user", leg(0, "11:30"))
+    assert at(0, "10:30") in problems(root)[0]
+
+
+def test_given_up_after_it_was_set_again(early, clock):  # Codex b3
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:30"))
+    assert "next_step" not in finish(early) and problems(early) == []
+
+
+def test_the_early_one_was_right_after_it_was_set_again(early, clock):  # Codex b4
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:15"))
+    record(early, "user", leg(0, "10:00"))
+    [doubt] = problems(early)
+    assert "already rung" in doubt and "dismissed" in doubt
+    assert "wakes" not in move(early, at(0, "09:00"))
+    assert "next_step" not in finish(early) and problems(early) == []
+
+
+@pytest.mark.parametrize("state", ["departed", "landed"])
+def test_they_flew_on_the_other_day(root, clock, state):  # noqa: F811  # Codex b5
+    clock(at(-2, "12:00")), record(root, "inbox", leg(-1)), move(root, at(-1, "09:00")), clock(at(-1, "09:00"))
+    assert finish(root)["next_step"]
+    record(root, "user", leg(-1, status=state))
+    assert problems(root) == []
 
 
 def test_a_newer_readback_settles_it(root):  # noqa: F811  # Codex 3

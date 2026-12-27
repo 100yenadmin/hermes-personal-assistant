@@ -412,7 +412,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                     data["remove"] = [*(data.get("remove") or []), "after_departure"]
                 if meant := for_departure(ledger, existing):
                     fields["for_departure"] = meant
-                else:
+                elif not existing["fields"].get("rang_for"):
                     data["remove"] = [*(data.get("remove") or []), "for_departure"]
             if rang := rung(existing, data.get("status")):
                 fields["rang_for"] = rang
