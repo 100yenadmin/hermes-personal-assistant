@@ -286,7 +286,9 @@ def _open_days(found, reminder):
 def _counts(found, reminder):
     """(The departure that counts for a reminder, what isn't settled about it): the earliest one still ahead that it hasn't rung for, as long as a time or a day is open. None if it has rung for all of them."""
     days = _open_days(found, reminder)
-    times = [at for at in _possible(found, reminder, days) if at not in _rang(reminder["fields"])]
+    possible, meant = _possible(found, reminder, days), {_instant(at) for at in reminder["fields"].get("for_departure") or []}
+    # "Again in 15 minutes" is for the departure it has just rung for, as long as that one is still possible.
+    times = [at for at in possible if at not in _rang(reminder["fields"])] or [at for at in possible if at in meant]
     return min([at for at in times if at > _now()] or times, default=None), _open_text(_linked(found[1], found[2], found[4]))
 
 
@@ -316,8 +318,9 @@ def later_departure(ledger, reminder):
         near = dt.timedelta(minutes=15)  # A departure this close needs no second alarm.
         after = min((at for at in _possible(found, reminder, _open_days(found, reminder)) if at > max(_now(), meant + near) and at not in rang), default=None)
         for other in (ledger.get("action", f"{identity}:reminder:{n}") for n in range(1, 4)) if after else ():
-            if other and other["action_id"] != reminder["action_id"] and (
-                    (other["status"] == "pending" or other["status"] == "dismissed" and _rang(other["fields"])) and _instant(other["fields"]["due_at"]) > rings  # The later one speaks for both.
+            # A reminder that is due later speaks for this one if this one isn't about leaving, or can't ring in time any more. Otherwise only one that has rung for that departure does.
+            if other and other["action_id"] != reminder["action_id"] and _instant(other["fields"]["due_at"]) > rings and (
+                    (other["status"] == "pending" or other["status"] == "dismissed" and _rang(other["fields"])) and (meant - rings > dt.timedelta(hours=12) or after - (meant - rings) <= _now())
                     or other["status"] == "dismissed" and any(abs(at - after) <= near for at in _rang(other["fields"]))):
                 return None
         return (after.astimezone(ZoneInfo(taken["origin_timezone"])), (after - (meant - rings)).astimezone(rings.tzinfo)) if after else None

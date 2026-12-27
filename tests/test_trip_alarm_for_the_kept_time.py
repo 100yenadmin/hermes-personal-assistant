@@ -203,6 +203,46 @@ def test_with_two_reminders_the_one_to_leave_is_missed(root, two, clock):  # noq
     assert [text for text in problems(root) if "Check in" in text] == []
 
 
+def test_again_in_a_quarter_of_an_hour(root, clock):  # noqa: F811  # Review b1
+    clock(at(0, "09:00")), finish(root)
+    told = move(root, at(0, "09:15"))
+    assert told["wakes"][0]["trigger"]["at"] == at(0, "09:15") and problems(root) == []
+    clock(at(0, "09:15"))
+    assert "next_step" not in finish(root) and problems(root) == []
+
+
+def test_check_in_put_off_to_the_evening(root, two, clock):  # noqa: F811  # Review b1
+    clock(at(-1, "12:00")), two("Check in", status="dismissed")
+    told = two("Check in", status="pending", fields={"due_at": at(-1, "20:00")})
+    assert told["wakes"] and problems(root) == []
+
+
+def test_a_check_in_that_rang_for_noon_doesnt_silence_the_alarm_to_leave(root, two, clock):  # noqa: F811  # Review b2
+    clock(at(-1, "12:00")), two("Check in", status="dismissed")
+    record(root, "inbox", leg(0, "10:00"))
+    two("Leave for the airport", fields={"due_at": at(0, "07:00")}), clock(at(0, "07:00"))
+    assert at(0, "09:00") in two("Leave for the airport", status="dismissed")["next_step"]
+    record(root, "user", leg(0))
+    [doubt] = problems(root)
+    assert "Leave for the airport" in doubt
+
+
+def test_a_later_reminder_about_something_else_doesnt_speak_for_leaving(root, clock):  # noqa: F811  # Review b3
+    clock(at(-3, "12:00"))
+    ledger = Ledger(root)
+    item = ledger.get("action", "fly")["fields"]["booked_item"]
+    bft.complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at(0, "09:00")}, {"label": "Be at the gate", "due_at": at(0, "11:15")}], "porto")
+    rows = {row["fields"]["title"]: row["action_id"] for row in ledger.list("action") if row["fields"].get("reminder_kind") == "booking"}
+    save = lambda name, **data: dispatch(root, {"operation": "action_upsert", "data": {"action_id": rows[name], "action_type": "commitment", "fields": data.pop("fields", {}), **data}})
+    record(root, "inbox", leg(0, "10:00"))
+    save("Leave for the airport", fields={"due_at": at(0, "07:00")}), save("Be at the gate", fields={"due_at": at(0, "09:15")})
+    clock(at(0, "07:00")), save("Leave for the airport", status="dismissed")
+    record(root, "user", leg(0))
+    save("Be at the gate", fields={"due_at": at(0, "11:15")})
+    [doubt] = problems(root)
+    assert "Leave for the airport" in doubt and at(0, "09:00") in doubt
+
+
 def test_a_few_minutes_later_needs_no_second_alarm(root, clock):  # noqa: F811  # Review 2
     clock(at(0, "09:00"))
     record(root, "inbox", leg(0, "12:06"))
