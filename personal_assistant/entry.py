@@ -403,7 +403,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted = ""
         if booked or fields.get("reminder_kind") == "booking":
-            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for", "rang_due")}  # PA's own notes.
+            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for", "rang_due", "snoozed")}  # PA's own notes.
         if booked:
             if isinstance(fields.get("due_at"), str) and not (data.get("status") in {"dismissed", "completed", "cancelled"} and fields["due_at"] == existing["fields"].get("due_at")):
                 doubted = outdated(ledger, existing) if fields["due_at"] == existing["fields"].get("due_at") and existing["status"] == "pending" else ""
@@ -411,18 +411,28 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                     fields["after_departure"] = True  # Saved a second time after PA said so: it is meant.
                 elif fields["due_at"] != existing["fields"].get("due_at"):
                     data["remove"] = [*(data.get("remove") or []), "after_departure"]
-                again = snoozed(ledger, existing, fields["due_at"])
-                left = once_more(ledger, existing) if fields["due_at"] != existing["fields"].get("due_at") else None
+                base, put_off, changed = existing, existing["fields"].get("snoozed"), fields["due_at"] != existing["fields"].get("due_at")
+                if changed and put_off:  # Put off once already: decide anew from when it really rang.
+                    base = {**existing, "status": "dismissed", "fields": {**existing["fields"], "for_departure": [put_off], "due_at": existing["fields"].get("rang_due"),
+                                                                          "rang_for": sorted({*(existing["fields"].get("rang_for") or []), put_off})}}
+                    fields["rang_for"] = base["fields"]["rang_for"]
+                again = snoozed(ledger, base, fields["due_at"])
+                if again is not None:
+                    fields["snoozed"] = base["fields"]["for_departure"][0]
+                elif changed:
+                    data["remove"] = [*(data.get("remove") or []), "snoozed"]
+                left = once_more(ledger, base) if changed else None
                 if left:
-                    again = [at for at in existing["fields"]["rang_for"] if abs(dt.datetime.fromisoformat(at) - left) > dt.timedelta(minutes=15)]
+                    again = [at for at in base["fields"]["rang_for"] if abs(dt.datetime.fromisoformat(at) - left) > dt.timedelta(minutes=15)]
                 if again is not None:
                     fields["rang_for"] = again
-                if meant := for_departure(ledger, existing if again is None else {**existing, "fields": {**existing["fields"], "rang_for": again}}):
+                if meant := for_departure(ledger, base if again is None else {**base, "fields": {**base["fields"], "rang_for": again}}):
                     fields["for_departure"] = meant
                 elif not existing["fields"].get("rang_for"):
                     data["remove"] = [*(data.get("remove") or []), "for_departure"]
             if rang := rung(existing, data.get("status")):
                 fields.update(rang_for=rang, rang_due=existing["fields"]["due_at"])
+                data["remove"] = [*(data.get("remove") or []), "snoozed"]
             elif data.get("status") == "dismissed" and existing["status"] == "pending" and existing["fields"].get("rang_due") and outdated(ledger, existing).startswith(ALREADY_RUNG):
                 # Closed because PA asked for it, not given up: if the flight moves again, what counts is when it last rang.
                 fields.update(for_departure=[existing["fields"]["rang_for"][-1]], due_at=existing["fields"]["rang_due"])

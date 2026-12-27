@@ -249,6 +249,16 @@ def test_two_reports_a_few_minutes_apart_are_one(early, clock):  # Codex c3
     assert "next_step" not in finish(early) and problems(early) == []
 
 
+def test_a_change_of_mind_while_it_is_put_off(root, clock):  # noqa: F811  # Codex d1
+    record(root, "inbox", leg(0, "08:45")), clock(at(0, "05:00")), move(root, at(0, "05:45")), clock(at(0, "05:45"))
+    assert at(0, "09:00") in finish(root)["next_step"]
+    assert move(root, at(0, "06:00"))["wakes"] and move(root, at(0, "06:10"))["wakes"]
+    assert reminder(root)["for_departure"] == [at(0, "08:45")]  # Put off twice: still for the first one.
+    assert move(root, at(0, "09:00"))["wakes"] and reminder(root)["for_departure"] == [at(0, "12:00")] and problems(root) == []
+    clock(at(0, "09:00"))
+    assert "next_step" not in finish(root) and problems(root) == []
+
+
 def test_check_in_put_off_to_the_evening(root, two, clock):  # noqa: F811  # Review b1
     clock(at(-1, "12:00")), two("Check in", status="dismissed")
     told = two("Check in", status="pending", fields={"due_at": at(-1, "20:00")})
