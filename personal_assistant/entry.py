@@ -1,5 +1,6 @@
 """One small structured interface, bound to the installing Hermes profile."""
 from copy import deepcopy
+import datetime as dt
 import inspect
 import json
 from pathlib import Path
@@ -398,22 +399,45 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import BOOKING_OFF, TOO_LATE, for_departure, moves_reminder, outdated, reminder_wake, with_wake
+        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, TOO_LATE, for_departure, moves_reminder, nothing_set, once_more, outdated, reminder_wake, rung, same_instant, snoozed, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted = ""
         if booked or fields.get("reminder_kind") == "booking":
-            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure")}  # PA's own notes.
+            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for", "rang_due", "snoozed")}  # PA's own notes.
         if booked:
-            if isinstance(fields.get("due_at"), str):
+            if isinstance(fields.get("due_at"), str) and same_instant(fields["due_at"], existing["fields"].get("due_at")):
+                fields = {**fields, "due_at": existing["fields"]["due_at"]}  # "Z" and "+00:00" are one time, not a new one.
+            if isinstance(fields.get("due_at"), str) and not (data.get("status") in {"dismissed", "completed", "cancelled"} and fields["due_at"] == existing["fields"].get("due_at")):
                 doubted = outdated(ledger, existing) if fields["due_at"] == existing["fields"].get("due_at") and existing["status"] == "pending" else ""
                 if doubted.startswith(TOO_LATE):
                     fields["after_departure"] = True  # Saved a second time after PA said so: it is meant.
                 elif fields["due_at"] != existing["fields"].get("due_at"):
                     data["remove"] = [*(data.get("remove") or []), "after_departure"]
-                if meant := for_departure(ledger, existing):
+                base, put_off, changed = existing, existing["fields"].get("snoozed"), fields["due_at"] != existing["fields"].get("due_at")
+                if changed and put_off:  # Put off once already: decide anew from when it really rang.
+                    base = {**existing, "status": "dismissed", "fields": {**existing["fields"], "for_departure": [put_off], "due_at": existing["fields"].get("rang_due"),
+                                                                          "rang_for": [*(at for at in existing["fields"].get("rang_for") or [] if at != put_off), put_off]}}
+                    fields["rang_for"] = base["fields"]["rang_for"]
+                again = snoozed(ledger, base, fields["due_at"])
+                if again is not None:
+                    fields["snoozed"] = base["fields"]["for_departure"][0]
+                elif changed:
+                    data["remove"] = [*(data.get("remove") or []), "snoozed"]
+                left = once_more(ledger, base) if changed else None
+                if left:
+                    again = [at for at in base["fields"]["rang_for"] if abs(dt.datetime.fromisoformat(at) - left) > dt.timedelta(minutes=15)]
+                if again is not None:
+                    fields["rang_for"] = again
+                if meant := for_departure(ledger, base if again is None else {**base, "fields": {**base["fields"], "rang_for": again}}):
                     fields["for_departure"] = meant
-                else:
+                elif not existing["fields"].get("rang_for"):
                     data["remove"] = [*(data.get("remove") or []), "for_departure"]
+            if data.get("status") == "dismissed" and existing["status"] == "pending" and existing["fields"].get("rang_due") and outdated(ledger, existing).startswith(ALREADY_RUNG):
+                # Closed because PA asked for it, also at its own time: no new ring, and not given up. If the flight moves again, what counts is when it last rang.
+                fields.update(for_departure=[existing["fields"]["rang_for"][-1]], due_at=existing["fields"]["rang_due"])
+            elif rang := rung(existing, data.get("status")):
+                fields.update(rang_for=rang, rang_due=existing["fields"]["due_at"])
+                data["remove"] = [*(data.get("remove") or []), "snoozed"]
             before = existing["fields"].get("auto_off")
             if data.get("status") == "cancelled" and fields.get("auto_off") is not False and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
                 fields = {**fields, "auto_off": True}  # It goes off with its booking, unless the caller says that the owner wants it off for good.
@@ -439,7 +463,8 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                 raise ValueError("nothing was changed. " + problem)
             wake = reminder_wake(identity, existing["fields"]["due_at"])
             return armable(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake, back=True)
-        return _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
+        row = _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
+        return {**row, "next_step": missing} if booked and data.get("status") and (missing := nothing_set(ledger, row)) else row
     identity = data.pop("action_id")
     if str(identity).startswith("pa:browser-session:"):  # Every remaining op here mutates the action row.
         raise ValueError("browser_session records are lifecycle-owned")
