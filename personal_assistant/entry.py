@@ -403,7 +403,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted, put_off_done = "", False
         if booked or fields.get("reminder_kind") == "booking":
-            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for", "rang_due", "snoozed")}  # PA's own notes.
+            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for", "rang_due", "snoozed", "left_out")}  # PA's own notes.
         if booked:
             if data.get("status") == "dismissed" == existing["status"]:
                 fields.pop("due_at", None)  # Closed twice: PA may have put back the time of the first ring, so this one isn't a new time.
@@ -456,7 +456,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             if data.get("status") == "cancelled" and fields.get("auto_off") is not False and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
                 fields = {**fields, "auto_off": True}  # It goes off with its booking, unless the caller says that the owner wants it off for good.
             elif before and "auto_off" not in fields:  # Whatever the owner says now counts.
-                data["remove"] = [*(data.get("remove") or []), "auto_off"]
+                data["remove"] = [*(data.get("remove") or []), "auto_off", "left_out"]
 
         def armable(row, wake, back=False):
             """A saved reminder with its wake, or with what has to be settled before it is armed."""

@@ -152,3 +152,41 @@ def test_a_flight_back_that_has_left_still_counts(root, clock):  # noqa: F811  #
     clock(at(0, "09:30")), record(root, "inbox", leg(0, "20:00")), record(root, "user", leg(0, "15:00", number="713", route=("OPO", "LIS")), leg(3))
     clock(at(0, "16:00"))
     assert "is saved twice" not in _flights(Ledger(root), "porto").get("flights_note", "")
+
+
+@pytest.mark.parametrize("decided", [True, False])
+@pytest.mark.parametrize("again", [(0, "20:00"), (1, "09:00")])
+def test_again_tonight_isnt_the_alarm_for_a_flight_days_later(root, clock, decided, again):  # noqa: F811  # Review 6
+    clock(at(-1, "20:00")), record(root, "inbox", leg(3)), clock(at(0, "09:00")), finish(root)
+    clock(at(0, "09:05"))
+    if decided:
+        record(root, "user", leg(0, status="cancelled"), leg(3))
+    move(root, at(*again)), clock(at(*again))
+    assert at(3) in finish(root)["next_step"] and at(3, "09:00") in problems(root)[0]
+
+
+def test_again_soon_after_the_owner_has_decided(root, clock):  # noqa: F811  # Review 6
+    clock(at(-1, "20:00")), record(root, "user", leg(0, "18:00")), move(root, at(0, "15:00")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00"))
+    clock(at(0, "07:00")), finish(root), clock(at(0, "07:30")), record(root, "user", leg(0, "18:00")), move(root, at(0, "11:00"))
+    clock(at(0, "11:00"))
+    assert at(0, "15:00") in finish(root)["next_step"]
+
+
+def test_a_reminder_left_out_by_mistake_comes_back(root, clock):  # noqa: F811  # Review 7
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root), move(root, at(0, "09:00"))
+    ledger = Ledger(root)
+    item = ledger.get("action", "fly")["fields"]["booked_item"]
+    bft.complete(ledger, "fly", item, [], "porto")
+    assert problems(root) == []
+    told = bft.complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at(0, "09:00")}], "porto")
+    row = ledger.get("action", "fly:reminder:1")
+    assert row["status"] == "pending" and told["wakes"] and problems(root) == [] and not {"auto_off", "left_out"} & set(row["fields"])
+
+
+def test_left_out_once_doesnt_silence_it_for_good(root, clock):  # noqa: F811  # Review 7
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root), move(root, at(0, "09:00"))
+    ledger = Ledger(root)
+    bft.complete(ledger, "fly", ledger.get("action", "fly")["fields"]["booked_item"], [], "porto")
+    dispatch(root, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "pending", "fields": {"due_at": at(0, "09:00")}}})
+    clock(at(0, "07:30")), record(root, "user", leg(0, status="cancelled")), finish(root, "cancelled"), clock(at(0, "08:00")), record(root, "user", leg(0))
+    assert at(0, "09:00") in problems(root)[0]

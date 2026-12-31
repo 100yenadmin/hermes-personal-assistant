@@ -306,11 +306,11 @@ def rung(reminder, status):
 def _went_off(reminder):
     """A reminder that only went off with its booking, seen as after its last ring, with the time to spare of the alarm that went off. Any other as it is."""
     fields = reminder["fields"] if isinstance(reminder["fields"], dict) else {}
-    if reminder["status"] != "cancelled" or not fields.get("auto_off") or not (rang := as_it_rang(reminder)):
+    if reminder["status"] != "cancelled" or not fields.get("auto_off") or fields.get("left_out") or not (rang := as_it_rang(reminder)):
         return reminder
     meant, due, last = (_instant(at) for at in (next(iter(fields.get("for_departure") or []), None), fields.get("due_at"), rang["fields"]["for_departure"][0]))
     if not fields.get("snoozed") and isinstance(meant, dt.datetime) and isinstance(due, dt.datetime) and due < meant:
-        rang["fields"]["due_at"] = (last - (meant - due)).isoformat()
+        rang["fields"]["due_at"] = (last - (meant - due)).astimezone(due.tzinfo).isoformat()
     return rang
 
 
@@ -402,8 +402,8 @@ def snoozed(ledger, reminder, due_at):
         return None
     if due >= meant and due - _now() > later[1] - due and later[1] - due <= dt.timedelta(hours=2):
         return None  # After the first departure, close to the later alarm and closer to it than to now: it is meant for the later flight.
-    if due >= meant + dt.timedelta(hours=12) or due >= meant and due - _now() > dt.timedelta(hours=1) and not _still_possible(ledger, reminder, meant):
-        return None  # For the next day, or for the flight the owner has decided on, and not soon: that is no repeat.
+    if due - _now() > later[1] - due and (due >= meant + dt.timedelta(hours=12) or due >= meant and due - _now() > dt.timedelta(hours=1) and not _still_possible(ledger, reminder, meant)):
+        return None  # Closer to the later alarm than to now, and for the next day or for the flight the owner has decided on: that is no repeat.
     if due >= meant:  # The first departure will have passed by then, so the repeat can't be checked against it: it stays rung for.
         return list(reminder["fields"]["rang_for"])
     return [at for at in reminder["fields"]["rang_for"] if _instant(at) != meant]
@@ -794,7 +794,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
     slots, known, saved = _slots(ledger, identity, reminders) if item is not None else ([], {}, {})
     for n, old in saved.items():
         if n not in known and old["status"] not in _HANDLED | {"cancelled"}:
-            ledger.put("action", f"{identity}:reminder:{n}", {"auto_off": True}, status="cancelled", remove=["rang_for", "rang_due", "snoozed"])  # Left out on purpose: it isn't missed.
+            ledger.put("action", f"{identity}:reminder:{n}", {"auto_off": True, "left_out": True}, status="cancelled")  # On purpose, so it isn't missed. Its notes stay, in case it comes back.
             dropped.append({"action_id": f"{identity}:reminder:{n}", "title": old["fields"].get("title"), "due_at": old["fields"].get("due_at")})
     for n, reminder in zip(slots, reminders):
         reminder_id, old = f"{identity}:reminder:{n}", known.get(n)
@@ -822,7 +822,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
             reminder_ids.append(reminder_id)
             continue
         ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
-                   remove=["auto_off", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"]), *([] if same else ["after_departure"]), *([] if replayed else ["rang_for", "rang_due", "snoozed"])])
+                   remove=["auto_off", "left_out", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"]), *([] if same else ["after_departure"]), *([] if replayed else ["rang_for", "rang_due", "snoozed"])])
         if off:
             left_off.append(f"{reminder['label']} ({reminder_id}{', before: ' + str(old['fields'].get('title')) if renamed else ''})")
         elif keep and renamed:
