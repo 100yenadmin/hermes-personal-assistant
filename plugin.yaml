@@ -41,6 +41,9 @@ config_schema:
     type: dict
     default: {}
     description: Set enabled to true to use pa_desk. Optional output_dir stays under the profile.
+  desk_hooks:  # No type: YAML reads a bare off as false, which means the same here.
+    default: "off"
+    description: "Checks for promises, questions and hand-outs nobody wrote down: off, shadow (only log) or enforce. The README says what they store. Needs a gateway restart."
   setup_offer:
     type: bool
     default: true
