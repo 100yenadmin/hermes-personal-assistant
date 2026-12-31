@@ -82,3 +82,24 @@ def test_d_put_off_for_hours(root, clock, now, again, leaves, rings):  # noqa: F
     record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root)
     clock(at(0, now)), move(root, at(0, again)), clock(at(0, again))
     assert at(0, leaves) in (finish(root).get("next_step") or "") and at(0, rings) in problems(root)[0]
+
+
+@pytest.mark.parametrize("again", ["07:12", None])
+@pytest.mark.parametrize("right", [None, "09:30", "12:00"])
+def test_e_told_now_for_one_departure_and_an_alarm_for_the_next(root, clock, again, right):  # noqa: F811  # Story 46
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "09:00")), move(root, at(0, "06:00")), clock(at(0, "06:00"))
+    if again:
+        finish(root), move(root, at(0, again)), clock(at(0, "06:39"))
+    record(root, "inbox", leg(0, "09:30"))
+    clock(at(0, again or "06:45"))
+    told = finish(root)["next_step"]
+    assert at(0, "09:30") in told and "tell the owner now" in told and at(0, "12:00") in told and at(0, "09:00") in told
+    [doubt] = problems(root)
+    assert at(0, "12:00") in doubt and at(0, "09:00") in doubt and at(0, "09:30") not in doubt  # Said once; the owner has been told.
+    assert move(root, at(0, "09:00"))["wakes"] and problems(root) == []
+    if right:
+        record(root, "user", leg(0, right))
+        assert ("already rung" in problems(root)[0]) if right == "09:30" else problems(root) == []
+    if right != "09:30":
+        clock(at(0, "09:00"))
+        assert "next_step" not in finish(root) and problems(root) == []

@@ -401,6 +401,21 @@ def nothing_set(ledger, reminder):
                    "If you can't set it, tell them that no alarm is set for that departure.") + stop
 
 
+def told_now(ledger, reminder):
+    """(What to note, what to say) if a reminder has just been closed and the alarm for the next departure would have been due already, but another one can still ring for a later one. Else None.
+
+    The owner hears of the first ones now, so they count as rung for."""
+    told, row = [], reminder
+    while (later := later_departure(ledger, row)) and later[1] <= _now():
+        told.append(later[0])
+        # In front: the last one in the list is the one it really rang for last.
+        row = {**row, "fields": {**row["fields"], "rang_for": [later[0].astimezone(dt.timezone.utc).isoformat(), *row["fields"]["rang_for"]]}}
+    if not told or not later:
+        return None
+    times = " and ".join(at.isoformat() for at in told)
+    return row["fields"]["rang_for"], f"The flight may also leave at {times}. An alarm for that would have been due already, so tell the owner now. " + nothing_set(ledger, row)
+
+
 def for_departure(ledger, reminder):
     """What a booking reminder is for when its time is set now. None if no stored flight tells."""
     identity, trip_id = (str(reminder["fields"].get(key) or "") for key in ("booking_action_id", "trip_ref"))

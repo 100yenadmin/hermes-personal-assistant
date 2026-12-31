@@ -399,7 +399,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, TOO_LATE, as_it_rang, closed_early, for_departure, keeps_alarm, moves_reminder, nothing_set, once_more, outdated, reminder_wake, repeats, rung, same_instant, snoozed, with_wake
+        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, TOO_LATE, as_it_rang, closed_early, for_departure, keeps_alarm, moves_reminder, nothing_set, once_more, outdated, reminder_wake, repeats, rung, same_instant, snoozed, told_now, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted, put_off_done = "", False
         if booked or fields.get("reminder_kind") == "booking":
@@ -478,6 +478,8 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             wake = reminder_wake(identity, existing["fields"]["due_at"])
             return armable(_call_with_supported_data(ledger.put, "action", identity, fields, data=data), wake, back=True)
         row = _call_with_supported_data(ledger.put, "action", identity, fields, data=data)
+        if booked and data.get("status") == "dismissed" and (told := told_now(ledger, row)):
+            return {**ledger.put("action", identity, {"rang_for": told[0]}), "next_step": told[1]}
         return {**row, "next_step": missing} if booked and data.get("status") and (missing := nothing_set(ledger, row)) else row
     identity = data.pop("action_id")
     if str(identity).startswith("pa:browser-session:"):  # Every remaining op here mutates the action row.
