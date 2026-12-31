@@ -163,7 +163,12 @@ def test_the_last_ring_counts_not_the_latest_departure(root, clock):  # noqa: F8
 
 def test_given_up_after_it_was_set_again(early, clock):  # Codex b3
     finish(early), move(early, at(0, "09:00")), clock(at(0, "07:30"))
-    assert "next_step" not in finish(early) and problems(early) == []
+    assert "next_step" not in finish(early, "cancelled") and problems(early) == []
+
+
+def test_dismissed_before_the_later_alarm_rings_names_it_once_more(early, clock):  # The stories: it may only be about a repeat.
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:30"))
+    later_alarm_is_named(finish(early), early)
 
 
 def test_the_early_one_was_right_after_it_was_set_again(early, clock):  # Codex b4
@@ -315,6 +320,35 @@ def test_again_in_an_hour_then_forget_it(early, clock):  # The stories, miss 3
     finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01"))
     move(early, at(0, "08:01")), clock(at(0, "07:04"))
     later_alarm_is_named(finish(early), early)
+
+
+def test_a_repeat_after_the_later_alarms_time_isnt_wanted_any_more(root, clock):  # noqa: F811  # Stories 328 and 564
+    record(root, "inbox", leg(0, "11:30")), move(root, at(0, "08:30")), clock(at(0, "08:30")), finish(root), move(root, at(0, "09:00"))
+    clock(at(0, "08:35")), move(root, at(0, "09:05")), clock(at(0, "08:36"))
+    later_alarm_is_named(finish(root), root)
+
+
+@pytest.mark.parametrize("again", [None, "07:31"])
+def test_get_up_doesnt_speak_for_leaving(root, clock, again):  # noqa: F811  # Stories 114 and 414
+    clock(at(-3, "12:00"))
+    ledger = Ledger(root)
+    bft.complete(ledger, "fly", ledger.get("action", "fly")["fields"]["booked_item"], [{"label": "Leave for the airport", "due_at": at(0, "09:00")}, {"label": "Get up", "due_at": at(0, "07:00")}], "porto")
+    rows = {row["fields"]["title"]: row["action_id"] for row in ledger.list("action") if row["fields"].get("reminder_kind") == "booking"}
+    save = lambda name, **data: dispatch(root, {"operation": "action_upsert", "data": {"action_id": rows[name], "action_type": "commitment", "fields": data.pop("fields", {}), **data}})
+    record(root, "inbox", leg(0, "09:30"))
+    save("Leave for the airport", fields={"due_at": at(0, "06:30")}), save("Get up", fields={"due_at": at(0, "04:30")})
+    clock(at(0, "04:30"))
+    assert at(0, "07:00") in save("Get up", status="dismissed")["next_step"]
+    save("Get up", status="pending", fields={"due_at": at(0, "07:00")}), clock(at(0, "06:30"))
+    told = save("Leave for the airport", status="dismissed")
+    if again:
+        save("Leave for the airport", status="pending", fields={"due_at": at(0, again)})
+    clock(at(0, "07:00")), save("Get up", status="dismissed")
+    if again:
+        clock(at(0, again))
+        told = save("Leave for the airport", status="dismissed")
+    assert at(0, "12:00") in told["next_step"] and at(0, "09:00") in told["next_step"]
+    assert [text for text in problems(root) if "Leave for the airport" in text and at(0, "09:00") in text]
 
 
 def test_again_in_an_hour_and_the_early_flight_is_right(early, clock):  # The stories, miss 4

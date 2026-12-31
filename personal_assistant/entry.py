@@ -399,7 +399,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, TOO_LATE, as_it_rang, for_departure, moves_reminder, nothing_set, once_more, outdated, reminder_wake, rung, same_instant, snoozed, with_wake
+        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, TOO_LATE, as_it_rang, closed_early, for_departure, moves_reminder, nothing_set, once_more, outdated, reminder_wake, rung, same_instant, snoozed, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted, put_off_done = "", False
         if booked or fields.get("reminder_kind") == "booking":
@@ -437,8 +437,9 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             if data.get("status") == "dismissed" and existing["status"] == "pending" and existing["fields"].get("rang_due") and outdated(ledger, existing).startswith(ALREADY_RUNG):
                 # Closed because PA asked for it, also at its own time: no new ring, and not given up. If the flight moves again, what counts is when it last rang.
                 fields.update(for_departure=[existing["fields"]["rang_for"][-1]], due_at=existing["fields"]["rang_due"])
-            elif data.get("status") == "dismissed" and existing["status"] == "pending" and existing["fields"].get("snoozed") and (rang := as_it_rang(existing)):
+            elif data.get("status") == "dismissed" and existing["status"] == "pending" and (existing["fields"].get("snoozed") or closed_early(existing)) and (rang := as_it_rang(existing)):
                 # The repeat has rung or isn't wanted any more. Either way it was for the departure it had rung for before, so a later one still has no alarm.
+                # The same if the later alarm itself is closed before it rings: only "cancelled" says that the owner wants none.
                 fields.update({key: rang["fields"][key] for key in ("for_departure", "due_at", "rang_for")})
                 data["remove"], put_off_done = [*(data.get("remove") or []), "snoozed"], True
             elif rang := rung(existing, data.get("status")):
