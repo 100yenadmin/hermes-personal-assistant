@@ -233,6 +233,58 @@ def test_put_off_a_little_while_two_times_are_open(early, clock):  # Review c1
     assert "next_step" not in finish(early) and problems(early) == []
 
 
+def later_alarm_is_named(told, root):  # noqa: F811
+    """Closing it says that nothing is set for 12:00, with 09:00 as the time; once that is set it rings, and nothing is left."""
+    assert at(0, "12:00") in told["next_step"] and at(0, "09:00") in told["next_step"] and "no alarm is set for that" in told["next_step"]
+    assert at(0, "12:00") in problems(root)[0]
+    assert move(root, at(0, "09:00"))["wakes"][0]["trigger"]["at"] == at(0, "09:00") and problems(root) == []
+
+
+@pytest.mark.parametrize("decided", [None, "before", "between", "after"])
+@pytest.mark.parametrize("again", [["07:15"], ["07:15", "07:30"]])
+def test_put_off_after_the_later_alarm_was_set(early, clock, decided, again):  # The gate for 0.41, finding 1
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01"))
+    if decided == "before":
+        record(early, "user", leg(0))
+    for time in again:
+        assert move(early, at(0, time))["wakes"][0]["trigger"]["at"] == at(0, time) and problems(early) == []
+        if decided == "between":
+            record(early, "user", leg(0))
+            assert at(0, "12:00") in " ".join(problems(early)) or time != again[0]  # The first time it is news, and PA says so.
+        clock(at(0, time))
+        told = finish(early)
+    if decided == "after":
+        record(early, "user", leg(0))
+    later_alarm_is_named(told, early)
+    clock(at(0, "09:00"))
+    assert "next_step" not in finish(early) and problems(early) == []
+
+
+@pytest.mark.parametrize("later_set", [True, False])
+def test_put_off_and_then_not_wanted_any_more(early, clock, later_set):
+    finish(early), clock(at(0, "07:01"))
+    if later_set:
+        move(early, at(0, "09:00"))
+    move(early, at(0, "07:15")), clock(at(0, "07:05"))
+    later_alarm_is_named(finish(early), early)  # "Forget the fifteen minutes" is about the repeat, not about 12:00.
+
+
+def test_put_off_with_no_later_flight_left(early, clock):
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01"))
+    record(early, "user", leg(0, "10:00"))
+    assert move(early, at(0, "07:15"))["wakes"] and problems(early) == []
+    clock(at(0, "07:15"))
+    assert "next_step" not in finish(early) and problems(early) == []
+
+
+@pytest.mark.parametrize("time", ["08:30", "09:30"])
+def test_the_later_alarm_itself_can_be_moved(early, clock, time):
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01"))
+    assert move(early, at(0, time))["wakes"] and reminder(early)["for_departure"] == [at(0, "12:00")]
+    clock(at(0, time))
+    assert "next_step" not in finish(early) and problems(early) == []
+
+
 @pytest.mark.parametrize("closed", ["07:15", "09:00"])  # Before its time, or when it rings.
 def test_the_flight_moves_again_after_the_later_alarm_was_taken_off(early, clock, closed):  # Codex c1
     finish(early), move(early, at(0, "09:00")), clock(at(0, "07:10"))

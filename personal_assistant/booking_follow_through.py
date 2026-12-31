@@ -343,6 +343,16 @@ def once_more(ledger, reminder):
         return None
 
 
+def as_it_rang(reminder):
+    """A reminder that is set again, put off or for a later departure, the way it was after its last ring. None if it hasn't rung or that isn't known."""
+    fields = reminder["fields"]
+    rang_for = fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []
+    last = fields.get("snoozed") or next(iter(rang_for[-1:]), None)
+    if reminder["status"] != "pending" or not last or not fields.get("rang_due"):
+        return None
+    return {**reminder, "status": "dismissed", "fields": {**fields, "for_departure": [last], "due_at": fields["rang_due"], "rang_for": [*(at for at in rang_for if at != last), last]}}
+
+
 def snoozed(ledger, reminder, due_at):
     """What it has rung for, if a reminder is put off a little while a later departure is open: it is still for the one it has just rung for. Else None."""
     if not (later := later_departure(ledger, reminder)):
