@@ -402,7 +402,7 @@ def snoozed(ledger, reminder, due_at):
         return None
     if due >= meant and due - _now() > later[1] - due and later[1] - due <= dt.timedelta(hours=2):
         return None  # After the first departure, close to the later alarm and closer to it than to now: it is meant for the later flight.
-    if due - _now() > later[1] - due and later[1] - due <= dt.timedelta(hours=12) and (due >= meant + dt.timedelta(hours=12) or due >= meant and due - _now() > dt.timedelta(hours=1) and not _still_possible(ledger, reminder, meant)):
+    if due - _now() > later[1] - due and later[1] - due <= dt.timedelta(hours=6) and (due >= meant + dt.timedelta(hours=12) or due >= meant and due - _now() > dt.timedelta(hours=1) and not _still_possible(ledger, reminder, meant)):
         return None  # Closer to the later alarm than to now, not just the day before it, and for the next day or for the flight the owner has decided on: that is no repeat.
     if due >= meant:  # The first departure will have passed by then, so the repeat can't be checked against it: it stays rung for.
         return list(reminder["fields"]["rang_for"])

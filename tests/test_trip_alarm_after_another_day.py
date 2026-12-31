@@ -211,3 +211,15 @@ def test_the_mark_for_left_out_goes_when_it_is_set_again(root, clock, auto_off):
     fields = {"due_at": at(0, "09:00"), **({} if auto_off is None else {"auto_off": auto_off})}
     dispatch(root, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "pending", "fields": fields}})
     assert "left_out" not in reminder(root)
+
+
+@pytest.mark.parametrize("decided", [True, False])
+@pytest.mark.parametrize("day", [1, 3])
+@pytest.mark.parametrize("time", ["21:30", "22:00", "23:00"])
+def test_again_late_the_evening_before_isnt_the_alarm_itself(root, clock, decided, day, time):  # noqa: F811  # Review 12
+    clock(at(-1, "20:00")), record(root, "inbox", leg(day)), clock(at(0, "09:00")), finish(root)
+    clock(at(0, "09:05"))
+    if decided:
+        record(root, "user", leg(0, status="cancelled"), leg(day))
+    move(root, at(day - 1, time)), clock(at(day - 1, time))
+    assert at(day) in finish(root)["next_step"] and at(day, "09:00") in problems(root)[0]
