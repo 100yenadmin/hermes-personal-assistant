@@ -186,7 +186,7 @@ def test_an_open_time_for_the_day_taken_is_told_at_its_reminder(root):
     remind(root, 1)
     record(root, "inbox", leg(1, "10:00"))
     [doubt] = outdated_reminders(Ledger(root), "porto")
-    assert "NOT SETTLED" in doubt["problem"] and "earliest departure" in doubt["problem"]
+    assert "NOT SETTLED" in doubt["problem"] and "work out its time for the departure at" in doubt["problem"]
     remind(root, 1)
     [row] = [row for row in Ledger(root).list("action") if row["fields"].get("reminder_kind") == "booking"]
     assert outdated_reminders(Ledger(root), "porto") == [] and "NOT SETTLED" in open_question(Ledger(root), row)

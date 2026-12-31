@@ -40,11 +40,13 @@ def finish(root, status="dismissed"):
 
 
 @pytest.fixture
-def early(root):  # noqa: F811
-    """Saved for 12:00, a mail says 10:00, and the reminder was moved to 07:00 for that."""
+def early(root, clock):  # noqa: F811
+    """Saved for 12:00, a mail says 10:00, and the reminder was moved to 07:00 for that, the evening before. Now it rings."""
+    clock(at(-1, "20:00"))
     record(root, "inbox", leg(0, "10:00"))
     move(root, at(0, "07:00"))
-    assert problems(root) == []
+    assert problems(root) == [] and reminder(root)["due_at"] == at(0, "07:00")
+    clock(at(0, "07:00"))
     return root
 
 
