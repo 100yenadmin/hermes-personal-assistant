@@ -399,12 +399,14 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, TOO_LATE, for_departure, moves_reminder, nothing_set, once_more, outdated, reminder_wake, rung, same_instant, snoozed, with_wake
+        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, TOO_LATE, as_it_rang, closed_early, for_departure, moves_reminder, nothing_set, once_more, outdated, reminder_wake, rung, same_instant, snoozed, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
-        doubted = ""
+        doubted, put_off_done = "", False
         if booked or fields.get("reminder_kind") == "booking":
             fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for", "rang_due", "snoozed")}  # PA's own notes.
         if booked:
+            if data.get("status") == "dismissed" == existing["status"]:
+                fields.pop("due_at", None)  # Closed twice: PA may have put back the time of the first ring, so this one isn't a new time.
             if isinstance(fields.get("due_at"), str) and same_instant(fields["due_at"], existing["fields"].get("due_at")):
                 fields = {**fields, "due_at": existing["fields"]["due_at"]}  # "Z" and "+00:00" are one time, not a new one.
             if isinstance(fields.get("due_at"), str) and not (data.get("status") in {"dismissed", "completed", "cancelled"} and fields["due_at"] == existing["fields"].get("due_at")):
@@ -414,10 +416,10 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                 elif fields["due_at"] != existing["fields"].get("due_at"):
                     data["remove"] = [*(data.get("remove") or []), "after_departure"]
                 base, put_off, changed = existing, existing["fields"].get("snoozed"), fields["due_at"] != existing["fields"].get("due_at")
-                if changed and put_off:  # Put off once already: decide anew from when it really rang.
-                    base = {**existing, "status": "dismissed", "fields": {**existing["fields"], "for_departure": [put_off], "due_at": existing["fields"].get("rang_due"),
-                                                                          "rang_for": [*(at for at in existing["fields"].get("rang_for") or [] if at != put_off), put_off]}}
-                    fields["rang_for"] = base["fields"]["rang_for"]
+                rang = as_it_rang(existing) if changed else None
+                if rang and (put_off or snoozed(ledger, rang, fields["due_at"]) is not None):
+                    # Put off once already, or put off after it was set for the later departure: decide anew from when it really rang.
+                    base, fields["rang_for"] = rang, rang["fields"]["rang_for"]
                 again = snoozed(ledger, base, fields["due_at"])
                 if again is not None:
                     fields["snoozed"] = base["fields"]["for_departure"][0]
@@ -435,6 +437,11 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             if data.get("status") == "dismissed" and existing["status"] == "pending" and existing["fields"].get("rang_due") and outdated(ledger, existing).startswith(ALREADY_RUNG):
                 # Closed because PA asked for it, also at its own time: no new ring, and not given up. If the flight moves again, what counts is when it last rang.
                 fields.update(for_departure=[existing["fields"]["rang_for"][-1]], due_at=existing["fields"]["rang_due"])
+            elif data.get("status") == "dismissed" and existing["status"] == "pending" and (existing["fields"].get("snoozed") or closed_early(existing)) and (rang := as_it_rang(existing)):
+                # The repeat has rung or isn't wanted any more. Either way it was for the departure it had rung for before, so a later one still has no alarm.
+                # The same if the later alarm itself is closed before it rings: only "cancelled" says that the owner wants none.
+                fields.update({key: rang["fields"][key] for key in ("for_departure", "due_at", "rang_for")})
+                data["remove"], put_off_done = [*(data.get("remove") or []), "snoozed"], True
             elif rang := rung(existing, data.get("status")):
                 fields.update(rang_for=rang, rang_due=existing["fields"]["due_at"])
                 data["remove"] = [*(data.get("remove") or []), "snoozed"]
@@ -449,7 +456,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             problem = outdated(ledger, row) if row["status"] == "pending" else ""
             return {**row, "next_step": problem} if problem else with_wake(row, wake, back)
 
-        if moves_reminder(existing, fields):
+        if moves_reminder(existing, fields) and not put_off_done:
             wake = reminder_wake(identity, fields["due_at"])  # Refuses a time without an offset before anything is written.
             if existing["status"] != "cancelled":  # A reminder of a cancelled booking comes back only when asked for.
                 data.setdefault("status", "pending")

@@ -320,10 +320,11 @@ def later_departure(ledger, reminder):
         near = dt.timedelta(minutes=15)  # A departure this close needs no second alarm.
         after = min((at for at in _possible(found, reminder, _open_days(found, reminder)) if at > max(_now(), meant + near) and at not in rang), default=None)
         for other in (ledger.get("action", f"{identity}:reminder:{n}") for n in range(1, 4)) if after else ():
-            # A reminder that is due later speaks for this one if this one isn't about leaving, or can't ring in time any more. Otherwise only one that has rung for that departure does.
+            # A reminder that is due later speaks for this one if this one isn't about leaving, or can't ring in time any more.
+            # Otherwise only one that has rung for that departure does, and not before this one would have: "get up" doesn't tell them to leave.
             if other and other["action_id"] != reminder["action_id"] and _instant(other["fields"]["due_at"]) > rings and (
                     (other["status"] == "pending" or other["status"] == "dismissed" and _rang(other["fields"])) and (meant - rings > dt.timedelta(hours=12) or after - (meant - rings) <= _now())
-                    or other["status"] == "dismissed" and any(abs(at - after) <= near for at in _rang(other["fields"]))):
+                    or other["status"] == "dismissed" and any(abs(at - after) <= near for at in _rang(other["fields"])) and _instant(other["fields"]["due_at"]) >= after - (meant - rings) - near):
                 return None
         return (after.astimezone(ZoneInfo(taken["origin_timezone"])), (after - (meant - rings)).astimezone(rings.tzinfo)) if after else None
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
@@ -343,12 +344,29 @@ def once_more(ledger, reminder):
         return None
 
 
+def as_it_rang(reminder):
+    """A reminder that was put off, or is set for a later departure, the way it was after its last ring. None if it hasn't rung or that isn't known."""
+    fields = reminder["fields"]
+    rang_for = fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []
+    last = fields.get("snoozed") or next(iter(rang_for[-1:]), None)
+    if reminder["status"] != "pending" and not fields.get("snoozed") or not all(isinstance(_instant(at), dt.datetime) for at in (last, fields.get("rang_due"))):
+        return None
+    return {**reminder, "status": "dismissed", "fields": {**fields, "for_departure": [last], "due_at": fields["rang_due"], "rang_for": [*(at for at in rang_for if at != last), last]}}
+
+
+def closed_early(reminder):
+    """Whether a reminder is closed before it rings."""
+    due = _instant(reminder["fields"].get("due_at"))
+    return isinstance(due, dt.datetime) and _now() < due - dt.timedelta(minutes=1)
+
+
 def snoozed(ledger, reminder, due_at):
-    """What it has rung for, if a reminder is put off a little while a later departure is open: it is still for the one it has just rung for. Else None."""
+    """What it has rung for, if a reminder is put off while a later departure is open: it is still for the one it has just rung for. Else None."""
     if not (later := later_departure(ledger, reminder)):
         return None
     meant, rang, due = _instant(reminder["fields"]["for_departure"][0]), _instant(reminder["fields"]["due_at"]), _instant(due_at)
-    if not isinstance(due, dt.datetime) or not rang < due < min(meant, rang + (later[1] - rang) / 2):
+    # Any time clearly before the later alarm counts as a repeat. If it was meant to replace that alarm, the later departure is only named once more; the other way round, it would be lost.
+    if not isinstance(due, dt.datetime) or not rang < due < min(meant, later[1] - dt.timedelta(minutes=10)):
         return None
     return [at for at in reminder["fields"]["rang_for"] if _instant(at) != meant]
 

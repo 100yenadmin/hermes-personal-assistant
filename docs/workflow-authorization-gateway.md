@@ -65,7 +65,7 @@ When ledger construction fails, the record decides:
 - **The host's other tools pass**, as they do with a ledger. After a failure they don't try the ledger again for five minutes, because a locked one costs ten seconds per try. A blocked call always tries again.
 - **If the record can't be read either**, or a ledger file exists without one, every call but the diagnostics is blocked. That is the case until the ledger has opened once with a version that keeps the record. With neither a ledger nor a record, PA never governed anything there, so other tools pass.
 
-A version from before the record prepares actions without noting them. After using one, or while one still runs on the same profile, let the ledger open once with this version; until then an action prepared there isn't protected if the ledger fails.
+A version from before the record prepares actions without noting them. After using one, or while one still runs on the same profile, let the ledger open once with this version; until then an action prepared there isn't protected if the ledger fails, or is only locked for more than ten seconds, at that first opening. When you go back to such a version, move the folder `<ledger file>.scopes` away: then every call but the diagnostics is blocked until the ledger has opened once with this version again.
 
 A block returns `DENY_STATE_UNAVAILABLE`, a sanitized `diagnostic_code` (`STATE_UNAVAILABLE_MISSING`, `_PERMISSION_DENIED`, `_LOCKED`, `_MALFORMED`, or `_UNKNOWN`), and a short recovery hint. Paths and raw exception text are never returned. Normal enforcement resumes once storage is readable. Degraded mode performs no repair, migration, or restoration of the ledger.
 
