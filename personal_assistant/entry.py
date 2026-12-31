@@ -399,7 +399,7 @@ def dispatch(profile_root, args, *, runtime_scope=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, TOO_LATE, as_it_rang, closed_early, for_departure, moves_reminder, nothing_set, once_more, outdated, reminder_wake, rung, same_instant, snoozed, with_wake
+        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, TOO_LATE, as_it_rang, closed_early, for_departure, keeps_alarm, moves_reminder, nothing_set, once_more, outdated, reminder_wake, rung, same_instant, snoozed, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted, put_off_done = "", False
         if booked or fields.get("reminder_kind") == "booking":
@@ -409,6 +409,9 @@ def dispatch(profile_root, args, *, runtime_scope=None):
                 fields.pop("due_at", None)  # Closed twice: PA may have put back the time of the first ring, so this one isn't a new time.
             if isinstance(fields.get("due_at"), str) and same_instant(fields["due_at"], existing["fields"].get("due_at")):
                 fields = {**fields, "due_at": existing["fields"]["due_at"]}  # "Z" and "+00:00" are one time, not a new one.
+            if data.get("status", "pending") == "pending" and moves_reminder(existing, fields) and (kept := keeps_alarm(ledger, existing, fields["due_at"])):
+                row = _call_with_supported_data(ledger.put, "action", identity, {**{key: value for key, value in fields.items() if key != "due_at"}, **kept[0]}, data=data)
+                return {**row, "next_step": kept[1]}
             if isinstance(fields.get("due_at"), str) and not (data.get("status") in {"dismissed", "completed", "cancelled"} and fields["due_at"] == existing["fields"].get("due_at")):
                 doubted = outdated(ledger, existing) if fields["due_at"] == existing["fields"].get("due_at") and existing["status"] == "pending" else ""
                 if doubted.startswith(TOO_LATE):

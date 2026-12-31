@@ -395,6 +395,27 @@ def for_departure(ledger, reminder):
         return None
 
 
+def keeps_alarm(ledger, reminder, due_at):
+    """For a new time that has already passed: (what to note, what to say) if the alarm that is set is still right for a later departure. Else None.
+
+    The owner hears of the earlier departure now instead of from an alarm, so it counts as rung for."""
+    fields, due, rings = reminder["fields"], _instant(due_at), _instant(reminder["fields"].get("due_at"))
+    if reminder["status"] != "pending" or not all(isinstance(at, dt.datetime) for at in (due, rings)) or not due <= _now() < rings:
+        return None
+    if not (missed := for_departure(ledger, reminder)):
+        return None
+    rang_for = [*(at for at in (fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []) if at != missed[0]), missed[0]]
+    told = {**reminder, "status": "dismissed", "fields": {**fields, "for_departure": missed, "due_at": due_at, "rang_for": rang_for}}
+    later = later_departure(ledger, told)
+    if not later or not rings < later[0]:
+        return None
+    # A repeat goes on belonging to the ring it repeats.
+    notes = {"rang_for": rang_for, "for_departure": for_departure(ledger, told), **({} if fields.get("snoozed") else {"rang_due": due_at})}
+    show = lambda at: at.astimezone(later[0].tzinfo).isoformat()
+    return notes, (f"{due_at} has already passed, so nothing can ring for the departure at {show(_instant(missed[0]))}: tell the owner now, with every departure time that is open. "
+                   f"The reminder's time wasn't changed: its alarm at {fields['due_at']} stays, because the flight may still leave at {show(later[0])}.")
+
+
 def outdated(ledger, reminder):
     """Why a booking reminder may be wrong: its booking is off, or its flight moved after the reminder was last saved. Empty if neither is known."""
     from .trip_facts import facts, reports
@@ -562,17 +583,36 @@ def back_on(ledger, trip_id, before, bookings=()):
     return silenced(ledger, bookings)
 
 
+def _fits_now(ledger, reminder):
+    """(The departure that counts for a reminder that is off, when it would ring for it with the same time to spare). None if that isn't known."""
+    reminder = as_it_rang(reminder) or reminder
+    fields = reminder["fields"]
+    try:
+        identity = str(fields.get("booking_action_id") or "")
+        found = _booked_flight(ledger, identity, str(fields.get("trip_ref") or "")) if identity and not _other(ledger, identity) else None
+        leaves = _counts(found, reminder)[0] if found and found[1] and found[1].get("status") not in {"departed", "landed"} else None
+        rings = _instant(fields["due_at"])
+        return (leaves, (leaves - (_instant(fields["for_departure"][0]) - rings)).astimezone(rings.tzinfo)) if leaves else None
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
 def silenced(ledger, bookings):
-    """The reminders of these bookings that are off although their time is still to come."""
+    """The reminders of these bookings that are off although their time, or their flight, is still to come."""
     rows = [row for row in (ledger.list("action") if bookings else []) if row["status"] == "cancelled" and row["fields"].get("reminder_kind") == "booking"
             and row["fields"].get("booking_action_id") in bookings]
     ahead = lambda due: isinstance(due, dt.datetime) and due > dt.datetime.now(dt.timezone.utc)
-    return [{"action_id": row["action_id"], "title": row["fields"].get("title"), "due_at": row["fields"]["due_at"],
-             "went_off_with_booking": bool(row["fields"].get("auto_off"))} for row in rows if ahead(_instant(row["fields"].get("due_at")))]
+    named = []
+    for row in rows:
+        fits = _fits_now(ledger, row)
+        if ahead(_instant(row["fields"].get("due_at"))) or fits and fits[0] > _now():
+            named.append({"action_id": row["action_id"], "title": row["fields"].get("title"), "due_at": row["fields"]["due_at"], **({"fits_now": fits[1].isoformat()} if fits else {}),
+                          "went_off_with_booking": bool(row["fields"].get("auto_off"))})
+    return named
 
 
 STILL_OFF = ("still_off names this booking's reminders that are off. Set those with went_off_with_booking true again now and tell the owner; the others may be off because "
-             "the owner wanted it, so name them and ask. To set one, check that its time still fits, save status pending and due_at with action_upsert, and pass the wakes it returns to pulse.")
+             "the owner wanted it, so name them and ask. fits_now is the time for the flight as it is now, with the same time to spare; if that has passed, tell the owner now. To set one, check that its time still fits, save status pending and due_at with action_upsert, and pass the wakes it returns to pulse.")
 
 
 def moves_reminder(existing, fields):
