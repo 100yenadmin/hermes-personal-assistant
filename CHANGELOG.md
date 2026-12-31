@@ -4,28 +4,33 @@
 
 ## 0.42.0-rc.1 — 2027-01-01
 
-An alarm for a flight no longer gets lost when the owner puts another one off, or when a mail comes in late. This is the version that is meant to become stable. If you come from a version before 0.41, read the notes of the versions in between, too: you get them all.
+PA no longer loses the alarm for a flight in the cases we know of when the owner puts another one off, or when a mail comes in late; what is left is under "Known limits". This version is meant to become stable. If you come from a version before 0.41, read the notes of the versions in between, too: you get them all.
 
 **What an owner may notice**
 
-- **"Again in 15 minutes" (#496).** A flight is saved for 12:00 and a mail says 10:00. The early alarm rings, and the later one is set, too. If the owner put the early one off and the assistant moved the same reminder for that, PA took it for the later alarm: after the repeat nothing rang any more, and nobody was told. Now a repeat stays a repeat, also after several of them, "again in an hour" or "forget it", and PA names the later departure again.
-- **A mail that comes too late (#498).** The alarm is set for 09:00, and at 08:20 a mail says that the flight leaves at 10:00. The right time for that would have been 07:00. If the assistant saved that time, the 09:00 alarm went silent, although the flight may still leave at 12:00. Now a time that has passed never replaces an alarm that may still be right. The assistant is told to tell the owner now, and the old alarm stays. In test chats, the later alarm rang in 6 of 6; without this change, in 3 of 4.
-- **A cancelled flight that is on again (#498)** names its reminder also if the old alarm time has passed, with the time that fits the flight now.
+- **"Again in 15 minutes" (#496, #500).** A flight is saved for 12:00 and a mail says 10:00. The early alarm rings, and the later one is set, too. If the owner put the early one off and the assistant moved the same reminder for that, PA took it for the later alarm: after the repeat nothing rang any more, and nobody was told. Now a repeat stays a repeat, also after several of them, after "again in an hour" or "forget it", and if it falls after the first departure. PA then says again that the later departure has no alarm, and has the assistant set it.
+- **A mail that comes too late (#498).** The alarm is set for 09:00, and at 08:20 a mail says that the flight leaves at 10:00. The right time for that would have been 07:00. If the assistant saved that time, the 09:00 alarm went silent, although the flight may still leave at 12:00. Now a time that has passed doesn't replace an alarm that may still be right. PA has the assistant tell the owner now, and the old alarm stays.
+- **A cancelled flight that is on again (#498).** PA now mentions its reminder even if the old alarm time has passed, and says which time fits now.
 - **Two reminders for one flight (#496).** "Get up", once it had rung, made PA think that "Leave for the airport" wasn't missing. It no longer does.
 - **PA names the departure and the time (#498)** when it asks for a new alarm, instead of "the earliest departure", which could be one that is already done.
 
-**How it was tested.** 600 random stories about moved flights, put-off alarms and late mails, the same ones on both versions, with a scripted assistant that does what PA's texts say. On 0.41 a departure was left without an alarm and without a word about it in 193 stories, on this version in none. The stories are tough on purpose, so this says nothing about how often it happens in everyday use. In 1,000 other stories by a second tester it still happened in 7, mostly after an alarm was put off to or past the departure. In nine test chats about "again in 15 minutes" the assistant (Claude Opus 5.6) set the repeat as an alarm of its own, and every alarm rang, on the state before this change as well.
+**How it was tested**
 
-GATEWAY
+- **Stories.** 600 random stories about moved flights, put-off alarms and late mails, the same ones on both versions, with a scripted assistant that does what PA's texts say. On 0.41 a departure was left without an alarm and without a word about it in 193 stories, on this version in none. They are tough on purpose, so this says nothing about how often it happens in everyday use. In 1,000 other stories by a second tester it still happened in 2.
+- **Chats with a real assistant** (Claude Opus 5.6, a stand-in for HeartBeat). CHATS
+
+**In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8, the guided setup up to the first trip offer, all five flight and weather alert tests, a booking reminder whose alarm had been forgotten, and the desk hooks in watching mode all worked with made-up data. None of them puts an alarm off; that ran in the stories and chats.
 
 **Known limits**
 
-- If you move the later alarm to an earlier time on purpose, PA names the later departure once more, and it can ring a second time at the original time.
-- After two repeats PA can count the time to spare from the repeat and then name an alarm time that leaves too little of it. It does say to tell the owner now if they have to leave. This and other small cases are in #497.
+- **An alarm can still be lost without a word** if you put one off for many hours while two departures are open: 10:00 or 22:00, and you say "again at 14:00". PA takes that for the later alarm. Set your own alarm then.
+- For a reminder whose time was last saved before 0.41, PA says neither that a later departure has no alarm, nor that a cancelled flight that is on again needs one. Set your own alarm for those.
+- If you move the later alarm to an earlier time on purpose, PA can name the later departure once more, and it can ring a second time at the original time.
 - **HeartBeat can still skip an alarm** that the assistant sets while another one rings, after two messages without an answer (#490). If it matters, answer PA or set your own alarm.
 - **HeartBeat's quiet hours, 22:00 to 08:00 unless changed, can hold an early alarm back.** For an early flight, set your own alarm too.
-- **Going back to 0.40 or older:** move the folder `travel.sqlite.scopes` beside PA's database away. Otherwise an action prepared on the older version can go out without the owner's yes, if the database is broken or only locked when you update again. Restart the gateway right after going back. On 0.41 the two gaps above are back.
-- The other limits of 0.41 still hold. Not tried: a weaker model on the new texts, the real HeartBeat with an alarm that is set while another one rings, a real airline mail, and a real Telegram chat on this version.
+- **Going back to 0.41** brings the lost alarms back: after "again in 15 minutes" or a late mail, set your own.
+- **Going back to 0.40 or older:** also move the folder `travel.sqlite.scopes` beside PA's database away. Otherwise an action prepared on the older version can go out without the owner's yes, if the database is broken or only locked when you update again. After that update most tools stay blocked until PA's database has opened once; that is intended. Restart the gateway right after going back.
+- The other limits of 0.41 still hold. Not tried: a weaker model on the new texts, the real HeartBeat with an alarm that is set while another one rings, a real airline mail, and a real Telegram chat on this version. Smaller cases are in #497 and #472.
 
 **For catalogs and settings (#499).** The manifest now names the setting `desk_hooks`. Nothing about it has changed.
 
