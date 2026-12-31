@@ -92,7 +92,7 @@ def _twice(segments, raw, apart, events):
 
     def one_flight(one, other):
         own = booked[one['segment_id']], booked[other['segment_id']]
-        return not {one['segment_id'], other['segment_id']} <= apart and not (all(own) and own[0].isdisjoint(own[1])) and maybe_one(one, other, ahead)
+        return not {one['segment_id'], other['segment_id']} <= apart and not (all(own) and own[0].isdisjoint(own[1])) and maybe_one(one, other, segments)
 
     for n, one in enumerate(ahead):  # Each with the next one of its kind, so that three of them don't raise three questions.
         other = next((row for row in ahead[n + 1:] if all(one[k] == row[k] for k in ('carrier', 'number', 'origin', 'destination'))), None)

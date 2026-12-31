@@ -1,6 +1,8 @@
 """A flight that was moved to another day is delayed by hours, or cancelled and on again: its alarm rings, or PA says that none is set (#501)."""
 import pytest
 
+from personal_assistant import booking_follow_through as bft, trips
+from personal_assistant.context import _flights
 from personal_assistant.entry import dispatch
 from personal_assistant.state import Ledger
 from test_trip_alarm_for_the_kept_time import _ringing, clock, finish, status  # noqa: F401  (fixtures)
@@ -103,3 +105,50 @@ def test_e_told_now_for_one_departure_and_an_alarm_for_the_next(root, clock, aga
     if right != "09:30":
         clock(at(0, "09:00"))
         assert "next_step" not in finish(root) and problems(root) == []
+
+
+def test_the_alarm_that_went_off_gives_the_time_to_spare(root, clock):  # noqa: F811  # Review 1
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "06:00")), clock(at(0, "06:00")), finish(root)
+    move(root, at(0, "10:30")), clock(at(0, "07:30")), record(root, "user", leg(0, status="cancelled")), finish(root, "cancelled")
+    clock(at(0, "08:30"))
+    [off] = record(root, "user", leg(0))["still_off"]
+    assert off["fits_now"] == at(0, "10:30")
+    assert all(at(0, "10:30") in text and "tell the owner now" not in text for text in problems(root))
+    assert move(root, at(0, "10:30"))["wakes"] and problems(root) == []
+
+
+def test_an_alarm_for_the_new_day_isnt_a_repeat(root, clock):  # noqa: F811  # Review 2
+    clock(at(-3)), record(root, "inbox", leg(-1)), move(root, at(-1, "09:00")), clock(at(-1, "09:00")), finish(root)
+    clock(at(-1, "09:05")), record(root, "user", leg(-1, status="cancelled"), leg(0))
+    move(root, at(0, "06:00"))
+    assert "snoozed" not in reminder(root) and problems(root) == []
+    clock(at(0, "06:00"))
+    assert "next_step" not in finish(root) and problems(root) == []
+
+
+def test_a_decided_flight_gets_the_alarm_the_owner_wants(root, clock):  # noqa: F811  # Review 2
+    clock(at(-1, "20:00")), record(root, "user", leg(0, "18:00")), move(root, at(0, "15:00")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00"))
+    clock(at(0, "07:00")), finish(root), clock(at(0, "07:05")), record(root, "user", leg(0, "18:00")), move(root, at(0, "12:30"))
+    clock(at(0, "12:30"))
+    assert "next_step" not in finish(root) and problems(root) == []
+
+
+def test_a_reminder_that_a_readback_left_out_stays_out(root, clock):  # noqa: F811  # Review 3
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root), move(root, at(0, "09:00"))
+    ledger = Ledger(root)
+    bft.complete(ledger, "fly", ledger.get("action", "fly")["fields"]["booked_item"], [], "porto")
+    assert problems(root) == [] and not status(root).get("booking_reminders")
+
+
+def test_c_is_named_in_the_status_and_in_a_new_chat(root, clock):  # noqa: F811  # Review 5
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "11:50")), move(root, at(0, "08:50")), clock(at(0, "08:50")), finish(root), move(root, at(0, "09:11"))
+    clock(at(0, "08:55")), record(root, "user", leg(0, status="cancelled")), finish(root, "cancelled")
+    clock(at(0, "10:05")), record(root, "user", leg(0)), record(root, "inbox", leg(0, "13:30"))
+    [row] = status(root)["booking_reminders"]
+    assert at(0, "13:30") in row["problem"] and "NO ALARM SET" in trips.session_note(Ledger(root))
+
+
+def test_a_flight_back_that_has_left_still_counts(root, clock):  # noqa: F811  # Review 4
+    clock(at(0, "09:30")), record(root, "inbox", leg(0, "20:00")), record(root, "user", leg(0, "15:00", number="713", route=("OPO", "LIS")), leg(3))
+    clock(at(0, "16:00"))
+    assert "is saved twice" not in _flights(Ledger(root), "porto").get("flights_note", "")

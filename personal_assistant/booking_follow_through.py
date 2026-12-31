@@ -303,10 +303,22 @@ def rung(reminder, status):
     return [*(at for at in (fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []) if at != meant[0]), meant[0]]  # In the order in which it rang.
 
 
+def _went_off(reminder):
+    """A reminder that only went off with its booking, seen as after its last ring, with the time to spare of the alarm that went off. Any other as it is."""
+    fields = reminder["fields"] if isinstance(reminder["fields"], dict) else {}
+    if reminder["status"] != "cancelled" or not fields.get("auto_off") or not (rang := as_it_rang(reminder)):
+        return reminder
+    meant, due, last = (_instant(at) for at in (next(iter(fields.get("for_departure") or []), None), fields.get("due_at"), rang["fields"]["for_departure"][0]))
+    if not fields.get("snoozed") and isinstance(meant, dt.datetime) and isinstance(due, dt.datetime) and due < meant:
+        rang["fields"]["due_at"] = (last - (meant - due)).isoformat()
+    return rang
+
+
 def later_departure(ledger, reminder, alone=False):
     """For a booking reminder that has rung: the next departure that is still possible, and when it would have to ring for that. Else None.
 
     `alone`: also if another reminder of the booking could stand in for it."""
+    reminder = _went_off(reminder)
     fields = reminder["fields"]
     try:
         if fields.get("reminder_kind") != "booking" or reminder["status"] != "dismissed":
@@ -370,6 +382,16 @@ def closed_early(reminder):
     return isinstance(due, dt.datetime) and _now() < due - dt.timedelta(minutes=1)
 
 
+def _still_possible(ledger, reminder, leaves):
+    """Whether the flight may still leave at this time, by what is saved and reported."""
+    fields = reminder["fields"]
+    try:
+        found = _booked_flight(ledger, str(fields["booking_action_id"]), str(fields.get("trip_ref") or ""))
+        return leaves in _possible(found, reminder, _open_days(found, reminder))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return True  # Not known: then it stays a repeat, and the later departure is named again.
+
+
 def snoozed(ledger, reminder, due_at):
     """What it has rung for, if a reminder is put off while a later departure is open: it is still for the one it has just rung for. Else None."""
     if not (later := later_departure(ledger, reminder)):
@@ -380,6 +402,8 @@ def snoozed(ledger, reminder, due_at):
         return None
     if due >= meant and due - _now() > later[1] - due and later[1] - due <= dt.timedelta(hours=2):
         return None  # After the first departure, close to the later alarm and closer to it than to now: it is meant for the later flight.
+    if due >= meant + dt.timedelta(hours=12) or due >= meant and due - _now() > dt.timedelta(hours=1) and not _still_possible(ledger, reminder, meant):
+        return None  # For the next day, or for the flight the owner has decided on, and not soon: that is no repeat.
     if due >= meant:  # The first departure will have passed by then, so the repeat can't be checked against it: it stays rung for.
         return list(reminder["fields"]["rang_for"])
     return [at for at in reminder["fields"]["rang_for"] if _instant(at) != meant]
@@ -387,8 +411,6 @@ def snoozed(ledger, reminder, due_at):
 
 def nothing_set(ledger, reminder):
     """What to say and do if a reminder has rung for an early departure and a later one is still possible."""
-    if reminder["status"] == "cancelled" and reminder["fields"].get("auto_off"):  # It only went off with its booking, which may be on again.
-        reminder = as_it_rang(reminder) or reminder
     if not (later := later_departure(ledger, reminder)):
         return ""
     leaves, rings = later
@@ -590,7 +612,7 @@ def reminders_ahead(ledger, trip_id, at):
     booked = {str(event.get("booking_action_id")) for event in ((ledger.get("trip", trip_id) or {}).get("fields", {}).get("events") or []) if isinstance(event, dict)} - {"None"}
     for row in ledger.list("action"):
         fields = row["fields"]
-        if row["status"] not in {"pending", *_HANDLED} or not isinstance(fields, dict) or fields.get("reminder_kind") != "booking" or fields.get("trip_ref") != trip_id and str(fields.get("booking_action_id")) not in booked:
+        if not isinstance(fields, dict) or row["status"] not in {"pending", *_HANDLED} and not (row["status"] == "cancelled" and fields.get("auto_off")) or fields.get("reminder_kind") != "booking" or fields.get("trip_ref") != trip_id and str(fields.get("booking_action_id")) not in booked:
             continue
         try:
             due = dt.datetime.fromisoformat(fields["due_at"].replace("Z", "+00:00"))
@@ -637,7 +659,7 @@ def back_on(ledger, trip_id, before, bookings=()):
 
 def _fits_now(ledger, reminder):
     """(The departure that counts for a reminder that is off, when it would ring for it with the same time to spare). None if that isn't known."""
-    reminder = as_it_rang(reminder) or reminder
+    reminder = reminder["fields"].get("snoozed") and as_it_rang(reminder) or reminder  # A repeat has no time to spare of its own.
     fields = reminder["fields"]
     try:
         identity = str(fields.get("booking_action_id") or "")
@@ -772,7 +794,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
     slots, known, saved = _slots(ledger, identity, reminders) if item is not None else ([], {}, {})
     for n, old in saved.items():
         if n not in known and old["status"] not in _HANDLED | {"cancelled"}:
-            ledger.put("action", f"{identity}:reminder:{n}", {"auto_off": True}, status="cancelled")
+            ledger.put("action", f"{identity}:reminder:{n}", {"auto_off": True}, status="cancelled", remove=["rang_for", "rang_due", "snoozed"])  # Left out on purpose: it isn't missed.
             dropped.append({"action_id": f"{identity}:reminder:{n}", "title": old["fields"].get("title"), "due_at": old["fields"].get("due_at")})
     for n, reminder in zip(slots, reminders):
         reminder_id, old = f"{identity}:reminder:{n}", known.get(n)
