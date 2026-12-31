@@ -412,10 +412,9 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             if data.get("status", "pending") == "pending" and moves_reminder(existing, fields) and (kept := keeps_alarm(ledger, existing, fields["due_at"])):
                 row = _call_with_supported_data(ledger.put, "action", identity, {**{key: value for key, value in fields.items() if key != "due_at"}, **kept[0]}, data=data)
                 # What is still open about the alarm that stays, or else its wake: PA can't know whether it was ever set.
-                if problem := outdated(ledger, row):
-                    needs = for_departure(ledger, row)  # "The earliest departure" may be the one that has just been told.
-                    problem += f" The departure that still needs a time is the one at {needs[0]}." if needs and needs != row["fields"].get("for_departure") else ""
-                more = {"next_step": problem} if problem else with_wake(row, reminder_wake(identity, row["fields"]["due_at"]), back=True)
+                if not kept[2]:
+                    return {**row, "next_step": kept[1]}
+                more = {"next_step": problem} if (problem := outdated(ledger, row)) else with_wake(row, reminder_wake(identity, row["fields"]["due_at"]), back=True)
                 return {**row, **more, "next_step": f"{kept[1]} {more['next_step']}"}
             if isinstance(fields.get("due_at"), str) and not (data.get("status") in {"dismissed", "completed", "cancelled"} and fields["due_at"] == existing["fields"].get("due_at")):
                 doubted = outdated(ledger, existing) if fields["due_at"] == existing["fields"].get("due_at") and existing["status"] == "pending" else ""

@@ -398,7 +398,7 @@ def for_departure(ledger, reminder):
 
 
 def keeps_alarm(ledger, reminder, due_at):
-    """For a new time that has already passed: (what to note, what to say) if the alarm that is set may still be right. Else None.
+    """For a new time that has already passed: (what to note, what to say, whether to add what is open about the alarm) if the alarm that is set may still be right. Else None.
 
     If the new time was for an earlier departure, the owner hears of that now instead of from an alarm, so it counts as rung for."""
     fields, due, rings = reminder["fields"], _instant(due_at), _instant(reminder["fields"].get("due_at"))
@@ -409,8 +409,11 @@ def keeps_alarm(ledger, reminder, due_at):
     was = _instant(next(iter(fields.get("for_departure") or []), None)) if isinstance(fields.get("for_departure"), list) else None
     if isinstance(was, dt.datetime) and _instant(missed[0]) - (was - rings) > _now():
         # With the same time to spare an alarm can still ring for the next departure: a wrong date, more time wanted, or the same passed time once more.
-        return {}, (f"{due_at} has already passed, so nothing was changed: the alarm at {fields['due_at']} stays. If another time was meant, save that. "
-                    "If the owner has to leave now, tell them now.")
+        text = f"{due_at} has already passed, so nothing was changed: the alarm at {fields['due_at']} stays. If the owner has to leave now, tell them now. "
+        if abs(_instant(missed[0]) - was) <= dt.timedelta(minutes=15):
+            return {}, text + "If another time was meant, save that.", True
+        return {}, text + (f"But that alarm is for another departure. For the one at {missed[0]} it would have to ring at {(_instant(missed[0]) - (was - rings)).astimezone(rings.tzinfo).isoformat()}, "
+                           "with the same time to spare: save that as due_at, or another time that is still ahead."), False
     rang_for = [*(at for at in (fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []) if at != missed[0]), missed[0]]
     told = {**reminder, "status": "dismissed", "fields": {**fields, "for_departure": missed, "due_at": due_at, "rang_for": rang_for}}
     later = later_departure(ledger, told, alone=True)
@@ -420,7 +423,7 @@ def keeps_alarm(ledger, reminder, due_at):
     notes = {"rang_for": rang_for, "for_departure": fields["for_departure"] if isinstance(was, dt.datetime) else for_departure(ledger, told), **({} if fields.get("snoozed") else {"rang_due": due_at})}
     show = lambda at: at.astimezone(later[0].tzinfo).isoformat()
     return notes, (f"{due_at} has already passed, so nothing can ring for the departure at {show(_instant(missed[0]))}: tell the owner now, with every departure time that is open. "
-                   f"The reminder's time wasn't changed: its alarm at {fields['due_at']} stays, because the flight may still leave at {show(later[0])}.")
+                   f"The reminder's time wasn't changed: its alarm at {fields['due_at']} stays, because the flight may still leave at {show(later[0])}."), True
 
 
 def outdated(ledger, reminder):
@@ -433,7 +436,7 @@ def outdated(ledger, reminder):
     booking = ledger.get("action", identity) or {}
     other = _other(ledger, identity)
     off = booking.get("status") == "cancelled" or bool(booking.get("fields", {}).get("replaced_by"))
-    moved, unsettled, twin, time, near = "", "", "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
+    needs, moved, unsettled, twin, time, near = "the earliest departure", "", "", "", lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00")), dt.timedelta(minutes=15)
     for trip in filter(None, [ledger.get("trip", trip_id)] if trip_id else ledger.list("trip")):
         events = [event for event in trip["fields"].get("events") or [] if isinstance(event, dict) and event.get("booking_action_id") == identity]
         off |= any(map(_cancelled, events))
@@ -500,7 +503,8 @@ def outdated(ledger, reminder):
         if fits is False:
             show = lambda flight: _instant(flight["scheduled_departure"]).astimezone(ZoneInfo(flight["origin_timezone"])).isoformat()
             if still_open:
-                unsettled = still_open
+                # Not always the earliest: it may have rung for that one already.
+                unsettled, needs = still_open, f"the departure at {counts.astimezone(ZoneInfo(taken['origin_timezone'])).isoformat()}"
             elif own is not taken and abs(_instant(own["scheduled_departure"]) - was) <= near:
                 twin = f"{show(own)} is saved as cancelled, but {taken['carrier']} {taken['number']} at {show(taken)} is saved as on"
             else:
@@ -510,7 +514,7 @@ def outdated(ledger, reminder):
                 "work out the reminder's time for it and save it as due_at with status pending, with action_upsert, and pass the wakes it returns to pulse. If neither, set the reminder to cancelled. "
                 "If it is ringing now, tell the owner exactly this.")
     if unsettled:
-        return (unsettled + " This reminder is older than that report, so it may ring too late: work out its time for the earliest departure, save it as due_at with status pending, with action_upsert, "
+        return (unsettled + f" This reminder is older than that report, so it may ring too late: work out its time for {needs}, save it as due_at with status pending, with action_upsert, "
                 "pass the wakes to pulse that it returns, and tell the owner. If it is ringing now, tell the owner all departure times with it.")
     if moved:
         return (f"This flight now leaves at {moved}, and the reminder is older than that news, so its time may be wrong: set no alarm for it yet. Work out the right "

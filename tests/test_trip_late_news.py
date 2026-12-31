@@ -153,7 +153,7 @@ def test_the_answer_names_the_departure_that_still_needs_a_time(root, clock):  #
     clock(at(0, "08:00")), record(root, "user", leg(0, "16:00"))
     clock(at(0, "08:20")), record(root, "inbox", leg(0, "10:00"))
     told = move(root, at(0, "07:00"))
-    assert f"The departure that still needs a time is the one at {at(0, '16:00')}" in told["next_step"]
+    assert f"work out its time for the departure at {at(0, '16:00')}" in told["next_step"] and "earliest departure, save" not in told["next_step"]
     move(root, at(0, "07:00")), record(root, "user", leg(0, "16:00"))
     assert reminder(root)["due_at"] == at(0, "09:00") and at(0, "16:00") in problems(root)[0]
     assert move(root, at(0, "13:00"))["wakes"] and problems(root) == []
@@ -163,3 +163,21 @@ def test_a_wrong_date_leaves_the_alarm_alone(root, clock):  # noqa: F811
     clock(at(-1, "20:00"))
     told = move(root, at(-1, "09:00"))
     assert "nothing was changed" in told["next_step"] and reminder(root)["due_at"] == at(0, "09:00") and problems(root) == []
+
+
+def test_less_time_to_spare_than_usual_gets_a_time_that_works(root, clock):  # noqa: F811  # Review 8
+    clock(at(-1, "18:00")), move(root, at(0, "11:00"))
+    clock(at(0, "08:20")), record(root, "inbox", leg(0, "10:00"))
+    told = move(root, at(0, "07:00"))
+    assert reminder(root)["due_at"] == at(0, "11:00") and "tell them now" in told["next_step"]
+    assert f"For the one at {at(0, '10:00')} it would have to ring at {at(0, '09:00')}" in told["next_step"] and "wakes" not in told
+    assert move(root, at(0, "09:00"))["wakes"] and problems(root) == []
+
+
+def test_what_pa_asks_for_never_goes_round_in_a_circle(root, clock):  # noqa: F811  # Stories 40 and 139
+    clock(at(-3)), record(root, "inbox", leg(-1, "13:00"))
+    move(root, at(-1, "10:00")), clock(at(-1, "10:00")), finish(root), move(root, at(0, "09:00"))
+    clock(at(-1, "10:16")), record(root, "inbox", leg(0, "10:30"))
+    [doubt] = problems(root)
+    assert f"work out its time for the departure at {at(0, '10:30')}" in doubt  # The day before is the earliest, but it has rung for that.
+    assert move(root, at(0, "07:30"))["wakes"] and problems(root) == []
