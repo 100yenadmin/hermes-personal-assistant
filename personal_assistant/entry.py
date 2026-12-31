@@ -456,7 +456,9 @@ def dispatch(profile_root, args, *, runtime_scope=None):
             if data.get("status") == "cancelled" and fields.get("auto_off") is not False and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
                 fields = {**fields, "auto_off": True}  # It goes off with its booking, unless the caller says that the owner wants it off for good.
             elif before and "auto_off" not in fields:  # Whatever the owner says now counts.
-                data["remove"] = [*(data.get("remove") or []), "auto_off", "left_out"]
+                data["remove"] = [*(data.get("remove") or []), "auto_off"]
+            if existing["fields"].get("left_out") and (data.get("status") == "pending" or "auto_off" not in fields):
+                data["remove"] = [*(data.get("remove") or []), "left_out"]  # In use again, or said anew.
 
         def armable(row, wake, back=False):
             """A saved reminder with its wake, or with what has to be settled before it is armed."""

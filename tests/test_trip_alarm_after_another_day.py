@@ -190,3 +190,24 @@ def test_left_out_once_doesnt_silence_it_for_good(root, clock):  # noqa: F811  #
     dispatch(root, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "pending", "fields": {"due_at": at(0, "09:00")}}})
     clock(at(0, "07:30")), record(root, "user", leg(0, status="cancelled")), finish(root, "cancelled"), clock(at(0, "08:00")), record(root, "user", leg(0))
     assert at(0, "09:00") in problems(root)[0]
+
+
+@pytest.mark.parametrize("decided", [True, False])
+@pytest.mark.parametrize("time", ["07:00", "09:00", "20:00"])
+def test_again_on_the_day_before_isnt_the_alarm_itself(root, clock, decided, time):  # noqa: F811  # Review 9
+    clock(at(-1, "20:00")), record(root, "inbox", leg(3)), clock(at(0, "09:00")), finish(root)
+    clock(at(0, "09:05"))
+    if decided:
+        record(root, "user", leg(0, status="cancelled"), leg(3))
+    move(root, at(2, time)), clock(at(2, time))
+    assert at(3) in finish(root)["next_step"] and at(3, "09:00") in problems(root)[0]
+
+
+@pytest.mark.parametrize("auto_off", [None, True, False])
+def test_the_mark_for_left_out_goes_when_it_is_set_again(root, clock, auto_off):  # noqa: F811  # Review 10
+    ledger = Ledger(root)
+    bft.complete(ledger, "fly", ledger.get("action", "fly")["fields"]["booked_item"], [], "porto")
+    assert reminder(root)["left_out"] is True
+    fields = {"due_at": at(0, "09:00"), **({} if auto_off is None else {"auto_off": auto_off})}
+    dispatch(root, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "pending", "fields": fields}})
+    assert "left_out" not in reminder(root)
