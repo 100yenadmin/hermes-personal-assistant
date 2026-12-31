@@ -137,3 +137,29 @@ def test_another_reminder_doesnt_stand_in_for_an_alarm_that_is_set(root, clock, 
     clock(at(0, "08:35")), record(root, "inbox", leg(0, "10:00"))
     dispatch(root, {"operation": "action_upsert", "data": {"action_id": name, "action_type": "commitment", "status": "pending", "fields": {"due_at": at(0, typed)}}})
     assert Ledger(root).get("action", name)["fields"]["due_at"] == at(0, "09:00")
+
+
+@pytest.mark.parametrize("again", ["07:00", "06:30"])
+def test_the_same_passed_time_once_more_changes_nothing(late, clock, again):  # noqa: F811  # Review 6
+    move(late, at(0, "07:00"))
+    before, told = reminder(late), move(late, at(0, again))
+    assert reminder(late) == before and "nothing was changed" in told["next_step"] and at(0, "09:00") in told["next_step"]
+    record(late, "user", leg(0))
+    clock(at(0, "09:00"))
+    assert reminder(late)["due_at"] == at(0, "09:00") and "next_step" not in finish(late) and problems(late) == []
+
+
+def test_the_answer_names_the_departure_that_still_needs_a_time(root, clock):  # noqa: F811  # Review 6 and 7
+    clock(at(0, "08:00")), record(root, "user", leg(0, "16:00"))
+    clock(at(0, "08:20")), record(root, "inbox", leg(0, "10:00"))
+    told = move(root, at(0, "07:00"))
+    assert f"The departure that still needs a time is the one at {at(0, '16:00')}" in told["next_step"]
+    move(root, at(0, "07:00")), record(root, "user", leg(0, "16:00"))
+    assert reminder(root)["due_at"] == at(0, "09:00") and at(0, "16:00") in problems(root)[0]
+    assert move(root, at(0, "13:00"))["wakes"] and problems(root) == []
+
+
+def test_a_wrong_date_leaves_the_alarm_alone(root, clock):  # noqa: F811
+    clock(at(-1, "20:00"))
+    told = move(root, at(-1, "09:00"))
+    assert "nothing was changed" in told["next_step"] and reminder(root)["due_at"] == at(0, "09:00") and problems(root) == []

@@ -398,9 +398,9 @@ def for_departure(ledger, reminder):
 
 
 def keeps_alarm(ledger, reminder, due_at):
-    """For a new time that has already passed: (what to note, what to say) if the alarm that is set is still right for a later departure. Else None.
+    """For a new time that has already passed: (what to note, what to say) if the alarm that is set may still be right. Else None.
 
-    The owner hears of the earlier departure now instead of from an alarm, so it counts as rung for."""
+    If the new time was for an earlier departure, the owner hears of that now instead of from an alarm, so it counts as rung for."""
     fields, due, rings = reminder["fields"], _instant(due_at), _instant(reminder["fields"].get("due_at"))
     if reminder["status"] != "pending" or not all(isinstance(at, dt.datetime) for at in (due, rings)) or not due <= _now() < rings:
         return None
@@ -408,7 +408,9 @@ def keeps_alarm(ledger, reminder, due_at):
         return None
     was = _instant(next(iter(fields.get("for_departure") or []), None)) if isinstance(fields.get("for_departure"), list) else None
     if isinstance(was, dt.datetime) and _instant(missed[0]) - (was - rings) > _now():
-        return None  # With the same time to spare there still is time for an alarm: a wrong date, or more time wanted.
+        # With the same time to spare an alarm can still ring for the next departure: a wrong date, more time wanted, or the same passed time once more.
+        return {}, (f"{due_at} has already passed, so nothing was changed: the alarm at {fields['due_at']} stays. If another time was meant, save that. "
+                    "If the owner has to leave now, tell them now.")
     rang_for = [*(at for at in (fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []) if at != missed[0]), missed[0]]
     told = {**reminder, "status": "dismissed", "fields": {**fields, "for_departure": missed, "due_at": due_at, "rang_for": rang_for}}
     later = later_departure(ledger, told, alone=True)
