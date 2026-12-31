@@ -1,6 +1,7 @@
 """A flight that was moved to another day is delayed by hours, or cancelled and on again: its alarm rings, or PA says that none is set (#501)."""
 import pytest
 
+from personal_assistant.entry import dispatch
 from personal_assistant.state import Ledger
 from test_trip_alarm_for_the_kept_time import _ringing, clock, finish, status  # noqa: F401  (fixtures)
 from test_trip_saved_twice import at, leg, move, problems, record, reminder, root  # noqa: F401
@@ -52,6 +53,27 @@ def test_c_on_again_close_to_a_time_it_has_rung_for(root, clock, gap):  # noqa: 
     clock(at(0, "09:20")), record(root, "user", leg(0, gap))
     clock(at(0, "09:30")), record(root, "inbox", leg(0, "17:00"))
     assert [text for text in problems(root) if at(0, "17:00") in text and at(0, "14:00") in text]
+
+
+@pytest.mark.parametrize("before", ["later alarm", "repeat", "neither"])
+@pytest.mark.parametrize("wanted", [True, False])
+def test_c_the_reminder_went_off_with_the_flight(root, clock, before, wanted):  # noqa: F811  # Story 248
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "13:00")), record(root, "inbox", leg(0, "11:50")), move(root, at(0, "08:50"))
+    clock(at(0, "08:50")), finish(root)
+    if before != "neither":
+        move(root, at(0, "10:00") if before == "later alarm" else at(0, "09:11"))
+    clock(at(0, "08:55")), record(root, "user", leg(0, status="cancelled"))
+    if before != "neither":
+        finish(root, "cancelled")
+    if not wanted:
+        dispatch(root, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "cancelled", "fields": {"auto_off": False}}})
+    assert problems(root) == []
+    clock(at(0, "10:05")), record(root, "user", leg(0))
+    clock(at(0, "10:07")), record(root, "inbox", leg(0, "13:30"))
+    named = [text for text in problems(root) if at(0, "13:30") in text and at(0, "10:30") in text]
+    assert bool(named) is wanted  # Only what the owner wanted off stays off.
+    if wanted:
+        assert move(root, at(0, "10:30"))["wakes"] and problems(root) == []
 
 
 @pytest.mark.parametrize("now, again, leaves, rings", [("09:50", "12:30", "18:00", "15:00"), ("08:00", "11:00", "18:00", "15:00"), ("07:05", "14:00", "22:00", "19:00")])

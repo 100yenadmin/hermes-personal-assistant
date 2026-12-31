@@ -351,7 +351,8 @@ def as_it_rang(reminder):
     fields = reminder["fields"]
     rang_for = fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []
     last = fields.get("snoozed") or next(iter(rang_for[-1:]), None)
-    if reminder["status"] != "pending" and not fields.get("snoozed") or not all(isinstance(_instant(at), dt.datetime) for at in (last, fields.get("rang_due"))):
+    went_off = reminder["status"] == "cancelled" and bool(fields.get("auto_off"))
+    if reminder["status"] != "pending" and not fields.get("snoozed") and not went_off or not all(isinstance(_instant(at), dt.datetime) for at in (last, fields.get("rang_due"))):
         return None
     return {**reminder, "status": "dismissed", "fields": {**fields, "for_departure": [last], "due_at": fields["rang_due"], "rang_for": [*(at for at in rang_for if at != last), last]}}
 
@@ -386,6 +387,8 @@ def snoozed(ledger, reminder, due_at):
 
 def nothing_set(ledger, reminder):
     """What to say and do if a reminder has rung for an early departure and a later one is still possible."""
+    if reminder["status"] == "cancelled" and reminder["fields"].get("auto_off"):  # It only went off with its booking, which may be on again.
+        reminder = as_it_rang(reminder) or reminder
     if not (later := later_departure(ledger, reminder)):
         return ""
     leaves, rings = later
