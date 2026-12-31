@@ -368,8 +368,10 @@ def snoozed(ledger, reminder, due_at):
         return None
     meant, rang, due = _instant(reminder["fields"]["for_departure"][0]), _instant(reminder["fields"]["due_at"]), _instant(due_at)
     # Any time clearly before the later alarm counts as a repeat. If it was meant to replace that alarm, the later departure is only named once more; the other way round, it would be lost.
-    if not isinstance(due, dt.datetime) or not rang < due < min(meant, later[1] - dt.timedelta(minutes=10)):
+    if not isinstance(due, dt.datetime) or not rang < due < later[1] - dt.timedelta(minutes=10):
         return None
+    if due >= meant:  # The first departure will have passed by then, so the repeat can't be checked against it: it stays rung for.
+        return list(reminder["fields"]["rang_for"])
     return [at for at in reminder["fields"]["rang_for"] if _instant(at) != meant]
 
 
