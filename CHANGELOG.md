@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## 0.42.0-rc.1 — 2027-01-01
+
+An alarm for a flight no longer gets lost when the owner puts another one off, or when a mail comes in late. This is the version that is meant to become stable. If you come from a version before 0.41, read the notes of the versions in between, too: you get them all.
+
+**What an owner may notice**
+
+- **"Again in 15 minutes" (#496).** A flight is saved for 12:00 and a mail says 10:00. The early alarm rings, and the later one is set, too. If the owner put the early one off and the assistant moved the same reminder for that, PA took it for the later alarm: after the repeat nothing rang any more, and nobody was told. Now a repeat stays a repeat, also after several of them, "again in an hour" or "forget it", and PA names the later departure again.
+- **A mail that comes too late (#498).** The alarm is set for 09:00, and at 08:20 a mail says that the flight leaves at 10:00. The right time for that would have been 07:00. If the assistant saved that time, the 09:00 alarm went silent, although the flight may still leave at 12:00. Now a time that has passed never replaces an alarm that may still be right. The assistant is told to tell the owner now, and the old alarm stays. In test chats, the later alarm rang in 6 of 6; without this change, in 3 of 4.
+- **A cancelled flight that is on again (#498)** names its reminder also if the old alarm time has passed, with the time that fits the flight now.
+- **Two reminders for one flight (#496).** "Get up", once it had rung, made PA think that "Leave for the airport" wasn't missing. It no longer does.
+- **PA names the departure and the time (#498)** when it asks for a new alarm, instead of "the earliest departure", which could be one that is already done.
+
+**How it was tested.** 600 random stories about moved flights, put-off alarms and late mails, the same ones on both versions, with a scripted assistant that does what PA's texts say. On 0.41 a departure was left without an alarm and without a word about it in 193 stories, on this version in none. The stories are tough on purpose, so this says nothing about how often it happens in everyday use. In 1,000 other stories by a second tester it still happened in 7, mostly after an alarm was put off to or past the departure. In nine test chats about "again in 15 minutes" the assistant (Claude Opus 5.6) set the repeat as an alarm of its own, and every alarm rang, on the state before this change as well.
+
+GATEWAY
+
+**Known limits**
+
+- If you move the later alarm to an earlier time on purpose, PA names the later departure once more, and it can ring a second time at the original time.
+- After two repeats PA can count the time to spare from the repeat and then name an alarm time that leaves too little of it. It does say to tell the owner now if they have to leave. This and other small cases are in #497.
+- **HeartBeat can still skip an alarm** that the assistant sets while another one rings, after two messages without an answer (#490). If it matters, answer PA or set your own alarm.
+- **HeartBeat's quiet hours, 22:00 to 08:00 unless changed, can hold an early alarm back.** For an early flight, set your own alarm too.
+- **Going back to 0.40 or older:** move the folder `travel.sqlite.scopes` beside PA's database away. Otherwise an action prepared on the older version can go out without the owner's yes, if the database is broken or only locked when you update again. Restart the gateway right after going back. On 0.41 the two gaps above are back.
+- The other limits of 0.41 still hold. Not tried: a weaker model on the new texts, the real HeartBeat with an alarm that is set while another one rings, a real airline mail, and a real Telegram chat on this version.
+
+**For catalogs and settings (#499).** The manifest now names the setting `desk_hooks`. Nothing about it has changed.
+
+Python files change, so the gateway needs a restart.
+
+**No lab result in this release.** The scorecard in `releases/0.42.0-rc.1/` comes from automatic tests only, so every lab cell reads unproven.
+
 ## 0.41.0-rc.1 — 2026-12-31
 
 If an airline moves a flight to another day, PA asks which day the owner takes, and counts from the earlier one until then. A flight reminder now knows which departure it is for. If PA's own database can't be opened, most of the agent's other tools keep working. If you come from a version before 0.40, read the notes of the versions in between, too: you get them all.
