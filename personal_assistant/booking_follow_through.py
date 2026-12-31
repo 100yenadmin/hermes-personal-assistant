@@ -354,12 +354,12 @@ def as_it_rang(reminder):
 
 
 def snoozed(ledger, reminder, due_at):
-    """What it has rung for, if a reminder is put off a little while a later departure is open: it is still for the one it has just rung for. Else None."""
+    """What it has rung for, if a reminder is put off while a later departure is open: it is still for the one it has just rung for. Else None."""
     if not (later := later_departure(ledger, reminder)):
         return None
     meant, rang, due = _instant(reminder["fields"]["for_departure"][0]), _instant(reminder["fields"]["due_at"]), _instant(due_at)
-    start = max(rang, _now())  # A little while from now: the owner may put it off again and again.
-    if not isinstance(due, dt.datetime) or not rang < due < min(meant, start + (later[1] - start) / 2):
+    # Any time clearly before the later alarm counts as a repeat. If it was meant to replace that alarm, the later departure is only named once more; the other way round, it would be lost.
+    if not isinstance(due, dt.datetime) or not rang < due < min(meant, later[1] - dt.timedelta(minutes=10)):
         return None
     return [at for at in reminder["fields"]["rang_for"] if _instant(at) != meant]
 

@@ -274,7 +274,7 @@ def test_put_off_again_and_again_when_the_times_are_close(root, clock, later_set
     record(root, "inbox", leg(0, "11:00")), move(root, at(0, "08:00")), clock(at(0, "08:00")), finish(root)
     if later_set:
         move(root, at(0, "09:00"))
-    for time in ("08:15", "08:30"):
+    for time in ("08:15", "08:30", "08:45"):
         assert move(root, at(0, time))["wakes"] and reminder(root)["snoozed"] == at(0, "11:00")
         clock(at(0, time))
         told = finish(root)
@@ -304,10 +304,23 @@ def test_closing_the_repeat_twice_changes_nothing(early, clock, closed):  # Revi
     later_alarm_is_named(second, early)
 
 
-def test_the_later_alarm_moved_close_to_the_first_ring_counts_as_a_repeat(early, clock):  # Review 4: at worst it is named once more.
+@pytest.mark.parametrize("time", ["07:50", "08:01", "08:45"])
+def test_a_time_before_the_later_alarm_counts_as_a_repeat(early, clock, time):  # Review 4: at worst the later departure is named once more.
     finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01"))
-    move(early, at(0, "07:50")), clock(at(0, "07:50"))
+    move(early, at(0, time)), clock(at(0, time))
     later_alarm_is_named(finish(early), early)
+
+
+def test_again_in_an_hour_then_forget_it(early, clock):  # The stories, miss 3
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01"))
+    move(early, at(0, "08:01")), clock(at(0, "07:04"))
+    later_alarm_is_named(finish(early), early)
+
+
+def test_again_in_an_hour_and_the_early_flight_is_right(early, clock):  # The stories, miss 4
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01")), move(early, at(0, "08:01"))
+    record(early, "user", leg(0, "10:00"))
+    assert problems(early) == [] and reminder(early)["due_at"] == at(0, "08:01")
 
 
 @pytest.mark.parametrize("odd", [{"rang_due": "junk"}, {"snoozed": "junk"}, {"rang_due": None}, {"snoozed": 7}])
@@ -326,7 +339,7 @@ def test_put_off_with_no_later_flight_left(early, clock):
     assert "next_step" not in finish(early) and problems(early) == []
 
 
-@pytest.mark.parametrize("time", ["08:30", "09:30"])
+@pytest.mark.parametrize("time", ["08:50", "09:30"])
 def test_the_later_alarm_itself_can_be_moved(early, clock, time):
     finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01"))
     assert move(early, at(0, time))["wakes"] and reminder(early)["for_departure"] == [at(0, "12:00")]
