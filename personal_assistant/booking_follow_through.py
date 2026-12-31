@@ -377,8 +377,8 @@ def snoozed(ledger, reminder, due_at):
     # Any time clearly before the later alarm counts as a repeat. If it was meant to replace that alarm, the later departure is only named once more; the other way round, it would be lost.
     if not isinstance(due, dt.datetime) or not rang < due < later[1] - dt.timedelta(minutes=10):
         return None
-    if due >= meant and due - _now() > later[1] - due:
-        return None  # After the first departure and closer to the later alarm than to now: it is meant for the later flight.
+    if due >= meant and due - _now() > later[1] - due and later[1] - due <= dt.timedelta(hours=2):
+        return None  # After the first departure, close to the later alarm and closer to it than to now: it is meant for the later flight.
     if due >= meant:  # The first departure will have passed by then, so the repeat can't be checked against it: it stays rung for.
         return list(reminder["fields"]["rang_for"])
     return [at for at in reminder["fields"]["rang_for"] if _instant(at) != meant]
@@ -610,7 +610,9 @@ def back_on(ledger, trip_id, before, bookings=()):
             near = [(apart, raw["segment_id"]) for raw in stored if (apart := _apart(event, raw, raw)) is not None]
         except (AttributeError, KeyError, TypeError, ValueError):
             continue  # An odd row proves nothing.
-        if near and min(near)[1] in back:
+        found = _booked_flight(ledger, identity, trip_id)
+        # The booking may name the old day of a flight that has moved to another one.
+        if near and min(near)[1] in back or found and found[1] and found[1]["segment_id"] in back:
             bookings.add(identity)
     return silenced(ledger, bookings)
 

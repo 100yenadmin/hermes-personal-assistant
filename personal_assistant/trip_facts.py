@@ -79,7 +79,15 @@ def _twice(segments, raw, apart, events):
     segments, raw = [row for row, _ in sound], [stored for _, stored in sound]
     booked = {row['segment_id']: {event['booking_action_id'] for event in events if isinstance(event, dict) and event.get('booking_action_id') and was_stored_flight(event, row, stored)} for row, stored in zip(segments, raw)}
     leaves = lambda row: _time(row['scheduled_departure'])
-    ahead = sorted((row for row in segments if row.get('status') not in {'cancelled', 'departed', 'landed'} and leaves(row) > dt.datetime.now(dt.timezone.utc)), key=leaves)
+
+    def latest(row):
+        """The latest time at which it may still leave: a report that the owner hasn't answered counts, too."""
+        try:
+            return max(leaves(row), *(_time(told['scheduled_departure']) for told in reports(row) if told['status'] != 'cancelled'))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return leaves(row)  # An odd report proves nothing.
+
+    ahead = sorted((row for row in segments if row.get('status') not in {'cancelled', 'departed', 'landed'} and latest(row) > dt.datetime.now(dt.timezone.utc)), key=leaves)
     pairs = {}
 
     def one_flight(one, other):
