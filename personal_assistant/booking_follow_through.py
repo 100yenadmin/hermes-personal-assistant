@@ -303,8 +303,10 @@ def rung(reminder, status):
     return [*(at for at in (fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []) if at != meant[0]), meant[0]]  # In the order in which it rang.
 
 
-def later_departure(ledger, reminder):
-    """For a booking reminder that has rung: the next departure that is still possible, and when it would have to ring for that. Else None."""
+def later_departure(ledger, reminder, alone=False):
+    """For a booking reminder that has rung: the next departure that is still possible, and when it would have to ring for that. Else None.
+
+    `alone`: also if another reminder of the booking could stand in for it."""
     fields = reminder["fields"]
     try:
         if fields.get("reminder_kind") != "booking" or reminder["status"] != "dismissed":
@@ -319,7 +321,7 @@ def later_departure(ledger, reminder):
             return None  # They have flown.
         near = dt.timedelta(minutes=15)  # A departure this close needs no second alarm.
         after = min((at for at in _possible(found, reminder, _open_days(found, reminder)) if at > max(_now(), meant + near) and at not in rang), default=None)
-        for other in (ledger.get("action", f"{identity}:reminder:{n}") for n in range(1, 4)) if after else ():
+        for other in (ledger.get("action", f"{identity}:reminder:{n}") for n in range(1, 4)) if after and not alone else ():
             # A reminder that is due later speaks for this one if this one isn't about leaving, or can't ring in time any more.
             # Otherwise only one that has rung for that departure does, and not before this one would have: "get up" doesn't tell them to leave.
             if other and other["action_id"] != reminder["action_id"] and _instant(other["fields"]["due_at"]) > rings and (
@@ -404,13 +406,16 @@ def keeps_alarm(ledger, reminder, due_at):
         return None
     if not (missed := for_departure(ledger, reminder)):
         return None
+    was = _instant(next(iter(fields.get("for_departure") or []), None)) if isinstance(fields.get("for_departure"), list) else None
+    if isinstance(was, dt.datetime) and _instant(missed[0]) - (was - rings) > _now():
+        return None  # With the same time to spare there still is time for an alarm: a wrong date, or more time wanted.
     rang_for = [*(at for at in (fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []) if at != missed[0]), missed[0]]
     told = {**reminder, "status": "dismissed", "fields": {**fields, "for_departure": missed, "due_at": due_at, "rang_for": rang_for}}
-    later = later_departure(ledger, told)
+    later = later_departure(ledger, told, alone=True)
     if not later or not rings < later[0]:
         return None
-    # A repeat goes on belonging to the ring it repeats.
-    notes = {"rang_for": rang_for, "for_departure": for_departure(ledger, told), **({} if fields.get("snoozed") else {"rang_due": due_at})}
+    # The alarm stays for the departure it was set for; whether it fits what is open now is checked as always. A repeat goes on belonging to the ring it repeats.
+    notes = {"rang_for": rang_for, "for_departure": fields["for_departure"] if isinstance(was, dt.datetime) else for_departure(ledger, told), **({} if fields.get("snoozed") else {"rang_due": due_at})}
     show = lambda at: at.astimezone(later[0].tzinfo).isoformat()
     return notes, (f"{due_at} has already passed, so nothing can ring for the departure at {show(_instant(missed[0]))}: tell the owner now, with every departure time that is open. "
                    f"The reminder's time wasn't changed: its alarm at {fields['due_at']} stays, because the flight may still leave at {show(later[0])}.")

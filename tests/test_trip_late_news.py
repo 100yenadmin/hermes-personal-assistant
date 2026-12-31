@@ -1,7 +1,9 @@
 """News that comes after the time at which the reminder should have rung (#495)."""
 import pytest
 
+from personal_assistant import booking_follow_through as bft
 from personal_assistant.context import _flights
+from personal_assistant.entry import dispatch
 from personal_assistant.state import Ledger
 from test_trip_alarm_for_the_kept_time import _ringing, clock, finish, status  # noqa: F401  (fixtures)
 from test_trip_saved_twice import at, leg, move, problems, record, reminder, root  # noqa: F401
@@ -18,7 +20,7 @@ def late(root, clock):  # noqa: F811
 def test_a_time_that_has_passed_doesnt_replace_the_alarm(late, clock):  # noqa: F811
     assert "10:00" in problems(late)[0]
     told = move(late, at(0, "07:00"))
-    assert reminder(late)["due_at"] == at(0, "09:00") and told["status"] == "pending" and "wakes" not in told
+    assert reminder(late)["due_at"] == at(0, "09:00") and told["status"] == "pending"
     for word in ("tell the owner now", at(0, "07:00"), at(0, "10:00"), at(0, "09:00"), at(0, "12:00")):
         assert word in told["next_step"]
     assert problems(late) == [] and "no alarm is set" not in _flights(Ledger(late), "porto")["flights_note"]
@@ -86,3 +88,52 @@ def test_a_flight_that_has_left_names_no_reminder(root, clock):  # noqa: F811
     record(root, "inbox", leg(0, status="cancelled")), finish(root, "cancelled")
     clock(at(0, "12:30"))
     assert "still_off" not in record(root, "user", leg(0))
+
+
+def test_the_alarm_stays_for_the_departure_it_was_set_for(root, clock):  # noqa: F811  # Review 1
+    clock(at(0, "08:00")), record(root, "user", leg(0, "16:00"))
+    assert at(0, "16:00") in problems(root)[0]
+    clock(at(0, "08:20")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00"))
+    record(root, "user", leg(0, "16:00"))
+    assert at(0, "16:00") in problems(root)[0]  # 09:00 isn't the time for that one.
+    clock(at(0, "09:00"))
+    assert at(0, "13:00") in finish(root)["next_step"]
+
+
+def test_three_times_are_open(root, clock):  # noqa: F811  # Review 1
+    clock(at(0, "07:30"))
+    record(root, "inbox", leg(0, "10:00")), record(root, "inbox", leg(0, "11:00")), move(root, at(0, "07:00"))
+    assert reminder(root)["due_at"] == at(0, "09:00") and "11:00" in problems(root)[0]
+    assert move(root, at(0, "08:00"))["wakes"]
+    clock(at(0, "08:00"))
+    assert at(0, "12:00") in finish(root)["next_step"] and at(0, "09:00") in finish(root)["next_step"]
+
+
+def test_a_wrong_date_doesnt_count_as_told(root, clock):  # noqa: F811  # Review 2a
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "10:00"))
+    told = move(root, at(-1, "07:00"))
+    assert "nothing can ring" not in told["next_step"]
+    assert move(root, at(0, "07:00"))["wakes"] and reminder(root)["for_departure"] == [at(0, "10:00")]
+    clock(at(0, "07:00"))
+    assert at(0, "09:00") in finish(root)["next_step"]
+
+
+def test_more_time_to_spare_than_is_left(root, clock):  # noqa: F811  # Review 2b
+    clock(at(0, "08:20")), record(root, "inbox", leg(0, "15:00"))
+    assert "nothing can ring" not in move(root, at(0, "08:00"))["next_step"]
+
+
+def test_the_alarm_that_stays_comes_with_its_wake(late):  # Review 3
+    told = move(late, at(0, "07:00"))
+    assert told["wakes"][0]["trigger"]["at"] == at(0, "09:00") and "if pulse list shows no active wake" in told["next_step"]
+
+
+@pytest.mark.parametrize("typed", ["06:30", "07:00"])
+def test_another_reminder_doesnt_stand_in_for_an_alarm_that_is_set(root, clock, typed):  # noqa: F811  # Review 4
+    clock(at(-3, "12:00"))
+    ledger = Ledger(root)
+    bft.complete(ledger, "fly", ledger.get("action", "fly")["fields"]["booked_item"], [{"label": "Leave for the airport", "due_at": at(0, "09:00")}, {"label": "Be at the gate", "due_at": at(0, "11:15")}], "porto")
+    [name] = [row["action_id"] for row in ledger.list("action") if row["fields"].get("title") == "Leave for the airport"]
+    clock(at(0, "08:35")), record(root, "inbox", leg(0, "10:00"))
+    dispatch(root, {"operation": "action_upsert", "data": {"action_id": name, "action_type": "commitment", "status": "pending", "fields": {"due_at": at(0, typed)}}})
+    assert Ledger(root).get("action", name)["fields"]["due_at"] == at(0, "09:00")
