@@ -393,6 +393,35 @@ def test_put_off_to_or_past_the_first_departure(root, clock, decided, later_set,
     assert "next_step" not in finish(root) and problems(root) == []
 
 
+def test_an_alarm_for_the_later_flight_isnt_a_repeat(root, clock):  # noqa: F811  # Review 14
+    clock(at(-1, "20:00")), record(root, "user", leg(0, "15:00")), move(root, at(0, "12:00"))
+    record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root)
+    clock(at(0, "07:05")), record(root, "user", leg(0, "15:00")), move(root, at(0, "11:00"))  # Four hours, because the owner wants that.
+    assert problems(root) == [] and "snoozed" not in reminder(root)
+    clock(at(0, "11:00"))
+    assert "next_step" not in finish(root) and problems(root) == []
+
+
+@pytest.mark.parametrize("again", [["09:15"], ["10:00", "11:00"], ["10:00", "11:00", "11:30"]])
+@pytest.mark.parametrize("new, rings", [("16:00", "13:00"), ("15:30", "12:30")])
+def test_news_after_the_last_repeat_counts_from_the_first_ring(root, clock, again, new, rings):  # noqa: F811  # Review 13 and 15
+    clock(at(0, "09:00")), finish(root)
+    for time in again:
+        move(root, at(0, time)), clock(at(0, time))
+        assert "next_step" not in finish(root) and problems(root) == []
+    record(root, "user", leg(0, new))
+    [doubt] = problems(root)
+    assert at(0, new) in doubt and at(0, rings) in doubt
+
+
+def test_put_off_past_the_only_departure(root, clock):  # noqa: F811  # Review 15
+    clock(at(0, "09:00")), finish(root), clock(at(0, "11:50")), move(root, at(0, "12:05")), move(root, at(0, "12:05"))
+    clock(at(0, "12:05")), finish(root)
+    record(root, "user", leg(0, "16:00"))
+    [doubt] = problems(root)
+    assert at(0, "13:00") in doubt
+
+
 def test_past_the_first_departure_and_not_wanted_any_more(root, clock):  # noqa: F811
     clock(at(-1, "20:00")), record(root, "user", leg(0, "15:00")), move(root, at(0, "12:00"))
     record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root)

@@ -356,6 +356,13 @@ def as_it_rang(reminder):
     return {**reminder, "status": "dismissed", "fields": {**fields, "for_departure": [last], "due_at": fields["rang_due"], "rang_for": [*(at for at in rang_for if at != last), last]}}
 
 
+def repeats(reminder):
+    """Whether a reminder is set again for a departure that it has rung for already."""
+    fields = reminder["fields"]
+    meant = fields.get("for_departure")
+    return bool(fields.get("snoozed")) or isinstance(meant, list) and bool(meant) and _instant(meant[0]) in _rang(fields)
+
+
 def closed_early(reminder):
     """Whether a reminder is closed before it rings."""
     due = _instant(reminder["fields"].get("due_at"))
@@ -370,6 +377,8 @@ def snoozed(ledger, reminder, due_at):
     # Any time clearly before the later alarm counts as a repeat. If it was meant to replace that alarm, the later departure is only named once more; the other way round, it would be lost.
     if not isinstance(due, dt.datetime) or not rang < due < later[1] - dt.timedelta(minutes=10):
         return None
+    if due >= meant and due - _now() > later[1] - due:
+        return None  # After the first departure and closer to the later alarm than to now: it is meant for the later flight.
     if due >= meant:  # The first departure will have passed by then, so the repeat can't be checked against it: it stays rung for.
         return list(reminder["fields"]["rang_for"])
     return [at for at in reminder["fields"]["rang_for"] if _instant(at) != meant]
