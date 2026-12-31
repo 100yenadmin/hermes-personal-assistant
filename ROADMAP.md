@@ -11,7 +11,7 @@ work.
 - A milestone is done when its exit test passes, not when its code is merged.
 - The order is committed; dates are not.
 
-## Where we are (0.41.0-rc.1, 28 December 2026)
+## Where we are (0.41.0-rc.1, 31 December 2026)
 
 **Live proof.** PA is live on one internal pilot agent, which serves the owner.
 That pilot has shown:
@@ -125,6 +125,8 @@ On a HeartBeat 2.0 watcher turn where messages are held, 0.31.0-rc.1 no longer r
 0.41.0-rc.1 asks which day the owner takes when an airline moves a flight to another day, and lets a flight reminder know which departure it is for (#484). Once an early alarm has rung, PA says that none is set for the later departure and has it set (#491, asked for by the pilot check). The trip status names those reminders (#485), a script's single question gets no setup offer (#487), and a PA database that can't be opened no longer blocks most of the agent's other tools (#483, reported from outside). In nine test cases the saved flight days were right; in one of the two where the owner takes both, no alarm was set. For a flight moved to the day before, the alarm was set for that day in 2 of 2, with 0.40 in 0 of 2. 0.40.0-rc.1 passed the pilot check on 27 December but wasn't installed when this was written, so the pilot profile runs 0.37.0-rc.1. The 0.41 scorecard comes from automatic tests only. No real transaction has been completed yet; that is still the next step.
 
 0.33.0-rc.1 stops PA declaring Python packages, so PA leaves Hermes v1.0's shared Python workspace, and PA installs and updates no longer sync Hermes' environment for PA's packages (#372, for #373). It also gives HeartBeat 2.0 read-only `due` and `open` probes over PA's open loops (#375, #376, for #370), falls back to the timezone set in Hermes (#366), and returns clearer input errors (#365, #367). Its scorecard is CI-only. The 16 December wave on Hermes v1.0.0 lost its cloud browser about 18 minutes in, when the Browserbase project ran out of free-plan minutes, so that wave is not counted (#380). Before it, a scheduled-routine smoke run and Seoul to Tokyo (s01), with a working browser, both passed on Hermes v1.0.0. Research (s18) failed two runs that made no browser call: one with an unsupported unit, one with an amount not in its source (#378). The next wave uses Hermes' local browser.
+
+Next, by 31 January 2027: PA imports Hermes only through its public plugin SDK, `hermes_sdk` (#493).
 
 **Strong:**
 - travel prep (hotels and restaurants on real sites up to the final review page; in 0.29.0-rc.1 Seoul to Tokyo (s01), Tokyo to Seoul (s02), San Francisco to Tokyo (s03) and four errands in Japanese (s12) each passed 3 of 3, after s03 and s12 passed 2 of 3 in 0.28.0-rc.1; in 0.30.0-rc.1 s01, s02 and s12 passed 3 of 3 and s03 1 of 3, its two misses timeouts while other test work ran on the same machine, with 3 of 3 in a separate rerun; in 0.31.0-rc.1 s01, s02 and s12 passed 3 of 3 and s03 2 of 3, its miss a run that passed every check but ended past the 30-minute run budget; in 0.32.0-rc.1, on Hermes v0.23's `browser_exec`, s01, s02 and s12 passed 3 of 3 and s03 2 of 3, its miss a taxi step with no matched handoff);

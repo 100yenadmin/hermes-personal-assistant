@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.41.0-rc.1 — 2026-12-28
+## 0.41.0-rc.1 — 2026-12-31
 
 If an airline moves a flight to another day, PA asks which day the owner takes, and counts from the earlier one until then. A flight reminder now knows which departure it is for. If PA's own database can't be opened, most of the agent's other tools keep working. If you come from a version before 0.40, read the notes of the versions in between, too: you get them all.
 
@@ -37,7 +37,7 @@ If an airline moves a flight to another day, PA asks which day the owner takes, 
 - A script that continues its own earlier run still counts as a person (#486). A deleted database, or two PA processes in one chat, leave a gap in guarding actions, as before (#488).
 - **Going back can cost a reminder.** If the owner took a day more than two days away, 0.39 and 0.40 treat its reminder as called off, so set your own alarm. 0.40 and older also don't say that a later departure has no alarm. An older version also shows an extra field, `separate`, in a flight of which the owner takes both days, and refuses that flight if the assistant sends it back with the field. The warnings of 0.38 to 0.40 below still apply. Restart the gateway right after going back.
 - The other limits of 0.38 to 0.40 still hold, among them: time zone changes (#433), alarms set in another chat, no lock behind the yes for mail and invitations, and the calendar rule, which no code enforces. Rare cases of flights and reminders are in #472.
-- The nine test chats about a flight on two days ran before the last small fixes and before #485 was merged; all chats used a stand-in for HeartBeat. Not tried: an alarm set with the real HeartBeat while another one rings, a whole `hermes -z` through a gateway, a real airline mail, a real Telegram chat on this version, a real full disk, and a weaker model on the new texts.
+- The nine test chats about a flight on two days ran before the last small fixes and before #485 was merged; all chats used a stand-in for HeartBeat. Not tried: Hermes v1.1.1 and later (the tests ran on v1.1.0 and v1.0.8), an alarm set with the real HeartBeat while another one rings, a whole `hermes -z` through a gateway, a real airline mail, a real Telegram chat on this version, a real full disk, and a weaker model on the new texts.
 
 **The README's list of what PA touches was incomplete.** "What it touches" now also names the calendar file with the booking reference that PA writes for a booking it saves with its details, the `imports/` and `exports/` folders, the reminders, and what the desk and its optional hooks store. None of this is new in 0.41.
 
