@@ -121,10 +121,12 @@ requirements. Unknown submission outcomes remain blocked until reconciled.
 
 What you would want to know before installing. Nothing on this list runs on install. Anything marked opt-in stays off until you configure it or ask for it.
 
-**Stored data.** PA's main store is one SQLite ledger in your Hermes profile, `state/travel-ledger/travel.sqlite`. Its records cover:
+**Stored data.** PA's main store is one SQLite ledger in your Hermes profile, `state/travel-ledger/travel.sqlite` (`TRAVEL_LEDGER_DB` can name another place inside the profile). PA creates it at the agent's first ordinary tool call, even if you never use PA. Its records cover:
 - trips, flight facts and prepared actions;
 - setup answers and setup state, including which chat setup runs in (platform, sender ID, chat and thread ID) and when the `/pa setup` offer was shown;
 - preferences, people, SOPs and trust levels;
+- promises, questions and follow-ups, with their dates;
+- expenses, card statement lines, invoices and account balances;
 - call cards and call transcripts;
 - task evidence;
 - action receipts;
@@ -135,14 +137,20 @@ Beside it, the folder `travel.sqlite.scopes` holds one empty file per chat and t
 Optional features keep their own stores:
 - conversation delivery keeps a packet queue (`queue.sqlite3`) in the state folder you configure inside the profile. It stores each packet in full: for priority mail, the sender, subject, snippet and a body excerpt; for phone packets, the call content. Rows are never deleted automatically. The folder also holds a startup marker (gateway process ID and platform names) and a lock file;
 - Daily Ops keeps `state/daily-ops/state.json`, and reads `daily_ops.config.json` (account identities, calendar IDs, delivery destination, timezone, consent flags), which you create from the example;
-- client sync keeps `clients.json`, with client names, emails and domains.
+- client sync keeps `clients.json`, with client names, emails and domains;
+- the desk (`desk.enabled`) keeps its rows in the ledger. It writes the open ones, with PA's other open follow-ups, to `DESK.md` and its closed ones to monthly `DESK-archive-….md` files, in `exports/desk` or another folder in the profile that you name. What its optional hooks store is under **Desk hooks** below.
 
 Owner-memory and evidence records refuse recognised card numbers, credentials and labelled account numbers. Most other records written through `pa` pass a lighter filter that drops private fields and redacts some patterns. Approval records keep their metadata as given, for example an expected read-back reference. The shell ledger helper stores trip, action, checkpoint and payment-readiness fields exactly as given; only connectivity facts get a small keyword guard. These filters are pattern-based, not a guarantee.
 
-**Files the agent writes after your approval.** After you approve a setup review, a `/pa setup review` or a Chief of Staff weekly-closeout proposal, the agent writes the approved changes to your USER.md, a marked PA section of SOUL.md, the operating manual and any context file you named. That context file can be outside the profile. The manual is a new `operating-manual` skill or, if you already have a skill for your briefs, inbox, calendar or travel, an edit of that skill, shown in the review first. These files hold what you approved as plain text: a summary of your business, confidential topics, key people and family, spending limits, a backup approver, past worries and which systems are in scope. No pattern filter runs on them; the skills tell the agent not to save credentials, card or account numbers, or raw mail. Setup then pins the manual by running `hermes curator pin <name>` through the shell when a terminal tool is available, and otherwise gives you that command. A trip export writes `Trip.ics` and `Trip-Reference.md` to the folder you choose. Nothing is deleted automatically: "forget" retires a record, and disabling the plugin erases nothing.
+**Files the agent writes after your approval.** After you approve a setup review, a `/pa setup review` or a Chief of Staff weekly-closeout proposal, the agent writes the approved changes to your USER.md, a marked PA section of SOUL.md, the operating manual and any context file you named. That context file can be outside the profile. The manual is a new `operating-manual` skill or, if you already have a skill for your briefs, inbox, calendar or travel, an edit of that skill, shown in the review first. These files hold what you approved as plain text: a summary of your business, confidential topics, key people and family, spending limits, a backup approver, past worries and which systems are in scope. No pattern filter runs on them; the skills tell the agent not to save credentials, card or account numbers, or raw mail. Setup then pins the manual by running `hermes curator pin <name>` through the shell when a terminal tool is available, and otherwise gives you that command. A trip export writes `Trip.ics` and `Trip-Reference.md` to the folder you choose. Apart from the desk's captured turns (see **Desk hooks**), nothing is deleted automatically: "forget" retires a record, and disabling the plugin erases nothing.
+
+**Files PA writes and reads itself.** All of them are in your profile:
+- for each booking it saves with its details, PA writes a calendar file with the provider's booking reference to `exports/bookings/`;
+- expense, statement, finance, contact and meeting work you ask for writes its results to other folders in `exports/`;
+- for that work PA opens the bank statements, contact lists and meeting transcripts that you put in `imports/`.
 
 **Hooks.**
-- `pre_tool_call` sees every tool call. It blocks only a tool that a PA exact-action approval or the policy deny list covers. If the ledger cannot be opened, it also blocks most tools until storage is readable again.
+- `pre_tool_call` sees every tool call. It blocks only a tool that a PA exact-action approval or the policy deny list covers. If the ledger can't be opened, it blocks `pa`, `pa_desk`, `pa_call` and every tool that PA ever prepared an exact action for in that session and task; the other tools pass. If there is a ledger file but the record of those tools is missing, or the record is incomplete or can't be read, it blocks every tool except five read-only ones. With neither a ledger nor a record, the other tools pass. An action that an older version prepared isn't in the record until the ledger has opened once with this version, so its tool can pass if the ledger fails before that.
 - `pre_llm_call` adds short notes to your own turns, which go to your model provider with the turn. They cover:
   - the one-time `/pa setup` offer;
   - setup, mode and "grill me" routing;
@@ -152,6 +160,16 @@ Owner-memory and evidence records refuse recognised card numbers, credentials an
   - a note asking the agent to save a stated preference or correction in PA's owner memory instead of Hermes memory.
 
   It also records in the ledger which chat setup runs in and when the offer was shown. On cron, subagent and unattended turns it adds nothing, except a note that cancels a Chief of Staff wake while that mode is off.
+
+**Desk hooks (opt-in, `desk_hooks`).** They are `off` unless you set `shadow` or `enforce`. They then look at the turns, replies, tool calls and tool results of every session, for promises, questions and handed-out work that nobody wrote down, failed sends, files that weren't attached, plan edits and cancelled reminders. For this PA also registers `post_tool_call`, `post_compaction` and, with `desk.judge_capture`, `post_llm_call`. They keep everything in `plugin-data/personal-assistant/` in your profile and send nothing anywhere themselves:
+- `desk-shadow.jsonl` is a log in plain text. It holds short excerpts: the start of a reply that made a promise, questions the agent asked you, the start of a command or task it handed out, lines and headings dropped from plan files, the start of failed results and the reasons for cancelled reminders. It also holds file paths, senders, recipients, and chat, message and session IDs;
+- `plan-history/` keeps a full copy of the earlier text of a Markdown file in any `.hermes/plans` folder, also outside the profile, when the agent's `write_file` or `patch` tool drops three or more sections, at least 5,000 bytes and a tenth of the file, or a line about something owed that names no desk row. It is written after the edit and isn't a backup: changes made in another way leave no copy;
+- with `desk.reports`, `desk-reports.json` links message threads and their recipients to desk rows. Set to `on`, it also keeps the reports that other agents send back and shows the newest in `DESK.md`;
+- with `desk.judge_capture`, `desk-judge/` keeps the finished replies of your chats (up to 8,000 characters each), the open desk rows and the start of what was sent in that turn, for a check you run by hand. Only your user account can read these files. Known shapes of secrets are masked, and a reply that seems to give a password is left out, but the rest is private text as it stands. While this is on, files more than 7 days old are deleted (`desk.judge_keep_days` changes that, and `keep` keeps all). After you turn it off, delete what is left yourself.
+
+The first three are not filtered. The log and the plan copies are never deleted automatically and have your system's default file permissions; of the reports, only the newest are kept.
+
+In `shadow` the hooks only write these files and, with `desk.enabled`, bring `DESK.md` and its archive up to date: when a chat is compacted and, with `desk.reports: on`, when a linked message goes out or a report comes in. In `enforce` they also add short notes to the agent's next turn, which go to your model provider with it. With `desk.enabled` they then block a hand-out to a helper, including a shell command that starts one, unless it names a desk row or PA can match it to one.
 
 **Tools.** `pa` (ledger operations), `pa_desk` (commitments and follow-ups), `pa_call` (call cards, an offline brief compiler and a loopback simulator; nothing dials) and the `/pa` command. `pa_delivery_ack` registers only when conversation delivery is enabled. Some skills also run PA's local ledger helper (`skills/travel-ledger/scripts/travel_ledger.py`) through the shell, for payment-readiness and connectivity records and as a fallback when the `pa` tool is unavailable. It reads and writes the same profile ledger.
 Set `desk.enabled` to `true` in the plugin configuration to use `pa_desk`.
@@ -167,7 +185,7 @@ Set `desk.enabled` to `true` in the plugin configuration to use `pa_desk`.
 - Chief of Staff jobs (opt-in, each accepted separately) run scheduled agent turns. These read PA's ledger and USER.md or the manual, and may read your calendar and inbox through integrations you have already authorised. The weekly closeout also searches the web for tools related to your saved radar topics.
 - For a trip import, the agent reads the `.ics` or guide file you give it with its own file tool and passes the text to PA; PA itself opens no file or URL.
 - Observer, precheck and mode reads use the profile's `config.yaml`. `/pa mode` also writes the plugin's mode setting there.
-- PA's own code reads Hermes's Kanban database and its cron job and suggestion stores.
+- PA's own code reads Hermes's Kanban database and its cron job and suggestion stores. For open desk rows it asks HeartBeat 2.0, if that is loaded, whether their reminders will still ring.
 
 **Other changes the agent makes in Hermes and your calendar.**
 - **Calendar (the one standing exception).** If you set up calendar writing (`calendar.write_scope`), the agent may add minimal private events to your own calendar during trip work without asking each time: flight and hotel times, and check-in and leave-for-airport reminders, with empty notes and no guests. It uses your agent's calendar tool. Without that setup it asks first. Anything more needs your yes for that item: booking references or other details, invites, and changing or removing the event of a moved or cancelled booking. A yes to the move or the cancellation covers the event only if PA named it in that question. PA is told to leave events with guests, and those on shared or work calendars, as they are and to tell you.
@@ -190,6 +208,7 @@ Set `desk.enabled` to `true` in the plugin configuration to use `pa_desk`.
   - client sync through the Stripe and Supabase CLIs, only after you give consent.
 
 **Background work, only after a yes.**
+- **Reminders.** For the reminders of a booking and for desk rows with a date, PA has the agent set one-off HeartBeat 2.0 wakes. Each runs one agent turn. After a booking, the agent chooses these reminders itself and tells you which ones are set; it doesn't ask for each. Desk rows need `desk.enabled`.
 - **Trip watch.** If you accept one, the agent arms a HeartBeat 2.0 watcher. Once you allowlist its command, the watcher runs `scripts/pa_observe.py` every 15 minutes and stops shortly after the trip, at most 14 days later. When it sees a flight, weather or trip change, it wakes an agent turn that sends you one short notice; for a flight change, that turn may look up rebooking options on Trip.com or the airline's site. It never books. If you agree, the trip watch also schedules one-off wakes at the check-in window and on arrival, each of which runs an agent turn. HeartBeat 2.0 v0.4.23+ supports a `{python} <script>` allowlist line that survives a Hermes Python change.
 - **Conversation delivery (opt-in).** It runs one gateway background task, through a gateway startup hook you install yourself, that injects each packet as a message into one verified Telegram session; each packet runs an agent turn. Priority-mail packets carry the sender, subject, snippet, up to 4 KB of the body and a Gmail link, with no email-address aliasing, so that text goes to your model provider and appears in that Telegram chat. Its operator-run priority-mail collector reads Gmail through the `gog` CLI.
 - **Daily Ops (opt-in).** Accepted routines run a morning brief and an evening register. If you schedule the optional watchdog, it polls mail and calendar for priority threads and leave-by alerts on the schedule you accept; with leave-by alerts on, the config requires every 20 minutes or less.
@@ -198,6 +217,7 @@ Set `desk.enabled` to `true` in the plugin configuration to use `pa_desk`.
 
 **Developer and maintenance scripts.**
 - The `evals/` harness and the `scripts/evaluate_*` tools call the model provider (and, for the voice check, Fish Audio) only when you run them by hand. The plugin never loads them. They take the model token from `PA_EVAL_CODEX_TOKEN`, which you set; the lab's optional judge (`--judge codex`, its default) runs the Codex CLI, which signs in with its own login.
+- `tools/desk_judge.py` sends captured or labelled desk turns to a model through the Codex or Claude CLI and its own sign-in, only when you run it by hand.
 - `scripts/check_release.py` reads this repository's GitHub releases through the `gh` CLI and its own sign-in, only when you run it. It downloads and runs no release assets; to compare versions it runs the read-only probe below.
 - `scripts/probe_installed_version.py` is read-only. It also checks the legacy `~/.openclaw` folders for an older install and runs `git` on the plugin checkout.
 

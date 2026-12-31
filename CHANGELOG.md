@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+## 0.41.0-rc.1 — 2026-12-31
+
+If an airline moves a flight to another day, PA asks which day the owner takes, and counts from the earlier one until then. A flight reminder now knows which departure it is for. If PA's own database can't be opened, most of the agent's other tools keep working. If you come from a version before 0.40, read the notes of the versions in between, too: you get them all.
+
+**What an owner may notice**
+
+- **One flight, saved for two days (#484).** An airline that moves a flight by a day or more left PA with two flights and no question. Now PA notices two flights with the same number and route within a week, if no flight back lies between them and they don't have separate bookings. It names both days in a new chat, in the trip, in the day plan and when the reminder rings. In test chats about a flight moved to the day before, the alarm was set for that day in 2 of 2; with 0.40 it was 0 of 2.
+- **The owner takes one of them (#484).** The time to leave and the day plan follow that day, up to a week away, and PA has the assistant move the reminder and set its alarm. Before, a reminder was called off with the old flight if the new one was more than two days away. In test chats, the saved flight, the reminder and the alarm were on the chosen day in 4 of 4. The trip's booking entry and your calendar keep the old day until you have them changed.
+- **The owner takes both (#484).** Say so once, and PA doesn't ask about these two again. A time or a cancellation that is still open stays open. Ask for a reminder for the second day; PA doesn't make one by itself.
+- **Reminders know their departure (#484).** PA used to guess from save times whether a reminder still fits its flight. So a new title could silence a justified warning, and an old booking mail, read again, could bring back the wrong time. Now a flight reminder stores which departure it was set for, once its time is saved with this version. For older ones PA still guesses.
+- **A reminder after the departure (#484)** isn't armed without a question: PA says that the flight's new time has to be saved first, or that the same time has to be saved once more if it is meant.
+- **After the early alarm (#491).** A mail names an earlier time, so the reminder rings early and is closed. If the later departure is right after all, or nobody answers, no alarm was left for it, and PA didn't say so. Now PA says it, names the time at which the reminder would have to ring, and has the assistant set it. It says so until the reminder is saved for that time or you say that you don't want it; it can't see whether HeartBeat has really set the alarm. In test chats in which nobody answered, the assistant set the later alarm as soon as the early one rang in 3 of 3; before, in 0 of 2.
+- **The airport's clock (#491).** The day plan's line about when to leave shows the time at the airport, and names the city of its time zone if the clock there differs from the one at home.
+- **"No reminder is set" (#485).** The trip status didn't mention the reminders saved with a booking, so the assistant sometimes told the owner that none was set. The status now lists them, with a warning if their flight has moved or is cancelled. It can't tell whether the alarm itself is set; the assistant has to look in HeartBeat's list for that.
+- **No setup offer for scripts (#487).** A single question that a script sends through the gateway, such as `hermes -z`, no longer gets "type /pa setup" in its answer. This needs Hermes 1.0.8 or later. Somebody who continues such a run gets PA's help as before.
+
+**If PA's database can't be opened (#483).** Up to 0.40, PA then blocked every tool of the agent but five read-only ones, and a locked database cost ten seconds per call. Now PA's own tools stay blocked, and in a chat where PA ever prepared an exact action with a tool, that whole tool, also after the owner's yes. Everything else runs. A locked database costs the other tools one wait in five minutes. For that, PA keeps a small folder beside its database, `travel.sqlite.scopes`, with one fingerprint per chat and tool, but no names or contents. Reported by @vaibuep (#480).
+
+**In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8, the guided setup up to the first trip offer, all five flight and weather alert tests, a booking reminder whose alarm had been forgotten, and the desk hooks in watching mode all worked with made-up data. None of them moves a flight to another day; that ran in the test chats.
+
+**Known limits**
+
+- **HeartBeat's quiet hours, 22:00 to 08:00 unless changed, can hold an early alarm back.** For an early flight, set your own alarm too.
+- PA asks once too often in some cases: about a weekly flight whose way back isn't saved, after a rebooking to another day while the old flight is still stored, and about a reminder that was corrected before this update, on a flight that had moved.
+- If the new day was saved as a second booking of its own, PA takes the two for separate flights: it doesn't ask, and both reminders stay.
+- A move that also changes the airport or the flight number, a flight sold under another airline's number, a move by more than a week, or an outbound flight moved past the saved flight back isn't noticed.
+- If nobody answers and the earlier day passes, PA stops asking which day it is and counts from the later one. It says that this day has no alarm only if the reminder has rung for the earlier one.
+- **HeartBeat can skip that later alarm.** One that the assistant sets while another rings doesn't count as asked for by you, and after two messages without an answer HeartBeat drops such alarms. An alarm for the later time that was already set when you booked rings only if the reminder has been saved for that time again. If it matters, answer PA or set your own.
+- For a reminder whose time was last saved before this update, PA doesn't say that a later departure has no alarm.
+- If an alarm rings but its reminder is never closed, PA doesn't say that a later departure has no alarm; it only names both times.
+- With three open days, PA asks about them pair by pair.
+- **The database record has to be made once.** Right after the update, the database has to open one time with this version. If it is broken before that, everything stays blocked, as before. After going back and updating again, it has to open once more. If it is broken then, an action prepared on the older version can go out without the owner's yes.
+- A script that continues its own earlier run still counts as a person (#486). A deleted database, or two PA processes in one chat, leave a gap in guarding actions, as before (#488).
+- **Going back can cost a reminder.** If the owner took a day more than two days away, 0.39 and 0.40 treat its reminder as called off, so set your own alarm. 0.40 and older also don't say that a later departure has no alarm. An older version also shows an extra field, `separate`, in a flight of which the owner takes both days, and refuses that flight if the assistant sends it back with the field. The warnings of 0.38 to 0.40 below still apply. Restart the gateway right after going back.
+- The other limits of 0.38 to 0.40 still hold, among them: time zone changes (#433), alarms set in another chat, no lock behind the yes for mail and invitations, and the calendar rule, which no code enforces. Rare cases of flights and reminders are in #472.
+- The nine test chats about a flight on two days ran before the last small fixes and before #485 was merged; all chats used a stand-in for HeartBeat. Not tried: Hermes v1.1.1 and later (the tests ran on v1.1.0 and v1.0.8), an alarm set with the real HeartBeat while another one rings, a whole `hermes -z` through a gateway, a real airline mail, a real Telegram chat on this version, a real full disk, and a weaker model on the new texts.
+
+**The README's list of what PA touches was incomplete.** "What it touches" now also names the calendar file with the booking reference that PA writes for a booking it saves with its details, the `imports/` and `exports/` folders, the reminders, and what the desk and its optional hooks store. None of this is new in 0.41.
+
+Python files change, so the gateway needs a restart.
+
+**No lab result in this release.** The scorecard in `releases/0.41.0-rc.1/` comes from automatic tests only, so every lab cell reads unproven.
+
 ## 0.40.0-rc.1 — 2026-12-27
 
 If an airline's mail gives another time for a flight than the one saved as the owner's word, PA names both until the owner decides, and counts from the earlier departure. A flight that is on again counts as on. PA's records can be searched by word. The pilot check held 0.39.0-rc.1 back for the first two, so the owner's pilot profile still runs 0.37.0-rc.1, and this version is next in line for that check. If you come from 0.37, read the notes of 0.38 and 0.39 below too: you get all three versions.
