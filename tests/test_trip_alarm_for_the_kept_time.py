@@ -269,6 +269,55 @@ def test_put_off_and_then_not_wanted_any_more(early, clock, later_set):
     later_alarm_is_named(finish(early), early)  # "Forget the fifteen minutes" is about the repeat, not about 12:00.
 
 
+@pytest.mark.parametrize("later_set", [True, False])
+def test_put_off_again_and_again_when_the_times_are_close(root, clock, later_set):  # noqa: F811  # Review 1
+    record(root, "inbox", leg(0, "11:00")), move(root, at(0, "08:00")), clock(at(0, "08:00")), finish(root)
+    if later_set:
+        move(root, at(0, "09:00"))
+    for time in ("08:15", "08:30"):
+        assert move(root, at(0, time))["wakes"] and reminder(root)["snoozed"] == at(0, "11:00")
+        clock(at(0, time))
+        told = finish(root)
+    later_alarm_is_named(told, root)
+
+
+@pytest.mark.parametrize("state", ["cancelled", "completed", "confirmed"])
+@pytest.mark.parametrize("later_set", [True, False])
+def test_taken_off_while_put_off_and_then_set_after_all(early, clock, state, later_set):  # Review 2
+    finish(early), clock(at(0, "07:01"))
+    if later_set:
+        move(early, at(0, "09:00"))
+    move(early, at(0, "07:15")), finish(early, state)
+    assert problems(early) == []
+    dispatch(early, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "pending", "fields": {"due_at": at(0, "09:00")}}})
+    assert reminder(early)["for_departure"] == [at(0, "12:00")] and problems(early) == []
+    clock(at(0, "09:00"))
+    assert "next_step" not in finish(early) and problems(early) == []
+
+
+@pytest.mark.parametrize("closed", ["07:05", "07:15"])
+def test_closing_the_repeat_twice_changes_nothing(early, clock, closed):  # Review 3
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01")), move(early, at(0, "07:15")), clock(at(0, closed))
+    close = lambda: dispatch(early, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "dismissed", "fields": {"due_at": at(0, "07:15")}}})
+    first, second = close(), close()
+    assert first["next_step"] == second["next_step"] and first["fields"] == second["fields"]
+    later_alarm_is_named(second, early)
+
+
+def test_the_later_alarm_moved_close_to_the_first_ring_counts_as_a_repeat(early, clock):  # Review 4: at worst it is named once more.
+    finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01"))
+    move(early, at(0, "07:50")), clock(at(0, "07:50"))
+    later_alarm_is_named(finish(early), early)
+
+
+@pytest.mark.parametrize("odd", [{"rang_due": "junk"}, {"snoozed": "junk"}, {"rang_due": None}, {"snoozed": 7}])
+def test_a_damaged_note_about_a_repeat_breaks_nothing(early, clock, odd):  # Review 5
+    finish(early), clock(at(0, "07:01")), move(early, at(0, "07:15"))
+    Ledger(early).put("action", "fly:reminder:1", odd), clock(at(0, "07:15"))
+    finish(early)
+    assert reminder(early)["due_at"] == at(0, "07:15") and problems(early)
+
+
 def test_put_off_with_no_later_flight_left(early, clock):
     finish(early), move(early, at(0, "09:00")), clock(at(0, "07:01"))
     record(early, "user", leg(0, "10:00"))

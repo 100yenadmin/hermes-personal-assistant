@@ -344,11 +344,11 @@ def once_more(ledger, reminder):
 
 
 def as_it_rang(reminder):
-    """A reminder that is set again, put off or for a later departure, the way it was after its last ring. None if it hasn't rung or that isn't known."""
+    """A reminder that was put off, or is set for a later departure, the way it was after its last ring. None if it hasn't rung or that isn't known."""
     fields = reminder["fields"]
     rang_for = fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []
     last = fields.get("snoozed") or next(iter(rang_for[-1:]), None)
-    if reminder["status"] != "pending" or not last or not fields.get("rang_due"):
+    if reminder["status"] != "pending" and not fields.get("snoozed") or not all(isinstance(_instant(at), dt.datetime) for at in (last, fields.get("rang_due"))):
         return None
     return {**reminder, "status": "dismissed", "fields": {**fields, "for_departure": [last], "due_at": fields["rang_due"], "rang_for": [*(at for at in rang_for if at != last), last]}}
 
@@ -358,7 +358,8 @@ def snoozed(ledger, reminder, due_at):
     if not (later := later_departure(ledger, reminder)):
         return None
     meant, rang, due = _instant(reminder["fields"]["for_departure"][0]), _instant(reminder["fields"]["due_at"]), _instant(due_at)
-    if not isinstance(due, dt.datetime) or not rang < due < min(meant, rang + (later[1] - rang) / 2):
+    start = max(rang, _now())  # A little while from now: the owner may put it off again and again.
+    if not isinstance(due, dt.datetime) or not rang < due < min(meant, start + (later[1] - start) / 2):
         return None
     return [at for at in reminder["fields"]["rang_for"] if _instant(at) != meant]
 
