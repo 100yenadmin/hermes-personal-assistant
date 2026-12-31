@@ -58,8 +58,7 @@ def test_the_next_days_alarm_stays(root, clock):  # noqa: F811
     move(root, at(1, "11:00")), clock(at(0, "20:00"))
     assert problems(root) == []
     record(root, "inbox", leg(0, "22:00"))
-    if problems(root):
-        move(root, at(0, "19:00"))
+    move(root, at(0, "19:00"))
     assert reminder(root)["due_at"] == at(1, "11:00")
 
 
@@ -181,3 +180,31 @@ def test_what_pa_asks_for_never_goes_round_in_a_circle(root, clock):  # noqa: F8
     [doubt] = problems(root)
     assert f"work out its time for the departure at {at(0, '10:30')}" in doubt  # The day before is the earliest, but it has rung for that.
     assert move(root, at(0, "07:30"))["wakes"] and problems(root) == []
+
+
+def test_a_repeat_doesnt_shorten_the_time_to_spare(root, clock):  # noqa: F811  # Review 9
+    clock(at(-1, "18:00")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00"))
+    clock(at(0, "07:00")), finish(root), move(root, at(0, "08:45"))
+    clock(at(0, "07:40")), record(root, "inbox", leg(0, "09:30"))
+    told = move(root, at(0, "06:30"))
+    assert "08:15" not in told["next_step"] and "tell the owner now" in told["next_step"]  # Three hours before 09:30 has passed.
+
+
+def test_an_alarm_that_was_too_late_already_isnt_kept(root, clock):  # noqa: F811  # Review 9
+    clock(at(0, "06:00")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "10:30"))
+    clock(at(0, "08:20")), record(root, "inbox", leg(0, "09:30"))
+    told = move(root, at(0, "06:30"))
+    assert "have to ring at" not in told["next_step"] and "stays" not in told["next_step"] and "tell the owner now" in told["next_step"]
+
+
+def test_a_departure_a_few_minutes_earlier_gets_its_time(root, clock):  # noqa: F811  # Review 10
+    clock(at(0, "08:20")), record(root, "inbox", leg(0, "11:50"))
+    assert "11:50" in problems(root)[0]
+    assert at(0, "08:50") in move(root, at(0, "07:50"))["next_step"]
+    assert move(root, at(0, "08:50"))["wakes"] and problems(root) == []
+
+
+def test_no_time_is_asked_for_a_departure_that_has_passed(root, clock):  # noqa: F811  # Review 11
+    clock(at(0, "09:00")), finish(root), move(root, at(0, "10:30"))
+    clock(at(0, "10:15")), record(root, "inbox", leg(0, "10:00"))
+    assert problems(root) == [] and reminder(root)["due_at"] == at(0, "10:30")
