@@ -222,9 +222,9 @@ def _unsettled(ledger, trip_id):
             whole = any(row["scheduled_departure"] == flight["scheduled_departure"] for row in open_ones)
             says = lambda row: zoned(row, "scheduled_departure", "origin") + (", landing " + zoned(row, "scheduled_arrival", "destination") if whole else "") + (" CANCELLED" if row["status"] == "cancelled" else "")
             found.append(f"{flight['carrier']} {flight['number']} saved for {says(flight)}, newer report says {says(open_ones[0])}" + "".join(f", another {says(row)}" for row in open_ones[1:]))
-    from .booking_follow_through import later_departure
+    from .booking_follow_through import unset_departures
     booked = {event["booking_action_id"] for event in ((ledger.get("trip", trip_id) or {}).get("fields") or {}).get("events") or [] if isinstance(event, dict) and isinstance(event.get("booking_action_id"), str)}
-    silent = [later[0].strftime("%Y-%m-%d %H:%M") for row in (ledger.list("action") if booked else ()) if isinstance(row["fields"], dict) and str(row["fields"].get("booking_action_id")) in booked and (later := later_departure(ledger, row))]
+    silent = [at.strftime("%Y-%m-%d %H:%M") for row in (ledger.list("action") if booked else ()) if isinstance(row["fields"], dict) and str(row["fields"].get("booking_action_id")) in booked for at in unset_departures(ledger, row)]
     unset = f"NO ALARM SET for the departure at {', '.join(sorted(set(silent))[:2])}: read this trip and settle it" if silent else ""
     return "; ".join(filter(None, [f"NOT SETTLED, name all of these times: {'; '.join(found[:2])}" if found else "", unset]))
 

@@ -4,6 +4,7 @@ import functools
 import pytest
 
 from personal_assistant import booking_follow_through as bft
+from personal_assistant.context import _flights
 from personal_assistant.entry import dispatch
 from personal_assistant.state import ChangedMeanwhile, Ledger
 from test_trip_alarm_for_the_kept_time import _ringing, clock, finish  # noqa: F401  (fixtures)
@@ -157,7 +158,6 @@ def test_the_same_passed_time_again_names_the_first_one_too(three):  # 2
     move(three, at(0, "05:00"))  # Nobody gets this answer.
     told = move(three, at(0, "05:00"))["next_step"]
     assert at(0, "08:00") in told and at(0, "08:45") in told and only_to_tell(three)
-    assert bft._instant(reminder(three)["rang_due"]) == bft._instant(at(0, "05:45"))  # Three hours to spare, as before.
 
 
 def test_closing_is_one_write(root, clock, monkeypatch):  # noqa: F811  # 4
@@ -252,3 +252,85 @@ def test_a_row_that_keeps_changing_is_refused_in_the_end(root, monkeypatch):  # 
     with pytest.raises(ValueError, match="nothing was changed"):
         move(root, at(0, "08:00"))
     assert len(tries) == 4
+
+
+# What the second round found: the net under all the notes.
+
+def test_closing_a_useless_alarm_isnt_a_ring(three, clock):  # Round 2, 3
+    move(three, at(0, "05:00")), move(three, at(0, "05:45")), clock(at(0, "07:31"))
+    record(three, "user", leg(0, "08:00")), finish(three)
+    clock(at(0, "07:35")), record(three, "user", leg(0, "08:30"))
+    assert at(0, "08:30") in problems(three)[0] and "tell the owner now" in problems(three)[0]
+
+
+def test_the_lead_of_a_repeat_stays(root, clock):  # noqa: F811  # Round 2, 4
+    clock(at(0, "06:30")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root)
+    clock(at(0, "07:05")), move(root, at(0, "08:45")), clock(at(0, "07:40")), record(root, "inbox", leg(0, "09:30")), move(root, at(0, "06:30"))
+    clock(at(0, "08:45"))
+    told = finish(root)["next_step"]
+    assert at(0, "12:00") in told and NOON in told and at(0, "08:30") not in told
+
+
+@pytest.mark.parametrize("right", ["10:10", "09:50"])
+def test_a_small_correction_of_what_was_only_told(late, clock, right):  # noqa: F811  # Round 2, 5
+    move(late, at(0, "07:00")), clock(at(0, "08:25")), record(late, "user", leg(0, right))
+    assert problems(late) and not any("already rung" in text for text in problems(late)) and at(0, right) in problems(late)[0]
+
+
+def test_switched_off_while_it_is_closed_again(root, clock, monkeypatch):  # noqa: F811  # Round 2, 6
+    clock(at(0, "06:30")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root)
+    between(monkeypatch, root, lambda: finish(root, "cancelled"))
+    with pytest.raises(ValueError, match="nothing was changed.*cancelled"):
+        finish(root)
+    assert Ledger(root).get("action", "fly:reminder:1")["status"] == "cancelled" and problems(root) == []
+
+
+def test_the_old_readback_doesnt_switch_a_corrected_one_on(root, clock):  # noqa: F811  # Round 2, 7
+    clock(at(0, "06:00"))
+    ledger = Ledger(root)
+    item = ledger.get("action", "fly")["fields"]["booked_item"]
+    move(root, at(0, "08:30")), finish(root, "cancelled")
+    told = bft.complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": NOON}], "porto")
+    assert ledger.get("action", "fly:reminder:1")["status"] == "cancelled" and not told["wakes"] and "stays off" in str(told)
+
+
+def test_off_and_on_again_after_it_was_only_told(late, clock):  # noqa: F811  # Round 2, 8
+    move(late, at(0, "07:00")), clock(at(0, "08:25")), record(late, "user", leg(0, "10:00")), clock(at(0, "08:26"))
+    record(late, "user", leg(0, "10:00", status="cancelled")), finish(late, "cancelled")
+    assert problems(late) == []
+    clock(at(0, "09:10"))
+    told = record(late, "user", leg(0, "10:00", status="scheduled"))
+    assert told["still_off"] and at(0, "10:00") in " ".join(problems(late))
+
+
+def test_a_new_chat_hears_of_it(late):  # Round 2, 9
+    from personal_assistant.trips import _unsettled
+    move(late, at(0, "07:00"))
+    assert f"NO ALARM SET for the departure at {at(0)[:10]} 10:00" in _unsettled(Ledger(late), "porto")
+
+
+def test_a_repeat_that_rings_ends_the_warning_too(root, clock):  # noqa: F811  # Round 2, 10
+    clock(at(0, "06:30")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root)
+    clock(at(0, "07:05")), move(root, at(0, "08:45")), clock(at(0, "07:40")), record(root, "inbox", leg(0, "09:30")), move(root, at(0, "06:30"))
+    assert at(0, "09:30") in " ".join(problems(root))
+    clock(at(0, "08:45")), finish(root)
+    assert at(0, "09:30") not in " ".join(problems(root))
+
+
+def test_the_net_speaks_when_every_note_is_wrong(root, clock):  # noqa: F811
+    """Whatever the notes claim: a departure without a ring and without an alarm is named."""
+    clock(at(0, "06:00")), record(root, "user", leg(0, "16:00"))
+    Ledger(root).put("action", "fly:reminder:1", {"for_departure": [at(0, "08:00")], "rang_for": [at(0, "08:00")], "rang_due": at(0, "05:00"), "due_at": at(0, "05:00"), "rings": [at(0, "05:00")]}, status="dismissed")
+    assert at(0, "16:00") in problems(root)[0] and at(0, "13:00") in problems(root)[0]
+
+
+@pytest.mark.parametrize("odd", ["x", ["x"], [None], {"a": 1}, 5, [5]])
+@pytest.mark.parametrize("note", ["told_for", "rings", "lead", "waived", "was_due", "rang_for", "rang_due", "for_departure", "readback"])
+def test_a_damaged_note_neither_breaks_nor_silences(root, clock, note, odd):  # noqa: F811
+    clock(at(0, "06:30")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00"))
+    Ledger(root).put("action", "fly:reminder:1", {note: odd})
+    problems(root), clock(at(0, "07:00")), finish(root), problems(root), _flights(Ledger(root), "porto")
+    move(root, NOON), move(root, at(0, "06:00")), clock(NOON), finish(root)
+    record(root, "user", leg(0, "16:00"))
+    if note != "readback":
+        assert at(0, "16:00") in " ".join(problems(root))

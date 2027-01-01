@@ -123,9 +123,9 @@ def _flights(ledger, trip_id: str) -> dict[str, Any]:
             continue
     if not shown:
         return {}
-    from .booking_follow_through import nothing_set, still_to_tell
+    from .booking_follow_through import problem_with
     booked = {event["booking_action_id"] for event in events if isinstance(event, dict) and isinstance(event.get("booking_action_id"), str)}
-    silent = [text for row in (ledger.list("action") if booked else ()) if isinstance(row["fields"], dict) and str(row["fields"].get("booking_action_id")) in booked and (text := " ".join(filter(None, [nothing_set(ledger, row), still_to_tell(ledger, row)])))]
+    silent = [text for row in (ledger.list("action") if booked else ()) if isinstance(row["fields"], dict) and str(row["fields"].get("booking_action_id")) in booked and (text := problem_with(ledger, row, doubts=False))]
     notes = ["What PA last saved about these flights, not the airline's live times.", *unsettled, *dict.fromkeys(silent)]
     both = [f for f, raw in zip(flights, stored) if raw.get("separate") and f.get("status") != "cancelled" and not f.get("twice")]
     for name in dict.fromkeys(f"{f['carrier']} {f['number']}" for f in both):
