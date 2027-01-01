@@ -1,6 +1,7 @@
 """Process-local scope index for the native PA pre-tool hook."""
 from __future__ import annotations
 
+import copy
 import errno
 import logging
 import sqlite3
@@ -42,6 +43,19 @@ _SCOPE_INDEXES: dict[tuple[str, str], set[tuple[str, str, str]]] = {}
 
 class NativeActionAuthorizationStore(ActionAuthorizationStore):
     """Authorization store with a conservative process-local scope index."""
+
+    def as_received(self, tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
+        """Hermes repairs a model's arguments to the tool's schema only after this hook has seen them, so PA does the same first."""
+        try:
+            from tools.arg_coercion import coerce_tool_args
+            repaired = tool_args
+            for _ in range(3):  # Hermes does it more than once on the way, and one repair can make the next one possible.
+                before, repaired = repaired, coerce_tool_args(tool_name, copy.deepcopy(repaired))
+                if repaired == before:
+                    break
+        except Exception:  # Another Hermes, or a schema it can't read: the loose comparison still holds.
+            return tool_args
+        return repaired if isinstance(repaired, dict) else tool_args
 
     def __init__(self, ledger, profile_id: str):
         self._scope_lock = _SCOPE_LOCK
