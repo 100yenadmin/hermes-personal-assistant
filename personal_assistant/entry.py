@@ -410,7 +410,7 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
         from . import booking_follow_through as bft
-        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, NO_USE, TOO_LATE, _close, _instant, _rang, _rings, _to_spare, as_it_rang, closed_early, for_departure, keeps_alarm, knows_departure, meant_for, moves_reminder, net, nothing_set, once_more, outdated, reminder_wake, repeats, rung, same_instant, snoozed, still_to_tell, times_before, told_now, unserved, with_wake
+        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, NO_USE, TOO_LATE, _close, _instant, _rang, _rings, _to_spare, as_it_rang, closed_early, for_departure, keeps_alarm, knows_departure, meant_for, moves_reminder, net, nothing_set, once_more, outdated, problem_with, reminder_wake, repeats, rung, same_instant, snoozed, still_to_tell, times_before, told_now, unserved, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted, put_off_done, unrung = "", False, ""
 
@@ -426,7 +426,9 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
             if data.get("status") == "dismissed" and existing["status"] == "pending" and not same_instant(existing["fields"].get("due_at"), seen["fields"].get("due_at")):
                 raise ValueError(f"nothing was changed. Another step has just set this reminder to ring at {existing['fields'].get('due_at')}, so it isn't done: leave it pending, unless the owner wants no alarm.")
         if booked and data.get("status") == "dismissed" and existing["status"] == "cancelled":
-            return {**existing, "next_step": "This reminder is switched off and stays off. Set no alarm for it unless the owner asks for one."}  # The owner was faster than the one that closes it.
+            # The owner, or the news that the booking is off, was faster than the one that closes it.
+            return {**existing, "next_step": "This reminder went off with its booking and stays like that. " + problem_with(ledger, existing) if existing["fields"].get("auto_off") else
+                    "This reminder is switched off and stays off. Set no alarm for it unless the owner asks for one."}
         if booked:
             if data.get("status") == "dismissed" == existing["status"]:
                 fields.pop("due_at", None)  # Closed twice: PA may have put back the time of the first ring, so this one isn't a new time.
@@ -524,6 +526,8 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
             if not wake and booked and (meant := meant_for(fields)) and data.get("status") == "pending":  # Nothing can ring at a time that has passed: the owner is told now.
                 before = fields["told_for"] if isinstance(fields.get("told_for"), list) else existing["fields"]["told_for"] if isinstance(existing["fields"].get("told_for"), list) else []
                 fields["told_for"] = [*(at for at in before if at != meant.isoformat()), meant.isoformat()]
+            elif wake and booked and (meant := meant_for(fields)) and isinstance(told := fields.get("told_for", existing["fields"].get("told_for")), list) and told:  # An alarm is set for it after all.
+                fields["told_for"] = [at for at in told if not (isinstance(_instant(at), dt.datetime) and _close(_instant(at), [meant]))]
             earlier = times_before(existing["fields"])
             return armable(save({**fields, "was_due": earlier}), wake, before=any(same_instant(at, fields["due_at"]) for at in earlier))
         if doubted and doubted != BOOKING_OFF and data.get("status", "pending") == "pending":  # The same time, confirmed: it may have no alarm yet.

@@ -523,7 +523,7 @@ def unserved(ledger, reminder):
         if any(flight.get("status") in {"departed", "landed"} and _instant(flight["scheduled_departure"]) in _rang(fields) and all(flight[key] == found[1][key] for key in ("carrier", "number", "origin")) for flight in found[2]):
             return [], []  # They have flown.
         zone, rings = ZoneInfo(found[1]["origin_timezone"]), _instant(fields.get("due_at"))
-        others = [other for n in range(1, 4) if (other := ledger.get("action", f"{identity}:reminder:{n}")) and other["action_id"] != reminder["action_id"]]
+        others = [other for n in range(1, 4) if (other := ledger.get("action", f"{identity}:reminder:{n}")) and other["action_id"] != reminder["action_id"] and not _overdue(other)]
         waived = [_instant(at) for at in fields["waived"]] if isinstance(fields.get("waived"), list) else []
         none, told = [], []
         possible = sorted({at for at in _possible(found, reminder, _open_days(found, reminder)) if at > _now()})
@@ -541,10 +541,16 @@ def unserved(ledger, reminder):
         return [], []  # An odd row proves nothing.
 
 
+def _overdue(reminder):
+    """Whether it should have rung a while ago and isn't closed: that proves nothing."""
+    due = _instant(reminder["fields"].get("due_at"))
+    return reminder["status"] == "pending" and isinstance(due, dt.datetime) and due <= _now() - dt.timedelta(minutes=15)
+
+
 def not_closed(ledger, reminder):
     """What to do about one that should have rung and isn't closed, while a departure is still ahead that nothing else rang for: PA can't know whether the owner heard it."""
-    fields, due = reminder["fields"], _instant(reminder["fields"].get("due_at"))
-    if reminder["status"] != "pending" or not isinstance(due, dt.datetime) or due > _now() - dt.timedelta(minutes=15) or unserved(ledger, reminder) != ([], []) or not unserved(ledger, {**reminder, "fields": {**fields, "no_wake": fields["due_at"]}})[0]:
+    fields = reminder["fields"]
+    if not _overdue(reminder) or unserved(ledger, reminder) != ([], []) or not unserved(ledger, {**reminder, "fields": {**fields, "no_wake": fields["due_at"]}})[0]:
         return ""
     return (f"The reminder \"{' '.join(str(fields.get('title') or '').split())[:80]}\" ({reminder['action_id']}) was due at {fields['due_at']} and isn't closed, so PA can't know whether it rang. "
             "If the owner has heard it, or knows, set it to dismissed with action_upsert. If not, tell them now, and then set it to dismissed.")
@@ -705,7 +711,7 @@ def outdated(ledger, reminder):
             if counts is None and (told := [at for at in _possible(found, reminder, _open_days(found, reminder)) if _close(at, _told(reminder["fields"])) and not _close(at, _rang(reminder["fields"]))]):
                 if isinstance(rings, dt.datetime) and any(rings < at for at in told):
                     return ""  # It hasn't rung for that one: PA only asked for the owner to be told. Once more is better than not at all.
-                return (f"{NO_USE}. Set it to dismissed with action_upsert, and cancel its wake if pulse list shows one. If it is ringing now, say nothing about it. Otherwise tell the owner now that no alarm will ring "
+                return (f"{NO_USE}. Set it to dismissed with action_upsert, and cancel its wake if pulse list shows one. If it is ringing now, say nothing about it. Otherwise tell the owner now that this reminder can't ring in time any more "
                         f"for the departure at {' or '.join(at.astimezone(ZoneInfo(taken['origin_timezone'])).isoformat() for at in sorted(told))}.")
             if counts is None:
                 return (f"{ALREADY_RUNG} this flight's departure, and no other one is left. Set it to dismissed with action_upsert, and cancel its wake if pulse list shows one. "

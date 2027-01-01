@@ -486,3 +486,29 @@ def test_a_readback_with_its_wake_ends_the_reminder_of_it(root, clock):  # noqa:
     item = {**ledger.get("action", "fly")["fields"]["booked_item"], "start": at(0, "09:15"), "end": at(0, "10:15")}
     assert bft.complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at(0, "09:05")}], "porto")["wakes"]
     assert "No alarm was set" not in " ".join(problems(root))
+
+
+# Round 5
+
+def test_off_with_its_booking_isnt_a_no(root, clock):  # noqa: F811  # Round 5, 2
+    clock(at(0, "08:50")), record(root, "user", leg(0, status="cancelled")), finish(root, "cancelled")
+    clock(at(0, "08:55")), record(root, "user", leg(0, status="scheduled"))
+    clock(at(0, "08:56"))
+    told = finish(root)["next_step"]
+    assert "went off with its booking" in told and "unless the owner asks" not in told and NOON in told
+
+
+def test_set_after_it_was_told_it_can_be_left_open_too(root, clock):  # noqa: F811  # Round 5, 3
+    clock(at(0, "08:20")), record(root, "user", leg(0, "10:00")), move(root, at(0, "07:00"))
+    clock(at(0, "08:25"))
+    assert move(root, NOON)["wakes"] and not reminder(root)["told_for"]
+    clock(at(0, "09:25"))
+    assert "isn't closed" in problems(root)[0]
+
+
+def test_two_that_arent_closed_dont_vouch_for_each_other(root, clock):  # noqa: F811  # Round 5, 4
+    clock(at(-1, "12:00"))
+    ledger = Ledger(root)
+    bft.complete(ledger, "fly", ledger.get("action", "fly")["fields"]["booked_item"], [{"label": "Leave for the airport", "due_at": NOON}, {"label": "Go to the gate", "due_at": at(0, "11:15")}], "porto")
+    clock(at(0, "11:31"))
+    assert len([text for text in problems(root) if "isn't closed" in text]) == 2
