@@ -23,7 +23,10 @@ LedgerPermissionError = legacy.LedgerPermissionError
 
 
 class ChangedMeanwhile(ValueError):
-    """Another step changed a row between reading and writing it."""
+    """Another step changed a row between reading and writing it. `seen` is the row as it was read."""
+    def __init__(self, identity, seen):
+        super().__init__(f"{identity} was changed by another step in between")
+        self.seen = seen
 
 
 def now():
@@ -142,7 +145,7 @@ class Ledger:
             old = conn.execute(f"select * from {table} where {key}=?", (identity,)).fetchone()
             # `seen`: the row as the caller read it. What was decided from it only counts while it is still that row.
             if seen is not None and (not old or legacy.row_to_dict(old) != seen):
-                raise ChangedMeanwhile(identity)
+                raise ChangedMeanwhile(identity, seen)
             if kind == "action":
                 if action_type == "transaction" or (old and old["action_type"] == "transaction"):
                     raise ValueError("use transaction operations for transaction records")

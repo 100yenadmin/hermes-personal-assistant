@@ -6,6 +6,7 @@ from personal_assistant.context import _flights
 from personal_assistant.entry import dispatch
 from personal_assistant.state import Ledger
 from test_trip_alarm_for_the_kept_time import _ringing, clock, finish, status  # noqa: F401  (fixtures)
+from test_trip_late_news import only_to_tell
 from test_trip_saved_twice import at, leg, move, problems, record, reminder, root  # noqa: F401
 
 
@@ -97,13 +98,13 @@ def test_e_told_now_for_one_departure_and_an_alarm_for_the_next(root, clock, aga
     told = finish(root)["next_step"]
     assert at(0, "09:30") in told and "tell the owner now" in told and at(0, "12:00") in told and at(0, "09:00") in told
     [doubt] = problems(root)
-    assert at(0, "12:00") in doubt and at(0, "09:00") in doubt and at(0, "09:30") not in doubt  # Said once; the owner has been told.
-    assert move(root, at(0, "09:00"))["wakes"] and problems(root) == []
+    assert at(0, "12:00") in doubt and at(0, "09:00") in doubt and at(0, "09:30") in doubt  # Said until it is settled: nobody knows whether the owner has heard it.
+    assert move(root, at(0, "09:00"))["wakes"] and only_to_tell(root) and at(0, "09:30") in problems(root)[0]
     if right:
         record(root, "user", leg(0, right))
-        assert problems(root) == []
+        assert problems(root) == [] if right == "12:00" else problems(root) and only_to_tell(root)
     clock(at(0, "09:00"))  # Also for 09:30: PA only asked for the owner to be told of that one, so the alarm rings once more.
-    assert problems(root) == [] and "next_step" not in finish(root) and problems(root) == []
+    assert only_to_tell(root) and "next_step" not in finish(root) and problems(root) == []
 
 
 def test_the_alarm_that_went_off_gives_the_time_to_spare(root, clock):  # noqa: F811  # Review 1

@@ -9,6 +9,11 @@ from test_trip_alarm_for_the_kept_time import _ringing, clock, finish, status  #
 from test_trip_saved_twice import at, leg, move, problems, record, reminder, root  # noqa: F401
 
 
+def only_to_tell(root):  # noqa: F811
+    """Nothing is wrong with the alarm. PA only goes on naming the departure that none could ring for, since it can't know whether the owner has heard it."""
+    return all(text.startswith("No alarm could ring in time any more for the departure at") for text in problems(root))
+
+
 @pytest.fixture
 def late(root, clock):  # noqa: F811
     """Saved for 12:00, the alarm is set for 09:00. At 08:20 a mail says 10:00, for which it should have rung at 07:00."""
@@ -23,7 +28,9 @@ def test_a_time_that_has_passed_doesnt_replace_the_alarm(late, clock):  # noqa: 
     assert reminder(late)["due_at"] == at(0, "09:00") and told["status"] == "pending"
     for word in ("tell the owner now", at(0, "07:00"), at(0, "10:00"), at(0, "09:00"), at(0, "12:00")):
         assert word in told["next_step"]
-    assert problems(late) == [] and "no alarm is set" not in _flights(Ledger(late), "porto")["flights_note"]
+    assert len(problems(late)) == 1 and only_to_tell(late) and at(0, "10:00") in problems(late)[0]
+    note = _flights(Ledger(late), "porto")["flights_note"]
+    assert "no alarm is set" not in note and problems(late)[0] in note
     clock(at(0, "09:00"))
     assert "next_step" not in finish(late) and problems(late) == []
 
@@ -33,13 +40,15 @@ def test_the_owner_decides_after_that(late, clock, right):  # noqa: F811
     move(late, at(0, "07:00")), clock(at(0, "08:30"))
     record(late, "user", leg(0, right))
     # Also for 10:00: whether the warning reached the owner isn't known, so the alarm rings once more.
-    assert problems(late) == [] and reminder(late)["due_at"] == at(0, "09:00")
+    assert (problems(late) == [] if right == "12:00" else problems(late) and only_to_tell(late)) and reminder(late)["due_at"] == at(0, "09:00")
+    clock(at(0, "09:00"))
+    assert "next_step" not in finish(late) and problems(late) == []
 
 
 def test_the_same_mail_again_doesnt_start_it_all_over(late):
     move(late, at(0, "07:00"))
-    assert "tell_owner" not in record(late, "inbox", leg(0, "10:00")) or problems(late) == []
-    assert problems(late) == [] and reminder(late)["due_at"] == at(0, "09:00")
+    record(late, "inbox", leg(0, "10:00"))
+    assert only_to_tell(late) and reminder(late)["due_at"] == at(0, "09:00")
 
 
 def test_a_still_earlier_time_that_has_passed_too(late, clock):  # noqa: F811
@@ -47,7 +56,7 @@ def test_a_still_earlier_time_that_has_passed_too(late, clock):  # noqa: F811
     record(late, "inbox", leg(0, "09:40"))
     assert "09:40" in " ".join(problems(late))
     move(late, at(0, "06:40"))
-    assert reminder(late)["due_at"] == at(0, "09:00") and problems(late) == []
+    assert reminder(late)["due_at"] == at(0, "09:00") and only_to_tell(late) and at(0, "09:40") in problems(late)[0] and at(0, "10:00") in problems(late)[0]
 
 
 def test_the_next_days_alarm_stays(root, clock):  # noqa: F811

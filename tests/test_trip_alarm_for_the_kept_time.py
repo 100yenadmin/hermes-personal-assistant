@@ -113,7 +113,8 @@ def test_the_other_open_day_counts_too(root, clock):  # noqa: F811
 
 def test_only_an_alarm_that_rang_leaves_one_missing(early, clock):  # Codex 5
     clock(at(0, "05:30"))
-    assert "next_step" not in finish(early) and problems(early) == []  # Dismissed on purpose, before its time.
+    told = finish(early)["next_step"]  # On purpose, or because it was moved while it was ringing: said once.
+    assert "hasn't rung: now nothing rings for it" in told and at(0, "07:00") in told and problems(early) == []
 
 
 @pytest.mark.parametrize("state", ["completed", "confirmed"])

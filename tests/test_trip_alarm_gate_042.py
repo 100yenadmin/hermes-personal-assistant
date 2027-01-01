@@ -5,8 +5,9 @@ import pytest
 
 from personal_assistant import booking_follow_through as bft
 from personal_assistant.entry import dispatch
-from personal_assistant.state import Ledger
+from personal_assistant.state import ChangedMeanwhile, Ledger
 from test_trip_alarm_for_the_kept_time import _ringing, clock, finish  # noqa: F401  (fixtures)
+from test_trip_late_news import only_to_tell
 from test_trip_saved_twice import at, leg, move, problems, record, reminder, root  # noqa: F401
 
 NOON = at(0, "09:00")  # The alarm for the departure at 12:00.
@@ -28,7 +29,7 @@ def test_a_third_departure_keeps_its_alarm(three, clock):  # noqa: F811
     assert at(0, "08:45") in problems(three)[0]  # The second one is asked about by itself.
     told = move(three, at(0, "05:45"))
     assert "tell the owner now" in told["next_step"] and at(0, "08:45") in told["next_step"] and reminder(three)["due_at"] == NOON
-    assert problems(three) == []
+    assert only_to_tell(three) and at(0, "08:00") in problems(three)[0] and at(0, "08:45") in problems(three)[0]
     clock(NOON)
     assert problems(three) == [] and "next_step" not in finish(three)
 
@@ -39,8 +40,11 @@ def test_the_owner_settles_on_one_of_three(three, right):
     record(three, "user", leg(0, right))
     if right == "12:00":
         assert problems(three) == [] and reminder(three)["due_at"] == NOON
-    else:  # Gone before the alarm rings: it mustn't.
-        assert problems(three) != []
+    else:  # Nothing has rung for it, so PA doesn't say so, and asks for the owner to be told.
+        [text] = problems(three)
+        assert "already rung" not in text and "rings too late" in text and at(0, right) in text and "tell the owner now" in text
+        finish(three)
+        assert only_to_tell(three) and at(0, right) in problems(three)[0]
 
 
 def test_an_alarm_that_rings_after_all_of_them_isnt_kept(three):
@@ -66,7 +70,7 @@ def test_a_lost_answer_is_given_again(late):
     move(late, at(0, "07:00"))  # Nobody gets this answer.
     told = move(late, at(0, "07:00"))["next_step"]
     assert at(0, "10:00") in told and "tell the owner now" in told and reminder(late)["due_at"] == NOON
-    assert move(late, at(0, "07:00"))["next_step"] == told
+    assert only_to_tell(late) and at(0, "10:00") in problems(late)[0]
 
 
 @pytest.mark.parametrize("source", ["user", "observer"])
@@ -135,3 +139,116 @@ def test_a_wake_for_a_time_it_was_set_for_before(root, clock):  # noqa: F811
         assert "An older wake for the new time may still be there" in back["next_step"] and "Nothing rings" not in back["next_step"]
         assert "Nothing rings at the new time yet" in move(root, at(0, again))["next_step"]
         clock(at(0, again)), finish(root)
+
+
+# What the Codex reader found in the first version of these fixes.
+
+def test_closed_again_it_still_names_what_no_alarm_could_ring_for(root, clock):  # noqa: F811  # 1
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "09:00")), move(root, at(0, "06:00"))
+    clock(at(0, "06:40")), record(root, "inbox", leg(0, "09:30")), clock(at(0, "06:45"))
+    first, second = finish(root)["next_step"], finish(root)["next_step"]  # Nobody gets the first answer.
+    for text in (first, second):
+        assert at(0, "09:30") in text and "tell the owner now" in text and at(0, "12:00") in text
+    record(root, "user", leg(0, "09:30"))
+    assert at(0, "09:30") in problems(root)[0]
+
+
+def test_the_same_passed_time_again_names_the_first_one_too(three):  # 2
+    move(three, at(0, "05:00"))  # Nobody gets this answer.
+    told = move(three, at(0, "05:00"))["next_step"]
+    assert at(0, "08:00") in told and at(0, "08:45") in told and only_to_tell(three)
+    assert bft._instant(reminder(three)["rang_due"]) == bft._instant(at(0, "05:45"))  # Three hours to spare, as before.
+
+
+def test_closing_is_one_write(root, clock, monkeypatch):  # noqa: F811  # 4
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "09:00")), move(root, at(0, "06:00"))
+    clock(at(0, "06:40")), record(root, "inbox", leg(0, "09:30")), clock(at(0, "06:45"))
+    real, writes = Ledger.put, []
+
+    @functools.wraps(real)
+    def put(self, *args, **kwargs):
+        writes.append(args[:2])
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Ledger, "put", put)
+    finish(root)
+    assert writes == [("action", "fly:reminder:1")]
+
+
+@pytest.mark.parametrize("auto_off", [True, False])
+def test_no_more_alarms_while_it_is_set_again(root, clock, monkeypatch, auto_off):  # noqa: F811  # 5
+    clock(at(0, "06:30")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root)
+    if auto_off:
+        Ledger(root).put("action", "fly:reminder:1", {"auto_off": True}, status="cancelled")
+    off = lambda: dispatch(root, {"operation": "action_upsert", "data": {"action_id": "fly:reminder:1", "action_type": "commitment", "status": "cancelled", "fields": {"auto_off": False}}})
+    between(monkeypatch, root, off)
+    with pytest.raises(ValueError, match="nothing was changed.*cancelled"):
+        move(root, NOON)
+    assert Ledger(root).get("action", "fly:reminder:1")["status"] == "cancelled"
+
+
+def test_moved_while_it_is_closed(root, clock, monkeypatch):  # noqa: F811  # 6
+    clock(NOON)
+    between(monkeypatch, root, lambda: move(root, at(0, "10:00")))
+    with pytest.raises(ValueError, match="nothing was changed.*ring at"):
+        finish(root)
+    row = Ledger(root).get("action", "fly:reminder:1")
+    assert row["status"] == "pending" and row["fields"]["due_at"] == at(0, "10:00")
+
+
+def test_moved_just_before_it_is_closed_is_said(root, clock):  # noqa: F811  # 6, one after the other
+    clock(NOON), move(root, at(0, "10:00"))
+    assert "hasn't rung: now nothing rings for it" in finish(root)["next_step"]
+
+
+@pytest.mark.parametrize("left_out", [False, True])
+def test_no_more_alarms_while_the_booking_is_read_back(root, clock, monkeypatch, left_out):  # noqa: F811  # 7
+    ledger = Ledger(root)
+    item = ledger.get("action", "fly")["fields"]["booked_item"]
+    clock(at(0, "06:00"))
+    real, done = Ledger.put, []
+
+    @functools.wraps(real)
+    def put(self, *args, **kwargs):
+        if args[:2] == ("action", "fly:reminder:1") and not done:
+            done.append(True), finish(root, "cancelled")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Ledger, "put", put)
+    told = bft.complete(ledger, "fly", item, [] if left_out else [{"label": "Leave for the airport", "due_at": NOON}], "porto")
+    row = ledger.get("action", "fly:reminder:1")
+    assert done and row["status"] == "cancelled" and not row["fields"].get("auto_off") and not told["wakes"]
+
+
+def test_only_a_real_ring_is_noted_as_one(three, clock):  # 8: what an older version reads after going back
+    move(three, at(0, "05:00")), move(three, at(0, "05:45"))
+    assert "rang_for" not in reminder(three)
+    clock(NOON), finish(three)
+    assert bft._instant(reminder(three)["rang_for"][-1]) == bft._instant(at(0, "12:00"))
+
+
+def test_a_ring_of_an_older_row_is_noted_too(root, clock):  # noqa: F811  # 9
+    Ledger(root).put("action", "fly:reminder:1", {}, remove=["for_departure", "readback"])
+    clock(NOON), finish(root)
+    clock(at(0, "09:10")), record(root, "user", leg(0, "16:00"))
+    assert at(0, "16:00") in problems(root)[0] and at(0, "13:00") in problems(root)[0]
+
+
+def test_the_same_time_again_gives_its_wake_again(root, clock):  # noqa: F811  # Story 4: the answer with the wake was lost
+    clock(at(-1, "20:00")), record(root, "inbox", leg(0, "10:00"))
+    first = move(root, at(0, "07:00"))
+    again = move(root, at(0, "07:00"))
+    assert again["wakes"] == first["wakes"] and "if pulse list shows no active wake" in again["next_step"]
+
+
+def test_a_row_that_keeps_changing_is_refused_in_the_end(root, monkeypatch):  # noqa: F811
+    tries = []
+
+    def put(self, kind, identity, fields, seen=None, /, *, remove=(), status=None, action_type=None):
+        tries.append(seen)
+        raise ChangedMeanwhile(identity, seen)
+
+    monkeypatch.setattr(Ledger, "put", put)
+    with pytest.raises(ValueError, match="nothing was changed"):
+        move(root, at(0, "08:00"))
+    assert len(tries) == 4
