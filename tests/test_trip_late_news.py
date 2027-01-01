@@ -32,10 +32,8 @@ def test_a_time_that_has_passed_doesnt_replace_the_alarm(late, clock):  # noqa: 
 def test_the_owner_decides_after_that(late, clock, right):  # noqa: F811
     move(late, at(0, "07:00")), clock(at(0, "08:30"))
     record(late, "user", leg(0, right))
-    if right == "12:00":
-        assert problems(late) == [] and reminder(late)["due_at"] == at(0, "09:00")
-    else:  # The owner has been told; the alarm for 12:00 has nothing left to say.
-        assert "already rung" in problems(late)[0]
+    # Also for 10:00: whether the warning reached the owner isn't known, so the alarm rings once more.
+    assert problems(late) == [] and reminder(late)["due_at"] == at(0, "09:00")
 
 
 def test_the_same_mail_again_doesnt_start_it_all_over(late):

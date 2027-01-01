@@ -22,6 +22,10 @@ _spec.loader.exec_module(legacy)
 LedgerPermissionError = legacy.LedgerPermissionError
 
 
+class ChangedMeanwhile(ValueError):
+    """Another step changed a row between reading and writing it."""
+
+
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
@@ -128,7 +132,7 @@ class Ledger:
             raise ValueError("record kind must be trip or action")
         return ("trips", "trip_id") if kind == "trip" else ("actions", "action_id")
 
-    def put(self, kind, identity, fields, *, remove=(), invalidate=None, title=None, status=None, action_type=None, trip_id=None, provider=None):
+    def put(self, kind, identity, fields, seen=None, /, *, remove=(), invalidate=None, title=None, status=None, action_type=None, trip_id=None, provider=None):
         table, key = self._table(kind)
         if not identity:
             raise ValueError("record identity required; allocate once before execution")
@@ -136,6 +140,9 @@ class Ledger:
         with self.connect() as conn:
             conn.execute("begin immediate")
             old = conn.execute(f"select * from {table} where {key}=?", (identity,)).fetchone()
+            # `seen`: the row as the caller read it. What was decided from it only counts while it is still that row.
+            if seen is not None and (not old or legacy.row_to_dict(old) != seen):
+                raise ChangedMeanwhile(identity)
             if kind == "action":
                 if action_type == "transaction" or (old and old["action_type"] == "transaction"):
                     raise ValueError("use transaction operations for transaction records")

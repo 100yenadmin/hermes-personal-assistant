@@ -272,6 +272,11 @@ def _rang(fields):
     return {_instant(at) for at in fields.get("rang_for") or []} if isinstance(fields.get("rang_for"), list) else set()
 
 
+def _only_told(fields):
+    """The departures whose alarm would have been due already, so that PA only asked for the owner to be told. Whether that reached the owner isn't known."""
+    return {_instant(at) for at in fields["told_for"]} & _rang(fields) if isinstance(fields.get("told_for"), list) else set()
+
+
 def _open_days(found, reminder):
     """The flight and the other days that may still be the owner's. Once a reminder has rung, also after the first of them has passed: until the owner answers, the other one may be theirs."""
     from .trip_math import maybe_one
@@ -424,7 +429,7 @@ def nothing_set(ledger, reminder):
 
 
 def told_now(ledger, reminder):
-    """(What to note, what to say) if a reminder has just been closed and the alarm for the next departure would have been due already, but another one can still ring for a later one. Else None.
+    """(What to note as rung for, which of them the owner is only told about, what to say) if a reminder has just been closed and the alarm for the next departure would have been due already, but another one can still ring for a later one. Else None.
 
     The owner hears of the first ones now, so they count as rung for."""
     told, row = [], reminder
@@ -435,7 +440,7 @@ def told_now(ledger, reminder):
     if not told or not later:
         return None
     times = " and ".join(at.isoformat() for at in told)
-    return row["fields"]["rang_for"], f"The flight may also leave at {times}. An alarm for that would have been due already, so tell the owner now. " + nothing_set(ledger, row)
+    return row["fields"]["rang_for"], _add_told(reminder["fields"], [at.astimezone(dt.timezone.utc).isoformat() for at in told]), f"The flight may also leave at {times}. An alarm for that would have been due already, so tell the owner now. " + nothing_set(ledger, row)
 
 
 def for_departure(ledger, reminder):
@@ -446,6 +451,10 @@ def for_departure(ledger, reminder):
         return [counts.isoformat()] if found and found[1] and (counts := _counts(found, reminder)[0]) else None
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
+
+
+def _add_told(fields, departures):
+    return [*(at for at in (fields.get("told_for") if isinstance(fields.get("told_for"), list) else []) if at not in departures), *departures]
 
 
 def keeps_alarm(ledger, reminder, due_at):
@@ -469,17 +478,25 @@ def keeps_alarm(ledger, reminder, due_at):
         # With the same time to spare an alarm can still ring for the next departure: a wrong date, more time wanted, or the same passed time once more.
         text = f"{due_at} has already passed, so nothing was changed: the alarm at {fields['due_at']} stays. If the owner has to leave now, tell them now. "
         if _instant(missed[0]) == was:
+            # The answer that asked for this may have been lost.
+            if told := sorted(at for at in _only_told(fields) if at > _now() and _still_possible(ledger, reminder, at)):
+                zone = ZoneInfo(_booked_flight(ledger, str(fields["booking_action_id"]), str(fields.get("trip_ref") or ""))[1]["origin_timezone"])
+                text += f"Nothing can ring for the departure at {' or '.join(at.astimezone(zone).isoformat() for at in told)} any more: if the owner hasn't heard that, tell the owner now, with every departure time that is open. "
             return {}, text + "If another time was meant, save that.", True
         zone = ZoneInfo(_booked_flight(ledger, str(fields["booking_action_id"]), str(fields.get("trip_ref") or ""))[1]["origin_timezone"])
         return {}, text + (f"But that alarm is for another departure. For the one at {_instant(missed[0]).astimezone(zone).isoformat()} it would have to ring at {(_instant(missed[0]) - spare).astimezone(rings.tzinfo).isoformat()}, "
                            "with the same time to spare: save that as due_at, or another time that is still ahead."), False
     rang_for = [*(at for at in (fields.get("rang_for") if isinstance(fields.get("rang_for"), list) else []) if at != missed[0]), missed[0]]
     told = {**reminder, "status": "dismissed", "fields": {**fields, "for_departure": missed, "due_at": due_at, "rang_for": rang_for}}
-    later = later_departure(ledger, told, alone=True)
-    if not later or not rings < later[0]:
+    row, later = told, later_departure(ledger, told, alone=True)
+    while later and not rings < later[0]:
+        # The alarm is too late for this one, too, but it may be right for one after it. This one is asked about by itself afterwards.
+        row = {**row, "fields": {**row["fields"], "rang_for": [later[0].astimezone(dt.timezone.utc).isoformat(), *row["fields"]["rang_for"]]}}
+        later = later_departure(ledger, row, alone=True)
+    if not later:
         return None
     # The alarm stays for the departure it was set for; whether it fits what is open now is checked as always. A repeat goes on belonging to the ring it repeats.
-    notes = {"rang_for": rang_for, "for_departure": fields["for_departure"] if isinstance(was, dt.datetime) else for_departure(ledger, told), **({} if fields.get("snoozed") else {"rang_due": due_at})}
+    notes = {"rang_for": rang_for, "told_for": _add_told(fields, missed), "for_departure": fields["for_departure"] if isinstance(was, dt.datetime) else for_departure(ledger, row), **({} if fields.get("snoozed") else {"rang_due": due_at})}
     show = lambda at: at.astimezone(later[0].tzinfo).isoformat()
     return notes, (f"{due_at} has already passed, so nothing can ring for the departure at {show(_instant(missed[0]))}: tell the owner now, with every departure time that is open. "
                    f"The reminder's time wasn't changed: its alarm at {fields['due_at']} stays, because the flight may still leave at {show(later[0])}."), True
@@ -548,6 +565,8 @@ def outdated(ledger, reminder):
         own, taken, *_ = found
         try:
             (counts, still_open), rings, was = _counts(found, reminder), _instant(reminder["fields"].get("due_at")), _instant(meant[0])
+            if counts is None and isinstance(rings, dt.datetime) and any(rings < at for at in _possible(found, reminder, _open_days(found, reminder)) if at in _only_told(reminder["fields"])):
+                return ""  # It hasn't rung for that one: PA only asked for the owner to be told. Once more is better than not at all.
             if counts is None:
                 return (f"{ALREADY_RUNG} this flight's departure, and no other one is left. Set it to dismissed with action_upsert, and cancel its wake if pulse list shows one. "
                         "If it is ringing now, say nothing about it.")
@@ -703,6 +722,12 @@ def _instant(text):
     return due if due.utcoffset() is not None else text
 
 
+def times_before(fields):
+    """The times still ahead for which this reminder was set before, the present one included."""
+    was = fields.get("was_due") if isinstance(fields.get("was_due"), list) else []
+    return [at for at in dict.fromkeys([*was, fields.get("due_at")]) if isinstance(_instant(at), dt.datetime) and _instant(at) > _now()][-5:]
+
+
 def same_instant(one, other):
     one, other = _instant(one), _instant(other)
     return isinstance(one, dt.datetime) and one == other
@@ -728,14 +753,16 @@ def _slots(ledger, identity, reminders):
     return [found[i] if i in found else places.pop(0) for i in range(len(reminders))], {n: saved[n] for n in found.values()}, saved
 
 
-def with_wake(row, wake, back=False):
-    """A moved reminder's row, or one that is on again, with the wake it needs."""
+def with_wake(row, wake, back=False, before=False):
+    """A moved reminder's row, or one that is on again, with the wake it needs. `before`: it was set for this very time once before."""
     if row["status"] != "pending":
         return row
     if back and wake:
         return {**row, "wakes": [wake], "next_step": "It may have no alarm any more: if pulse list shows no active wake whose note names this action_id and this due_at, " + ARM}
     if not wake:
         return {**row, "next_step": "That time has already passed, so nothing will ring: tell the owner now."}
+    if before:  # Asked for all the same: a second wake for one time finds the reminder done and stays silent, a missing one costs the alarm.
+        return {**row, "wakes": [wake], "next_step": "The wake for the time before stays silent now. An older wake for the new time may still be there, but it may also be gone. Set it in any case, a second one stays silent: " + ARM}
     return {**row, "wakes": [wake], "next_step": "Nothing rings at the new time yet, and the old wake now stays silent: " + ARM}
 
 
@@ -822,7 +849,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
             reminder_ids.append(reminder_id)
             continue
         ledger.put("action", reminder_id, fields, action_type="commitment", status=None if keep else "pending",
-                   remove=["auto_off", "left_out", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"]), *([] if same else ["after_departure"]), *([] if replayed else ["rang_for", "rang_due", "snoozed"])])
+                   remove=["auto_off", "left_out", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"]), *([] if same else ["after_departure"]), *([] if replayed else ["rang_for", "rang_due", "snoozed", "told_for"])])
         if off:
             left_off.append(f"{reminder['label']} ({reminder_id}{', before: ' + str(old['fields'].get('title')) if renamed else ''})")
         elif keep and renamed:

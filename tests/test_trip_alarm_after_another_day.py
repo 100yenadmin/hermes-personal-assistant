@@ -101,10 +101,9 @@ def test_e_told_now_for_one_departure_and_an_alarm_for_the_next(root, clock, aga
     assert move(root, at(0, "09:00"))["wakes"] and problems(root) == []
     if right:
         record(root, "user", leg(0, right))
-        assert ("already rung" in problems(root)[0]) if right == "09:30" else problems(root) == []
-    if right != "09:30":
-        clock(at(0, "09:00"))
-        assert "next_step" not in finish(root) and problems(root) == []
+        assert problems(root) == []
+    clock(at(0, "09:00"))  # Also for 09:30: PA only asked for the owner to be told of that one, so the alarm rings once more.
+    assert problems(root) == [] and "next_step" not in finish(root) and problems(root) == []
 
 
 def test_the_alarm_that_went_off_gives_the_time_to_spare(root, clock):  # noqa: F811  # Review 1
