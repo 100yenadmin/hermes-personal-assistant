@@ -84,7 +84,7 @@ def _addresses(value: Any) -> list[str]:
         # A name in quotes may have a comma or an address of its own in it: "Costa, Ana" <ana@example.invalid>.
         plain = re.sub(r'"(?:[^"\\]|\\.)*"', "", unicodedata.normalize("NFC", item)) if isinstance(item, str) else ""
         for part in filter(None, map(str.strip, re.split(r"[,;]", plain))) if plain.strip() else [""]:
-            match = re.fullmatch(rf"(?:mailto:)?({_ADDRESS})|[^<>@]*<({_ADDRESS})>", part)
+            match = re.fullmatch(rf"(?:mailto:)?({_ADDRESS})|[^<>@]*<\s*({_ADDRESS})\s*>", part)
             if not match:
                 return []
             found.append((match[1] or match[2]).casefold())
