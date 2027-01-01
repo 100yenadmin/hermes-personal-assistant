@@ -75,6 +75,21 @@ def _unpacked(value: Any) -> Any:
 _ADDRESS = r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+"
 
 
+def _unquoted(text: str) -> str:
+    """Without what stands in quotes. In one pass, however long and odd the text is."""
+    kept, quoted, escaped = [], False, False
+    for sign in text:
+        if escaped:
+            escaped = False
+        elif quoted and sign == "\\":
+            escaped = True
+        elif sign == '"':
+            quoted = not quoted
+        elif not quoted:
+            kept.append(sign)
+    return "" if quoted else "".join(kept)
+
+
 def _addresses(value: Any) -> list[str]:
     """The mail addresses, if a value is nothing but people: one, several in a text or in a list, with or without names, or guests with an email each. Their order doesn't matter."""
     found: list[str] = []
@@ -82,7 +97,8 @@ def _addresses(value: Any) -> list[str]:
         if isinstance(item, dict):
             item = item.get("email")
         # A name in quotes may have a comma or an address of its own in it: "Costa, Ana" <ana@example.invalid>.
-        plain = re.sub(r'"(?:[^"\\]|\\.)*"', "", unicodedata.normalize("NFC", item)) if isinstance(item, str) else ""
+        plain = unicodedata.normalize("NFC", item) if isinstance(item, str) else ""
+        plain = _unquoted(plain) if '"' in plain else plain
         for part in filter(None, map(str.strip, re.split(r"[,;]", plain))) if plain.strip() else [""]:
             match = re.fullmatch(rf"(?:mailto:)?({_ADDRESS})|[^<>@]*<\s*({_ADDRESS})\s*>", part)
             if not match:
