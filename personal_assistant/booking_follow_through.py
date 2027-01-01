@@ -509,7 +509,7 @@ def _serves(reminder, leaves):
         return True
     due, early = _instant(fields.get("due_at")), leaves - spare - max(dt.timedelta(hours=1), spare / 6) if spare else leaves
     # One that is set counts until shortly after its time. If it isn't done by then, nobody knows whether it ever rang.
-    return reminder["status"] == "pending" and isinstance(due, dt.datetime) and _now() - dt.timedelta(minutes=15) < due < leaves or any(early <= at < leaves for at in _rings(reminder))
+    return reminder["status"] == "pending" and isinstance(due, dt.datetime) and fields.get("no_wake") != fields["due_at"] and _now() - dt.timedelta(minutes=15) < due < leaves or any(early <= at < leaves for at in _rings(reminder))
 
 
 def unserved(ledger, reminder):
@@ -583,10 +583,12 @@ def held_back(reminder):
 
 
 def unset_departures(ledger, reminder):
-    """The departures that a new chat should know of, because no alarm will ring for them."""
+    """The departures that a new chat should know of, because this reminder won't ring for them: each with whether another one of the booking will."""
     later = later_departure(ledger, reminder)
     none, told = unserved(ledger, reminder)
-    return [at for at, _ in [*([later] if later else none), *(one for one in told if not _serves(reminder, one[0]))]]
+    identity = str(reminder["fields"].get("booking_action_id") or "")
+    others = [row for n in range(1, 4) if (row := ledger.get("action", f"{identity}:reminder:{n}")) and row["action_id"] != reminder["action_id"] and row["status"] == "pending"]
+    return [(at, any(_serves(row, at) for row in others)) for at, _ in [*([later] if later else none), *(one for one in told if not _serves(reminder, one[0]))]]
 
 
 def keeps_alarm(ledger, reminder, due_at):
@@ -817,7 +819,7 @@ def _fits_now(ledger, reminder):
         found = _booked_flight(ledger, identity, str(fields.get("trip_ref") or "")) if identity and not _other(ledger, identity) else None
         leaves = _counts(found, reminder)[0] if found and found[1] and found[1].get("status") not in {"departed", "landed"} else None
         rings = _instant(fields["due_at"])
-        return (leaves, (leaves - (_instant(fields["for_departure"][0]) - rings)).astimezone(rings.tzinfo)) if leaves else None
+        return (leaves, (leaves - (_to_spare(fields) or _instant(fields["for_departure"][0]) - rings)).astimezone(rings.tzinfo)) if leaves else None
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return None
 
@@ -1003,7 +1005,7 @@ def complete(ledger, identity, item, reminders, trip_id, loop=None, expense=None
         if late:
             doubtful.append(f"{reminder['label']} ({reminder_id}): {reminder['due_at']} has already passed, so " + (f"its alarm at {old['fields']['due_at']} stays." if stays else "nothing will ring.") + " Tell the owner now.")
         ledger.put("action", reminder_id, fields, old, action_type="commitment", status=None if keep else "pending",
-                   remove=["auto_off", "left_out", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"]), *([] if same else ["after_departure"]), *([] if replayed else ["rang_for", "rang_due", "snoozed", "lead", "waived", *([] if stays else ["told_for"])])])
+                   remove=["auto_off", "left_out", *([] if trip_id else ["trip_ref"]), *([] if said else ["for_departure", "readback"]), *([] if same else ["after_departure"]), *([] if replayed else ["rang_for", "rang_due", "snoozed", "lead", "waived", "no_wake", *([] if stays else ["told_for"])])])
         if off:
             left_off.append(f"{reminder['label']} ({reminder_id}{', before: ' + str(old['fields'].get('title')) if renamed else ''})")
         elif keep and renamed:

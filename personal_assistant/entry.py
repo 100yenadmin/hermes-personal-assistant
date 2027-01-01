@@ -423,10 +423,10 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
             if data.get("status") == "pending" and existing["status"] != "pending" and (existing["status"] == "cancelled" or seen["status"] == "pending"):
                 raise ValueError(f"nothing was changed. Another step has just set this reminder to {existing['status']}. If the owner wants no alarm, leave it like that. "
                                  "Otherwise read it again, and save it once more with what is right now.")
-            if data.get("status") == "dismissed" and existing["status"] == "cancelled" != seen["status"]:
-                raise ValueError("nothing was changed. Another step has just set this reminder to cancelled: leave it like that, and set no other alarm for it unless the owner asks for one.")
             if data.get("status") == "dismissed" and existing["status"] == "pending" and not same_instant(existing["fields"].get("due_at"), seen["fields"].get("due_at")):
                 raise ValueError(f"nothing was changed. Another step has just set this reminder to ring at {existing['fields'].get('due_at')}, so it isn't done: leave it pending, unless the owner wants no alarm.")
+        if booked and data.get("status") == "dismissed" and existing["status"] == "cancelled":
+            return {**existing, "next_step": "This reminder is switched off and stays off. Set no alarm for it unless the owner asks for one."}  # The owner was faster than the one that closes it.
         if booked:
             if data.get("status") == "dismissed" == existing["status"]:
                 fields.pop("due_at", None)  # Closed twice: PA may have put back the time of the first ring, so this one isn't a new time.
@@ -469,7 +469,7 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
                     data["remove"] = [*(data.get("remove") or []), "waived"]
                     due, meant = _instant(fields["due_at"]), meant_for(fields)
                     usual = _to_spare(existing["fields"])
-                    if again is None and meant and not _close(meant, _rang(existing["fields"])) and isinstance(due, dt.datetime) and due < meant and (not usual or meant - usual > bft._now() and abs(meant - due - usual) > dt.timedelta(minutes=10)):
+                    if again is None and meant and not _close(meant, _rang(existing["fields"])) and isinstance(due, dt.datetime) and due < meant and (not usual or meant - usual > bft._now() and abs(meant - due - usual) > dt.timedelta(minutes=10 if _rang(existing["fields"]) else 0)):
                         fields["lead"] = round((meant - due).total_seconds() / 60)  # The owner's own time to spare, unless only the late news made it shorter.
             closes = data.get("status") == "dismissed" and existing["status"] == "pending"
             asked = closes and outdated(ledger, existing).startswith((ALREADY_RUNG, NO_USE))  # Closed because PA asked for it, also at its own time: no new ring, and not given up.

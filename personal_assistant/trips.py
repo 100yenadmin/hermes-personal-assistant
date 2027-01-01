@@ -224,8 +224,11 @@ def _unsettled(ledger, trip_id):
             found.append(f"{flight['carrier']} {flight['number']} saved for {says(flight)}, newer report says {says(open_ones[0])}" + "".join(f", another {says(row)}" for row in open_ones[1:]))
     from .booking_follow_through import unset_departures
     booked = {event["booking_action_id"] for event in ((ledger.get("trip", trip_id) or {}).get("fields") or {}).get("events") or [] if isinstance(event, dict) and isinstance(event.get("booking_action_id"), str)}
-    silent = [at.strftime("%Y-%m-%d %H:%M") for row in (ledger.list("action") if booked else ()) if isinstance(row["fields"], dict) and str(row["fields"].get("booking_action_id")) in booked for at in unset_departures(ledger, row)]
-    unset = f"NO ALARM SET for the departure at {', '.join(sorted(set(silent))[:2])}: read this trip and settle it" if silent else ""
+    silent = [(at.strftime("%Y-%m-%d %H:%M"), " ".join(str(row["fields"].get("title") or "").split())[:40] if another else "") for row in (ledger.list("action") if booked else ()) if isinstance(row["fields"], dict) and str(row["fields"].get("booking_action_id")) in booked for at, another in unset_departures(ledger, row)]
+    whole = sorted({at for at, title in silent if not title})
+    unset = f"NO ALARM SET for the departure at {', '.join(whole[:2])}: read this trip and settle it" if whole else ""
+    if part := sorted({(at, title) for at, title in silent if title and at not in whole}):
+        unset = "; ".join(filter(None, [unset, "ONE ALARM IS MISSING: " + ", ".join(f'"{title}" for the departure at {at}' for at, title in part[:2]) + ": read this trip and settle it"]))
     return "; ".join(filter(None, [f"NOT SETTLED, name all of these times: {'; '.join(found[:2])}" if found else "", unset]))
 
 

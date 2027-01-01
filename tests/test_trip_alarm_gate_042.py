@@ -301,8 +301,7 @@ def test_the_warning_ends_when_the_owner_has_decided(late, clock):  # Claude rev
 def test_switched_off_while_it_is_closed_again(root, clock, monkeypatch):  # noqa: F811  # Round 2, 6
     clock(at(0, "06:30")), record(root, "inbox", leg(0, "10:00")), move(root, at(0, "07:00")), clock(at(0, "07:00")), finish(root)
     between(monkeypatch, root, lambda: finish(root, "cancelled"))
-    with pytest.raises(ValueError, match="nothing was changed.*cancelled"):
-        finish(root)
+    assert "stays off" in finish(root)["next_step"]
     assert Ledger(root).get("action", "fly:reminder:1")["status"] == "cancelled" and problems(root) == []
 
 
@@ -410,3 +409,53 @@ def test_a_wake_that_was_held_back_isnt_forgotten(root, clock):  # noqa: F811  #
     again = move(root, at(0, "09:05"))
     assert again["wakes"] and "No alarm was set" not in " ".join(problems(root))
 
+
+# Round 4
+
+def test_closing_doesnt_undo_the_owners_no(root, clock):  # noqa: F811  # Round 4, 1
+    clock(at(0, "08:50")), record(root, "user", leg(0, "16:00")), clock(NOON), finish(root, "cancelled")
+    clock(at(0, "09:02"))
+    assert "stays off" in finish(root)["next_step"]
+    assert Ledger(root).get("action", "fly:reminder:1")["status"] == "cancelled" and problems(root) == []
+
+
+def test_ten_minutes_earlier_are_the_owners_own_time(root, clock):  # noqa: F811  # Round 4, 2
+    clock(at(0, "06:15")), move(root, at(0, "08:50")), clock(at(0, "08:50")), finish(root)
+    clock(at(0, "09:30")), record(root, "user", leg(0, "13:00"))
+    assert at(0, "09:50") in problems(root)[0] and at(0, "10:00") not in problems(root)[0]
+
+
+def test_on_again_names_one_time_only(root, clock):  # noqa: F811  # Round 4, 3
+    clock(at(0, "06:00")), move(root, at(0, "08:00"))
+    clock(at(0, "07:30")), record(root, "user", leg(0, "09:00")), move(root, at(0, "07:55"))
+    clock(at(0, "07:40")), record(root, "user", leg(0, "09:00", status="cancelled")), finish(root, "cancelled")
+    clock(at(0, "07:45"))
+    [off] = record(root, "user", leg(0, "14:00", status="scheduled"))["still_off"]
+    assert off["fits_now"] == at(0, "10:00") and all(at(0, "10:00") in text for text in problems(root))
+
+
+def test_a_new_chat_names_the_one_that_is_missing(root, clock):  # noqa: F811  # Round 4, 4
+    clock(at(-1, "12:00"))
+    ledger = Ledger(root)
+    bft.complete(ledger, "fly", ledger.get("action", "fly")["fields"]["booked_item"], [{"label": "Leave for the airport", "due_at": NOON}, {"label": "Go to the gate", "due_at": at(0, "11:15")}], "porto")
+    rows = {row["fields"]["title"]: row["action_id"] for row in ledger.list("action") if row["fields"].get("reminder_kind") == "booking"}
+    save = lambda name, **data: dispatch(root, {"operation": "action_upsert", "data": {"action_id": rows[name], "action_type": "commitment", "fields": data.pop("fields", {}), **data}})
+    clock(NOON), save("Leave for the airport", status="dismissed")
+    clock(at(0, "09:10")), record(root, "user", leg(0, "15:00")), save("Go to the gate", status="pending", fields={"due_at": at(0, "14:15")})
+    note = _unsettled(ledger, "porto")
+    assert "NO ALARM SET" not in note and f'ONE ALARM IS MISSING: "Leave for the airport" for the departure at {at(0)[:10]} 15:00' in note
+
+
+def test_a_wake_held_back_counts_for_nothing(root, clock):  # noqa: F811  # Round 4, 6
+    clock(at(0, "06:10")), record(root, "user", leg(0, "09:00")), move(root, at(0, "09:05"))
+    clock(at(0, "09:06")), record(root, "user", leg(0, "09:15"))
+    assert at(0, "09:15") in " ".join(problems(root)) and "tell the owner now" in " ".join(problems(root))
+
+
+def test_a_readback_with_its_wake_ends_the_reminder_of_it(root, clock):  # noqa: F811  # Round 4, 7
+    clock(at(0, "06:10")), record(root, "user", leg(0, "09:00")), move(root, at(0, "09:05"))
+    clock(at(0, "06:20")), record(root, "user", leg(0, "09:15"))
+    ledger = Ledger(root)
+    item = {**ledger.get("action", "fly")["fields"]["booked_item"], "start": at(0, "09:15"), "end": at(0, "10:15")}
+    assert bft.complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at(0, "09:05")}], "porto")["wakes"]
+    assert "No alarm was set" not in " ".join(problems(root))
