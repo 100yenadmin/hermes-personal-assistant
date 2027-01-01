@@ -15,7 +15,8 @@ def test_built_archive_registers_and_exports(tmp_path, monkeypatch):
     archive = next((tmp_path / "dist").glob("*.tgz"))
     with tarfile.open(archive) as source:
         names = source.getnames()
-        assert not any("/tests/" in f"/{name}" for name in names)
+        under_tests = {name.split("/tests/", 1)[1].split("/")[0] for name in names if "/tests/" in name}
+        assert under_tests == {"evals", "hermes_checks"}  # Never the tests themselves.
         source.extractall(tmp_path / "unpacked", filter="data")
     package = next((tmp_path / "unpacked").iterdir())
     assert (package / "__init__.py").is_file()

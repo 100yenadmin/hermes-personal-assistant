@@ -32,7 +32,7 @@ def test_scripted_import_does_not_load_hermes():
     result = subprocess.run([sys.executable, '-c',
         "import sys; from evals.call_sim.server import Simulator; "
         "assert 'run_agent' not in sys.modules; assert 'hermes_cli.auth' not in sys.modules"],
-        check=True, capture_output=True)
+        check=True, capture_output=True, cwd=PERSONAS.parents[2])
     assert result.returncode == 0
 
 
