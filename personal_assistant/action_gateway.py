@@ -56,6 +56,49 @@ def canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def _unpacked(value: Any) -> Any:
+    """A value that a model packed into a string as JSON, or into a list of its own, taken out again."""
+    while True:
+        if isinstance(value, str) and value.strip()[:1] in ("{", "["):
+            try:
+                value = json.loads(value)
+                continue
+            except ValueError:
+                return value
+        if isinstance(value, list) and len(value) == 1:
+            value = value[0]
+            continue
+        return value
+
+
+def _loose(value: Any) -> Any:
+    """The same for every way in which a model may write one value: 2, 2.0 and "2", an object and its JSON, a list of one and the one."""
+    value = _unpacked(value)
+    if isinstance(value, dict):
+        return {key: _loose(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_loose(item) for item in value]
+    if value is None:
+        value = "null"
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    text = " ".join(str(value).split()).casefold()
+    if re.fullmatch(r"-?\d+\.0+", text):
+        text = text.split(".")[0]
+    return text
+
+
+def _at(args: dict[str, Any], path: list[str], unpack: bool = False) -> Any:
+    value: Any = args
+    for key in path:
+        value = (_unpacked(value) if unpack else value)[key]
+    return value
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
 def args_digest(args: dict[str, Any]) -> str:
     if not isinstance(args, dict):
         raise ValueError("tool arguments must be a JSON object")
@@ -148,6 +191,10 @@ class ActionAuthorizationStore:
         self.profile_id = profile_id
         self._ensure_schema()
 
+    def as_received(self, tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any]:
+        """The arguments as the tool will get them, if the host changes them on the way."""
+        return tool_args
+
     def _ensure_schema(self) -> None:
         with self.ledger.connect() as conn:
             conn.executescript(
@@ -234,6 +281,8 @@ class ActionAuthorizationStore:
         tool_args = envelope.get("tool_args")
         if not isinstance(tool_args, dict):
             raise ValueError("tool_args must be an object")
+        args_digest(tool_args)  # Refuses what isn't JSON.
+        given, tool_args = tool_args, self.as_received(envelope["tool_name"], tool_args)
         digest = args_digest(tool_args)
         if isinstance(envelope.get("execution_budget"), bool) or envelope.get("execution_budget") != 1:
             raise ValueError("execution_budget must be exactly one")
@@ -262,7 +311,7 @@ class ActionAuthorizationStore:
         ):
             raise ValueError("pa_action_id and action_revision must be supplied together")
         target_path_json = ""
-        target_digest = ""
+        target_digest = loose_digest = ""
         semantic_target = envelope.get("semantic_target")
         if pa_action_id:
             if not isinstance(semantic_target, dict) or set(semantic_target) != {"paths", "value"}:
@@ -280,19 +329,16 @@ class ActionAuthorizationStore:
                 )
             ):
                 raise ValueError("semantic target paths must contain non-empty key paths")
-            actual = []
             try:
-                for path in paths:
-                    value = tool_args
-                    for key in path:
-                        value = value[key]
-                    actual.append(value)
+                named = [_at(given, path) for path in paths]
+                actual = [_at(tool_args, path) for path in paths]
             except (KeyError, TypeError):
                 raise ValueError("semantic target paths do not resolve in tool arguments") from None
-            if canonical_json(actual) != canonical_json(semantic_target["value"]):
+            if canonical_json(named) != canonical_json(semantic_target["value"]):
                 raise ValueError("semantic target value does not match tool arguments")
             target_path_json = canonical_json(paths)
-            target_digest = hashlib.sha256(canonical_json(actual).encode("utf-8")).hexdigest()
+            target_digest = _digest(actual)
+            loose_digest = _digest([_loose(value) for value in actual])
 
         stored = dict(envelope)
         stored.pop("tool_args", None)
@@ -304,6 +350,7 @@ class ActionAuthorizationStore:
             stored["semantic_target"] = {
                 "paths": json.loads(target_path_json),
                 "value_digest": target_digest,
+                "loose_digest": loose_digest,
             }
         stored["scope"] = {
             "mode": "opt_in",
@@ -557,23 +604,26 @@ class ActionAuthorizationStore:
 
     @staticmethod
     def _matching_governed(rows, tool_args: dict[str, Any]):
-        matches = []
+        """The governed actions that this call is for. One with the same target, only written differently, counts, too: its arguments then
+        differ from the approved ones, so it is refused instead of passing as a call that nobody governs."""
+        exact, loose = [], []
         for row in rows:
             if not row["pa_action_id"]:
                 continue
+            paths = json.loads(row["target_path_json"])
             try:
-                values = []
-                for path in json.loads(row["target_path_json"]):
-                    value = tool_args
-                    for key in path:
-                        value = value[key]
-                    values.append(value)
-                target_digest = hashlib.sha256(canonical_json(values).encode("utf-8")).hexdigest()
+                if hmac.compare_digest(row["target_digest"], _digest([_at(tool_args, path) for path in paths])):
+                    exact.append(row)
+                    continue
+            except (KeyError, TypeError, ValueError):
+                pass
+            noted = json.loads(row["envelope_json"]).get("semantic_target", {}).get("loose_digest", "")
+            try:
+                if noted and hmac.compare_digest(noted, _digest([_loose(_at(tool_args, path, unpack=True)) for path in paths])):
+                    loose.append(row)
             except (KeyError, TypeError, ValueError):
                 continue
-            if hmac.compare_digest(row["target_digest"], target_digest):
-                matches.append(row)
-        return matches
+        return exact or loose
 
     def requires_claim(
         self,
