@@ -512,3 +512,9 @@ def test_two_that_arent_closed_dont_vouch_for_each_other(root, clock):  # noqa: 
     bft.complete(ledger, "fly", ledger.get("action", "fly")["fields"]["booked_item"], [{"label": "Leave for the airport", "due_at": NOON}, {"label": "Go to the gate", "due_at": at(0, "11:15")}], "porto")
     clock(at(0, "11:31"))
     assert len([text for text in problems(root) if "isn't closed" in text]) == 2
+
+
+def test_one_that_isnt_closed_is_no_alarm_for_the_next_day(root, clock):  # noqa: F811  # Claude reviewer, 5
+    clock(at(-1, "20:00")), record(root, "inbox", leg(1, "09:00"))
+    clock(at(0, "10:00"))
+    assert at(1, "09:00") in " ".join(problems(root)) and at(1, "06:00") in " ".join(problems(root))

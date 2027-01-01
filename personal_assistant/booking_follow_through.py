@@ -506,7 +506,7 @@ def _serves(reminder, leaves):
     if _close(leaves, _rang(fields)):
         return True
     due, early = _instant(fields.get("due_at")), leaves - spare - max(dt.timedelta(hours=1), spare / 6) if spare else leaves
-    return reminder["status"] == "pending" and isinstance(due, dt.datetime) and fields.get("no_wake") != fields["due_at"] and due < leaves or any(early <= at < leaves for at in _rings(reminder))
+    return reminder["status"] == "pending" and isinstance(due, dt.datetime) and fields.get("no_wake") != fields["due_at"] and due < leaves and (not _overdue(reminder) or early <= due) or any(early <= at < leaves for at in _rings(reminder))
 
 
 def unserved(ledger, reminder):
