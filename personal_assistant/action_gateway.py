@@ -72,14 +72,16 @@ def _unpacked(value: Any) -> Any:
         return value
 
 
-_ADDRESS = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+_ADDRESS = r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+"
 
 
 def _addresses(value: Any) -> list[str]:
     """The mail addresses, if a value is nothing but those: one, several in a text or in a list, with or without names. Their order doesn't matter."""
     found: list[str] = []
     for item in value if isinstance(value, list) else [value]:
-        for part in re.split(r"[,;]", item) if isinstance(item, str) else [""]:
+        # A name in quotes may have a comma or an address of its own in it: "Costa, Ana" <ana@example.invalid>.
+        plain = re.sub(r'"(?:[^"\\]|\\.)*"', "", unicodedata.normalize("NFC", item)) if isinstance(item, str) else ""
+        for part in re.split(r"[,;]", plain):
             match = re.fullmatch(rf"\s*(?:({_ADDRESS})|[^<>@]*<\s*({_ADDRESS})\s*>)\s*", part)
             if not match:
                 return []
@@ -108,12 +110,7 @@ def _loose(value: Any, depth: int = 0) -> Any:
 def _at(args: dict[str, Any], path: list[str], unpack: bool = False) -> Any:
     value: Any = args
     for key in path:
-        if unpack:
-            value = _unpacked(value)
-            if isinstance(value, dict) and key not in value:  # Hermes shows the model "user_id" for a tool's "user id".
-                plain = lambda name: re.sub(r"\W", "_", str(name))
-                key = next((name for name in value if plain(name) == plain(key)), key)
-        value = value[key]
+        value = (_unpacked(value) if unpack else value)[key]
     return value
 
 

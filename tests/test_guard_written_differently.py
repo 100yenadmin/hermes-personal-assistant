@@ -49,7 +49,9 @@ SAME = [
     ({"event": {"id": "e1", "all": True}}, [("event", "id")], [{"event": '{"id": "e1", "all": true}'}, {"event": [{"id": "e1"}]}]),
     ({"event": {"id": "e1", "all": True}}, [("event",)], [{"event": '{"all": true, "id": "e1"}'}, {"event": {"id": "e1", "all": "true"}}]),
     ({"to": ["ana@example.invalid", "rui@example.invalid"]}, [("to",)], [{"to": '["ana@example.invalid","rui@example.invalid"]'}, {"to": "rui@example.invalid, Ana <ana@example.invalid>"}, {"to": ["rui@example.invalid", "ana@example.invalid"]}]),
-    ({"to": "ana@example.invalid"}, [("to",)], [{"to": "Ana Costa <Ana@example.invalid>"}, {"to": ["<ana@example.invalid>"]}]),
+    ({"to": "ana@example.invalid"}, [("to",)], [{"to": "Ana Costa <Ana@example.invalid>"}, {"to": ["<ana@example.invalid>"]}, {"to": '"Costa, Ana" <ana@example.invalid>'}, {"to": '"rui@example.invalid" <ana@example.invalid>'}]),
+    ({"to": "o'neil@example.invalid"}, [("to",)], [{"to": "O'Neil <o'neil@example.invalid>"}]),
+    ({"to": "jos\u00e9@example.invalid"}, [("to",)], [{"to": "jose\u0301@example.invalid"}]),
     ({"name": "Jos\u00e9"}, [("name",)], [{"name": "Jose\u0301"}]),
 ]
 
@@ -249,7 +251,7 @@ def test_a_renamed_key_is_one_call_in_every_spelling(renaming, monkeypatch):
     forms = [{"user_id": "2.0", "body": "first"}, {"user_id": 2, "body": "first"}, {"user id": 2, "body": "first"}]
     prepare(renaming, forms[0], ("user_id",))
     assert [call(renaming, form) for form in forms] == ["DENY_APPROVAL_REQUIRED"] * 3
-    assert call(renaming, {"user_id": 2, "body": "second"}) == "DENY_ACTION_CHANGED" and call(renaming, {"user_id": 3, "body": "first"}) is None
+    assert call(renaming, {"user_id": "2.0", "body": "second"}) == "DENY_ACTION_CHANGED" and call(renaming, {"user_id": 3, "body": "first"}) is None
     say_yes(renaming)
     assert call(renaming, forms[1]) is None and [call(renaming, form) for form in forms] == ["DENY_ALREADY_CLAIMED"] * 3
 
@@ -260,6 +262,11 @@ def test_a_renamed_key_and_a_wrapped_object(renaming, args, path, other):
     assert call(renaming, args) == "DENY_APPROVAL_REQUIRED" and call(renaming, other) in {"DENY_ACTION_CHANGED", "DENY_APPROVAL_REQUIRED"}
     say_yes(renaming)
     assert call(renaming, args) is None and call(renaming, args) == "DENY_ALREADY_CLAIMED" and call(renaming, other) is not None
+
+
+def test_two_names_that_only_look_alike(renaming):
+    prepare(renaming, {"user-id": "A"}, ("user-id",))
+    assert call(renaming, {"user.id": "A"}) is None and call(renaming, {"user-id": "A"}) == "DENY_APPROVAL_REQUIRED"
 
 
 def test_prepared_before_the_tool_was_there(repaired, monkeypatch):
