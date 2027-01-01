@@ -13,8 +13,8 @@ PA now has a safety net for flight alarms. It works out anew each time which dep
 - **Being told is no alarm.** If PA only had you told that you're late, that no longer counts as an alarm: one that can still ring before that departure does.
 - **"No more alarms" holds,** also if it comes at the very moment in which something else is changing or closing that reminder.
 - **Flights moved to another day,** then delayed by hours, or cancelled and on again, get their alarm, or PA says that none is set.
-- **An alarm put off for hours,** "again tonight" or "again the day before", no longer counts as the alarm for a later departure, unless it falls shortly before that alarm.
-- **If an alarm rang but wasn't closed,** PA says that it can't know whether it rang, and the assistant tells you if it isn't sure that you heard it.
+- **An alarm put off for hours,** "again tonight" or "again the day before", no longer counts as the alarm for a later departure, unless it falls in the hours before that alarm (see "Known limits").
+- **If an alarm was due but wasn't closed,** PA can't know whether it rang, and has the assistant ask or tell you.
 - **Your own time to spare counts.** When PA names a new time itself, it counts with the time to spare that you chose, also after late news has made it shorter once.
 
 **Under the hood**
@@ -28,23 +28,23 @@ PA now has a safety net for flight alarms. It works out anew each time which dep
 - **Stories.** 1,600 random stories about moved flights, put-off alarms and late mails, 1,000 of them never used before, with a scripted assistant that does what PA's texts say. They are tougher than those for 0.42: mails come in on the morning of the flight itself, and in more than four of ten stories an answer of PA gets lost. In none was a departure left without an alarm and without a word about it. In 22 an alarm rang twice for the same departure, in 9 one rang for a time that was already ruled out.
 - **Compared with older versions,** on 200 of these stories: a departure was left that way in 110 on 0.41, in 57 on 0.42 and in none on this version. All 57 on 0.42 are stories in which an answer got lost; without lost answers it was none on 0.42, too. The stories don't show how often any of this happens in everyday use.
 - **Chats with a real assistant** (Claude Opus 5.6, a stand-in for HeartBeat). Ten made-up chats, one small step before the final code, among them three open departures and an owner who reports the earlier time. Every alarm that was still wanted rang or was set; once, with a flight on two days, the assistant asked first whether to set the second one. It sets each repeat as an alarm of its own, so only the stories show the fixes for put-off alarms.
-- **Two outside readers,** Codex and Claude, attacked the change in several rounds. The last serious objection was solved by taking a line back. One rare wrong warning that 0.42 doesn't give is left (#497).
+- **Two outside readers,** Codex and Claude, attacked the change in several rounds. The last serious objection was solved by taking a line back. Two rare wrong warnings that 0.42 doesn't give are left (#497).
 - **In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8: the guided setup up to the first trip offer, all five flight and weather alert tests, a booking reminder whose alarm had been forgotten, and the desk hooks in watching mode all worked with made-up data. None of them moves a flight or puts an alarm off; that ran in the stories and chats.
 
 **Known limits**
 
 - **PA can't see whether HeartBeat has really set an alarm.** It only knows what is saved and what the assistant reports.
-- **Rare cases are left (#497).** Set your own alarm in these:
+- **Some cases are left (#497).** Set your own alarm in these:
   - two departure times are open, on one day or two, and the alarm for the first one wasn't closed: once the first has passed, PA no longer says that the second has no alarm;
   - you have a second reminder for the same flight, such as "go to the gate": it can keep PA from saying that the one to leave is missing;
-  - you put an alarm off to a time within about two hours before the later alarm: PA takes it for the later one. Example: 12:00 or 18:00, the alarm for 18:00 is due at 15:00, and you say "again at 13:30";
+  - you have put an alarm off for hours, and a later departure is open: set your own for the later one. If the new time falls in the last two hours before the later alarm, PA takes it for that alarm and doesn't set that one any more; in the last six if the later flight is on the next day or you have already decided on it. Example: 12:00 or 18:00, the alarm for 18:00 is due at 15:00, and you say "again at 13:30";
   - a reminder was last saved before 0.41, and had already rung or was off before this update.
-- A new mail can replace an alarm that you have put off. PA then has you told right away.
-- PA can have one alarm too many set, or say that one is missing although another reminder for that flight still rings.
+- A new mail can replace an alarm that you have put off, and you may not be told that it's gone. Ask, or set your own.
+- PA can have one alarm too many set, or say that one is missing although one has rung or still rings.
 - **HeartBeat can still skip an alarm** that the assistant sets while another one rings, after two messages without an answer (#490). If it matters, answer PA or set your own alarm.
 - **HeartBeat's quiet hours, 22:00 to 08:00 unless changed, can hold an early alarm back.** For an early flight, set your own alarm too.
 - **Going back to 0.42 or 0.41** brings the gaps back: set your own alarm.
-- **Going back to 0.40 or older:** the same, and also move the folder `travel.sqlite.scopes` beside PA's database away. Otherwise an action prepared on the older version can go out without the owner's yes, if the database is broken or only locked when you update again. After that update most tools stay blocked until PA's database has opened once; that is intended. Restart the gateway right after going back.
+- **Going back to 0.40 or older:** the same. Also move the folder `travel.sqlite.scopes` beside PA's database away, and restart the gateway right after going back. Otherwise an action prepared on the older version can go out without the owner's yes, if the database is broken or only locked when you update again. After that update most tools stay blocked until PA's database has opened once; that is intended.
 - The other limits of 0.42 still hold, except those of #501. Not tried: a weaker model on the new texts, the real HeartBeat with an alarm that is set while another one rings, a real airline mail, and a real Telegram chat on this version.
 
 Python files change, so the gateway needs a restart.
