@@ -211,8 +211,6 @@ class NativeGateway(Gateway):
                 )
             ):
                 return None
-            if isinstance(tool_name, str) and isinstance(tool_args, dict):
-                payload = {**payload, "tool_input": store.as_received(tool_name, tool_args)}
         result = super().evaluate(payload)
         if result and result.get("reason_code") == "DENY_INTERNAL_ERROR":
             result["diagnostic_code"] = "GOVERNED_SCOPE_STATE_UNAVAILABLE"

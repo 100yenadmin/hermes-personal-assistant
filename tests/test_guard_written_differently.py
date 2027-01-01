@@ -1,12 +1,14 @@
 """A governed action stays governed if the model writes its target differently: as text, as packed JSON, in a list of one."""
 import importlib.util
+import json
 import sys
 import types
 
 import pytest
 
-from personal_assistant.action_gateway import ActionAuthorizationStore, Gateway
+from personal_assistant.action_gateway import ActionAuthorizationStore, Gateway, canonical_json
 from personal_assistant.native_gateway_runtime import NativeActionAuthorizationStore, NativeGateway
+from personal_assistant.action_gateway import args_digest
 from personal_assistant.state import Ledger
 from test_opt_in_gateway import NOW, PROFILE_ID, SESSION_ID, TASK_ID, envelope, policy
 
@@ -41,7 +43,7 @@ def prepare(gateway, args, *paths, **extra):
 
 
 SAME = [
-    ({"to": "ana@example.invalid", "n": 2}, [("n",)], [{"to": "ana@example.invalid", "n": "2"}, {"to": "ana@example.invalid", "n": 2.0}, {"to": "ana@example.invalid", "n": "2.0"}, {"to": "ana@example.invalid", "n": [2]}]),
+    ({"to": "ana@example.invalid", "n": 2}, [("n",)], [{"to": "ana@example.invalid", "n": "2"}, {"to": "ana@example.invalid", "n": 2.0}, {"to": "ana@example.invalid", "n": [2]}]),
     ({"to": ["ana@example.invalid"]}, [("to",)], [{"to": "ana@example.invalid"}, {"to": '["ana@example.invalid"]'}, {"to": " Ana@Example.invalid "}]),
     ({"to": "ana@example.invalid"}, [("to",)], [{"to": ["ana@example.invalid"]}, {"to": "ANA@example.invalid"}]),
     ({"event": {"id": "e1", "all": True}}, [("event", "id")], [{"event": '{"id": "e1", "all": true}'}, {"event": [{"id": "e1"}]}]),
@@ -80,20 +82,70 @@ def test_another_target_is_another_call(gateway, other):
 def test_another_tool_and_an_odd_text_pass(gateway):
     prepare(gateway, {"to": "[Draft] x"}, ("to",))
     assert call(gateway, {"to": "ana"}, "other_tool") is None and call(gateway, {"to": "[Draft] y"}) is None
-    assert call(gateway, {"to": "[draft]  X"}) == "DENY_ACTION_CHANGED"
+    assert call(gateway, {"to": ["[Draft] x"]}) == "DENY_ACTION_CHANGED"
 
 
-def test_the_exact_one_comes_before_one_that_only_looks_alike(gateway):
-    prepare(gateway, {"to": "AB"}, ("to",), action="one"), prepare(gateway, {"to": "ab"}, ("to",), action="two")
-    for to in ("AB", "ab"):
-        assert call(gateway, {"to": to}) == "DENY_APPROVAL_REQUIRED"
-    assert call(gateway, {"to": "Ab"}) == "DENY_ACTION_AMBIGUOUS"
+@pytest.mark.parametrize("prepared,other", [("print('A')", "print('a')"), ("print( 'A')", "print('A')"), ("2", "2.0"), ("e\u0301", "\u00e9"), ("Event-Ab1", "Event-aB1")])
+def test_any_other_text_counts_as_it_is(gateway, prepared, other):
+    prepare(gateway, {"code": prepared}, ("code",))
+    assert call(gateway, {"code": other}) is None and call(gateway, {"code": prepared}) == "DENY_APPROVAL_REQUIRED"
+
+
+def say_yes(gateway, action="mail", revision="1"):
+    with gateway.store.ledger.connect() as conn:
+        conn.execute("update pa_action_authorizations set status='authorized' where action_id=?", (f"{action}-{revision}",))
+        conn.execute("insert or replace into actions values(?,'','commitment','','approved_revision',?,?,?)", (action, '{"action_revision": "%s"}' % revision, NOW, NOW))
+
+
+def test_two_mails_to_one_person(gateway):
+    """Each needs its own yes and runs once, whatever became of the one before, and in every spelling."""
+    first, second = {"to": "ana@example.invalid", "body": "first"}, {"to": ["ana@example.invalid"], "body": "second"}
+    prepare(gateway, first, ("to",), action="one"), prepare(gateway, second, ("to",), action="two")
+    say_yes(gateway, "one")
+    assert call(gateway, second) == "DENY_APPROVAL_REQUIRED" and call(gateway, first) is None
+    say_yes(gateway, "two")
+    assert call(gateway, first) == "DENY_ALREADY_CLAIMED" and call(gateway, second) is None
+    assert call(gateway, second) == "DENY_ALREADY_CLAIMED" and call(gateway, {**second, "body": "third"}) == "DENY_ACTION_AMBIGUOUS"
+
+
+def test_the_same_mail_once_more_with_a_new_yes(gateway):
+    mail = {"to": "ana@example.invalid", "body": "Good morning"}
+    prepare(gateway, mail, ("to",), action="monday"), say_yes(gateway, "monday")
+    assert call(gateway, mail) is None and call(gateway, mail) == "DENY_ALREADY_CLAIMED"
+    prepare(gateway, mail, ("to",), action="tuesday")
+    assert call(gateway, mail) == "DENY_APPROVAL_REQUIRED"
+    say_yes(gateway, "tuesday")
+    assert call(gateway, mail) is None and call(gateway, mail) == "DENY_ALREADY_CLAIMED"
+
+
+def test_two_open_ones_for_one_call_are_ambiguous(gateway):
+    mail = {"to": "ana@example.invalid", "body": "Hello"}
+    prepare(gateway, mail, ("to",), action="one"), prepare(gateway, mail, ("to",), action="two"), say_yes(gateway, "one")
+    assert call(gateway, mail) == "DENY_ACTION_AMBIGUOUS"
+
+
+def test_prepared_twice_is_one_action_also_across_an_update(gateway):
+    args = {"to": "ana@example.invalid"}
+    first = prepare(gateway, args, ("to",))
+    assert prepare(gateway, args, ("to",))["action_id"] == first["action_id"]
+    with gateway.store.ledger.connect() as conn:  # As the version before saves it.
+        [row] = conn.execute("select envelope_json from pa_action_authorizations").fetchall()
+        older = canonical_json({key: value for key, value in json.loads(row[0]).items() if key != "spellings"})
+        conn.execute("update pa_action_authorizations set envelope_json=?", (older,))
+    assert prepare(gateway, args, ("to",))["action_id"] == first["action_id"]
+
+
+@pytest.mark.parametrize("deep", [60, 1200])
+def test_something_very_deep_is_no_way_out(gateway, deep):
+    packed = '{"a":' * deep + '1' + '}' * deep
+    prepare(gateway, {"to": "ana@example.invalid", "x": packed}, ("to",), ("x",))
+    assert call(gateway, {"to": ["ana@example.invalid"], "x": packed}) == "DENY_ACTION_CHANGED"
 
 
 def test_an_action_from_before_the_update_still_holds(gateway):
     prepare(gateway, {"to": "ana@example.invalid"}, ("to",))
     with gateway.store.ledger.connect() as conn:
-        conn.execute("update pa_action_authorizations set envelope_json=replace(envelope_json, 'loose_digest', 'older')")
+        conn.execute("update pa_action_authorizations set envelope_json=replace(envelope_json, 'spellings', 'older')")
     assert call(gateway, {"to": "ana@example.invalid"}) == "DENY_APPROVAL_REQUIRED"
 
 
@@ -124,6 +176,9 @@ def test_what_the_host_repairs_is_one_action(repaired, prepared):
     with repaired.store.ledger.connect() as conn:
         conn.execute("update pa_action_authorizations set status='authorized'")
         conn.execute("insert or replace into actions values('mail','','commitment','','approved_revision','{\"action_revision\": \"1\"}',?,?)", (NOW, NOW))
+    with repaired.store.ledger.connect() as conn:  # What an older version reads after going back: the form that was prepared.
+        [row] = conn.execute("select args_digest, target_digest from pa_action_authorizations").fetchall()
+    assert row["args_digest"] == args_digest(prepared)
     assert call(repaired, forms[0]) is None and [call(repaired, form) for form in forms] == ["DENY_ALREADY_CLAIMED"] * 2
 
 
@@ -139,3 +194,44 @@ def test_a_repair_that_fails_changes_nothing(repaired, monkeypatch):
 def test_hermes_still_has_the_repair():
     from tools.arg_coercion import coerce_tool_args
     assert coerce_tool_args("a_tool_nobody_registered", {"n": "2"}) == {"n": "2"}
+
+
+@pytest.fixture
+def renaming(tmp_path, monkeypatch):
+    """A host that shows the model other names than the tool has, and wraps an object in a list."""
+    def coerce(name, args):
+        if "user_id" in args:
+            args["user id"] = args.pop("user_id")
+        if isinstance(args.get("guests"), dict):
+            args["guests"] = [args["guests"]]
+        return args
+    monkeypatch.setitem(sys.modules, "tools.arg_coercion", types.SimpleNamespace(coerce_tool_args=coerce))
+    tmp_path.chmod(0o700)
+    made = NativeGateway(NativeActionAuthorizationStore(Ledger(tmp_path), PROFILE_ID), policy())
+    made.now = lambda: NOW
+    return made
+
+
+@pytest.mark.parametrize("args,path,other", [({"user_id": "A"}, ("user_id",), {"user_id": ["A"]}), ({"guests": {"id": 2}}, ("guests", "id"), {"guests": [{"id": "2"}]})])
+def test_a_renamed_key_and_a_wrapped_object(renaming, args, path, other):
+    prepare(renaming, args, path)
+    assert call(renaming, args) == "DENY_APPROVAL_REQUIRED" and call(renaming, other) in {"DENY_ACTION_CHANGED", "DENY_APPROVAL_REQUIRED"}
+    say_yes(renaming)
+    assert call(renaming, args) is None and call(renaming, args) == "DENY_ALREADY_CLAIMED" and call(renaming, other) is not None
+
+
+def test_prepared_before_the_tool_was_there(repaired, monkeypatch):
+    """The schema comes later: the very call that was approved still runs, once."""
+    known = sys.modules["tools.arg_coercion"]
+    monkeypatch.setitem(sys.modules, "tools.arg_coercion", types.SimpleNamespace(coerce_tool_args=lambda name, args: args))
+    args = {"to": "ana@example.invalid", "n": "2"}
+    prepare(repaired, args, ("to",)), say_yes(repaired)
+    monkeypatch.setitem(sys.modules, "tools.arg_coercion", known)
+    assert call(repaired, {"to": ["ana@example.invalid"], "n": 2}) == "DENY_ACTION_CHANGED"
+    assert call(repaired, args) is None and call(repaired, args) == "DENY_ALREADY_CLAIMED"
+
+
+def test_an_unrelated_call_isnt_repaired_twice(repaired, monkeypatch):
+    prepare(repaired, {"to": ["ana@example.invalid"], "n": 2}, ("to",))
+    monkeypatch.setattr(type(repaired.store), "as_received", lambda *args: pytest.fail("only for a tool with a prepared action"))
+    assert call(repaired, {"to": "x"}, "other_tool") is None

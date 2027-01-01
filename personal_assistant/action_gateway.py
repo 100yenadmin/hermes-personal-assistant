@@ -63,7 +63,7 @@ def _unpacked(value: Any) -> Any:
             try:
                 value = json.loads(value)
                 continue
-            except ValueError:
+            except (ValueError, RecursionError):
                 return value
         if isinstance(value, list) and len(value) == 1:
             value = value[0]
@@ -71,21 +71,21 @@ def _unpacked(value: Any) -> Any:
         return value
 
 
-def _loose(value: Any) -> Any:
-    """The same for every way in which a model may write one value: 2, 2.0 and "2", an object and its JSON, a list of one and the one."""
+def _loose(value: Any, depth: int = 0) -> Any:
+    """The same for the ways in which a model may write one value: 2 and "2", an object and its JSON, a list of one and the one, an address in capitals. Any other text counts as it is."""
     value = _unpacked(value)
+    if depth > 50:
+        return "…"  # Deeper than any real call: what is above has to do.
     if isinstance(value, dict):
-        return {key: _loose(item) for key, item in value.items()}
+        return {key: _loose(item, depth + 1) for key, item in value.items()}
     if isinstance(value, list):
-        return [_loose(item) for item in value]
-    if value is None:
-        value = "null"
+        return [_loose(item, depth + 1) for item in value]
+    if value is None or isinstance(value, bool):
+        return json.dumps(value)
     if isinstance(value, float) and value.is_integer():
         value = int(value)
-    text = " ".join(str(value).split()).casefold()
-    if re.fullmatch(r"-?\d+\.0+", text):
-        text = text.split(".")[0]
-    return text
+    text = str(value)
+    return text.strip().casefold() if re.fullmatch(r"\s*[^\s@]+@[^\s@]+\s*", text) else text
 
 
 def _at(args: dict[str, Any], path: list[str], unpack: bool = False) -> Any:
@@ -97,6 +97,17 @@ def _at(args: dict[str, Any], path: list[str], unpack: bool = False) -> Any:
 
 def _digest(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _loose_targets(paths: list[list[str]], *forms: dict[str, Any]) -> list[str]:
+    """The target compared loosely, for each form of the arguments in which it is found."""
+    found = []
+    for args in forms:
+        try:
+            found.append(_digest([_loose(_at(args, path, unpack=True)) for path in paths]))
+        except (KeyError, TypeError, ValueError):
+            continue  # Hermes may have renamed a key: then the other form counts.
+    return list(dict.fromkeys(found))
 
 
 def args_digest(args: dict[str, Any]) -> str:
@@ -281,9 +292,8 @@ class ActionAuthorizationStore:
         tool_args = envelope.get("tool_args")
         if not isinstance(tool_args, dict):
             raise ValueError("tool_args must be an object")
-        args_digest(tool_args)  # Refuses what isn't JSON.
-        given, tool_args = tool_args, self.as_received(envelope["tool_name"], tool_args)
         digest = args_digest(tool_args)
+        received = self.as_received(envelope["tool_name"], tool_args)
         if isinstance(envelope.get("execution_budget"), bool) or envelope.get("execution_budget") != 1:
             raise ValueError("execution_budget must be exactly one")
         fresh_until = _timestamp(envelope["fresh_until"])
@@ -311,7 +321,8 @@ class ActionAuthorizationStore:
         ):
             raise ValueError("pa_action_id and action_revision must be supplied together")
         target_path_json = ""
-        target_digest = loose_digest = ""
+        target_digest = ""
+        spellings = {"args": args_digest(received), "targets": []}
         semantic_target = envelope.get("semantic_target")
         if pa_action_id:
             if not isinstance(semantic_target, dict) or set(semantic_target) != {"paths", "value"}:
@@ -330,15 +341,14 @@ class ActionAuthorizationStore:
             ):
                 raise ValueError("semantic target paths must contain non-empty key paths")
             try:
-                named = [_at(given, path) for path in paths]
                 actual = [_at(tool_args, path) for path in paths]
             except (KeyError, TypeError):
                 raise ValueError("semantic target paths do not resolve in tool arguments") from None
-            if canonical_json(named) != canonical_json(semantic_target["value"]):
+            if canonical_json(actual) != canonical_json(semantic_target["value"]):
                 raise ValueError("semantic target value does not match tool arguments")
             target_path_json = canonical_json(paths)
             target_digest = _digest(actual)
-            loose_digest = _digest([_loose(value) for value in actual])
+            spellings["targets"] = _loose_targets(paths, tool_args, received)
 
         stored = dict(envelope)
         stored.pop("tool_args", None)
@@ -350,7 +360,6 @@ class ActionAuthorizationStore:
             stored["semantic_target"] = {
                 "paths": json.loads(target_path_json),
                 "value_digest": target_digest,
-                "loose_digest": loose_digest,
             }
         stored["scope"] = {
             "mode": "opt_in",
@@ -358,7 +367,8 @@ class ActionAuthorizationStore:
             "task_id": task_id,
             "reliability_profile": stored["reliability_profile"],
         }
-        stored_json = canonical_json(stored)
+        material = canonical_json(stored)
+        stored_json = canonical_json({**stored, "spellings": spellings})
         stamp = _timestamp(at) if at else _utc_now()
         with self.ledger.connect() as conn:
             conn.execute("begin immediate")
@@ -381,7 +391,8 @@ class ActionAuthorizationStore:
                 (stored["action_id"],),
             ).fetchone()
             if old:
-                if old["envelope_json"] != stored_json or old["status"] != "prepared":
+                before = {key: value for key, value in json.loads(old["envelope_json"]).items() if key != "spellings"}
+                if canonical_json(before) != material or old["status"] != "prepared":
                     raise ValueError("action_id already has different or consumed authorization state")
             else:
                 conn.execute(
@@ -602,10 +613,23 @@ class ActionAuthorizationStore:
             )
         return self.get(authorization["action_id"])
 
-    @staticmethod
-    def _matching_governed(rows, tool_args: dict[str, Any]):
-        """The governed actions that this call is for. One with the same target, only written differently, counts, too: its arguments then
-        differ from the approved ones, so it is refused instead of passing as a call that nobody governs."""
+    def _matching_governed(self, rows, tool_name: str, tool_args: dict[str, Any]):
+        """(The governed actions that this call is for, whether a row was approved for exactly this call.)
+
+        One with the same target that is only written differently counts, too. It runs if Hermes makes the same call of both; otherwise
+        it is refused, instead of passing as a call that nobody governs."""
+        if not any(row["pa_action_id"] for row in rows):
+            return [], lambda row: False
+        digest, received = args_digest(tool_args), self.as_received(tool_name, tool_args)
+        received_digest = args_digest(received)
+
+        def noted(row):
+            value = json.loads(row["envelope_json"]).get("spellings")
+            return value if isinstance(value, dict) else {}  # An action from before PA noted them: its own form counts.
+
+        def same_call(row):
+            return hmac.compare_digest(row["args_digest"], digest) or hmac.compare_digest(str(noted(row).get("args") or ""), received_digest)
+
         exact, loose = [], []
         for row in rows:
             if not row["pa_action_id"]:
@@ -617,13 +641,15 @@ class ActionAuthorizationStore:
                     continue
             except (KeyError, TypeError, ValueError):
                 pass
-            noted = json.loads(row["envelope_json"]).get("semantic_target", {}).get("loose_digest", "")
-            try:
-                if noted and hmac.compare_digest(noted, _digest([_loose(_at(tool_args, path, unpack=True)) for path in paths])):
-                    loose.append(row)
-            except (KeyError, TypeError, ValueError):
-                continue
-        return exact or loose
+            if set(noted(row).get("targets") or []) & set(_loose_targets(paths, tool_args, received)):
+                loose.append(row)
+        return exact + loose, same_call
+
+    @staticmethod
+    def _one(rows, same_call):
+        """Of several actions with this target, the one that this very call was prepared for. An open one goes before one that is done."""
+        alike = [row for row in rows if same_call(row)]
+        return [row for row in alike if row["status"] in {"prepared", "authorized"}] or alike[-1:] or rows
 
     def requires_claim(
         self,
@@ -646,8 +672,8 @@ class ActionAuthorizationStore:
                 (self.profile_id, session_id, task_id, tool_name),
             ).fetchall()
         digest = args_digest(tool_args)
-        matching = self._matching_governed(rows, tool_args)
-        governed = [row for row in matching if row["status"] != "superseded"]
+        matching, same_call = self._matching_governed(rows, tool_name, tool_args)
+        governed = self._one([row for row in matching if row["status"] != "superseded"], same_call)
         superseded = [row for row in matching if row["status"] == "superseded"]
         if len(governed) > 1:
             raise GatewayDenied("DENY_ACTION_AMBIGUOUS")
@@ -655,7 +681,7 @@ class ActionAuthorizationStore:
             row = governed[0]
             if row["fresh_until"] <= stamp:
                 raise GatewayDenied("DENY_STALE")
-            if not hmac.compare_digest(row["args_digest"], digest):
+            if not same_call(row):
                 raise GatewayDenied("DENY_ACTION_CHANGED")
             if row["status"] == "prepared":
                 raise GatewayDenied("DENY_APPROVAL_REQUIRED")
@@ -701,14 +727,15 @@ class ActionAuthorizationStore:
                    order by created_at,action_id""",
                 (self.profile_id, session_id, task_id, tool_name),
             ).fetchall()
-            governed = self._matching_governed(candidates, tool_args)
+            matching, same_call = self._matching_governed(candidates, tool_name, tool_args)
+            governed = self._one(matching, same_call)
             if len(governed) > 1:
                 raise GatewayDenied("DENY_ACTION_AMBIGUOUS")
             if governed:
                 row = governed[0]
                 if row["fresh_until"] <= stamp:
                     raise GatewayDenied("DENY_STALE")
-                if not hmac.compare_digest(row["args_digest"], digest):
+                if not same_call(row):
                     raise GatewayDenied("DENY_ACTION_CHANGED")
                 if row["status"] == "prepared":
                     raise GatewayDenied("DENY_APPROVAL_REQUIRED")
