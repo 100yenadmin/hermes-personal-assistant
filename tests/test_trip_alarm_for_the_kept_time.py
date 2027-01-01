@@ -147,9 +147,10 @@ def test_a_new_pair_of_times_after_it_has_rung(root, clock):  # noqa: F811  # Co
     clock(at(0, "09:00")), finish(root)
     record(root, "user", leg(0, "11:30")), record(root, "inbox", leg(0, "10:30"))
     move(root, at(0, "09:30")), clock(at(0, "09:30"))
-    assert at(0, "11:30") in finish(root)["next_step"] and at(0, "10:30") in finish(root)["next_step"]
+    for told in (finish(root)["next_step"], finish(root)["next_step"]):  # With the usual three hours to spare it is late for that one, too.
+        assert at(0, "11:30") in told and at(0, "08:30") in told and "tell the owner now" in told
     record(root, "user", leg(0, "11:30"))
-    assert at(0, "10:30") in problems(root)[0]
+    assert at(0, "11:30") in problems(root)[0]
 
 
 def test_the_last_ring_counts_not_the_latest_departure(root, clock):  # noqa: F811

@@ -7,6 +7,7 @@ from personal_assistant import booking_follow_through as bft
 from personal_assistant.context import _flights
 from personal_assistant.entry import dispatch
 from personal_assistant.state import ChangedMeanwhile, Ledger
+from personal_assistant.trips import _unsettled
 from test_trip_alarm_for_the_kept_time import _ringing, clock, finish  # noqa: F401  (fixtures)
 from test_trip_late_news import only_to_tell
 from test_trip_saved_twice import at, leg, move, problems, record, reminder, root  # noqa: F401
@@ -151,7 +152,7 @@ def test_closed_again_it_still_names_what_no_alarm_could_ring_for(root, clock): 
     for text in (first, second):
         assert at(0, "09:30") in text and "tell the owner now" in text and at(0, "12:00") in text
     record(root, "user", leg(0, "09:30"))
-    assert at(0, "09:30") in problems(root)[0]
+    assert problems(root) == []  # It rang at 06:45 and the owner says 09:30 themselves, so they know.
 
 
 def test_the_same_passed_time_again_names_the_first_one_too(three):  # 2
@@ -274,7 +275,27 @@ def test_the_lead_of_a_repeat_stays(root, clock):  # noqa: F811  # Round 2, 4
 @pytest.mark.parametrize("right", ["10:10", "09:50"])
 def test_a_small_correction_of_what_was_only_told(late, clock, right):  # noqa: F811  # Round 2, 5
     move(late, at(0, "07:00")), clock(at(0, "08:25")), record(late, "user", leg(0, right))
-    assert problems(late) and not any("already rung" in text for text in problems(late)) and at(0, right) in problems(late)[0]
+    if right == "10:10":
+        assert problems(late) == []  # The owner has just said so, and the alarm at 09:00 still rings.
+    else:  # Earlier than what they were told: that is news.
+        assert at(0, right) in problems(late)[0] and "already rung" not in problems(late)[0]
+    clock(NOON)
+    assert "next_step" not in finish(late) and problems(late) == []
+
+
+@pytest.mark.parametrize("right", ["10:10", "09:50"])
+def test_a_small_correction_by_another_mail(late, right):  # Round 2, 5
+    move(late, at(0, "07:00")), record(late, "inbox", leg(0, right))
+    assert at(0, right) in " ".join(problems(late)) and "already rung" not in " ".join(problems(late))
+
+
+def test_the_warning_ends_when_the_owner_has_decided(late, clock):  # Claude reviewer, 3
+    move(late, at(0, "07:00"))
+    assert at(0, "10:00") in problems(late)[0]
+    clock(at(0, "08:40")), record(late, "user", leg(0, "10:00"))
+    assert problems(late) == [] and "No alarm could ring" not in _flights(Ledger(late), "porto")["flights_note"]
+    finish(late, "cancelled")
+    assert problems(late) == []
 
 
 def test_switched_off_while_it_is_closed_again(root, clock, monkeypatch):  # noqa: F811  # Round 2, 6
@@ -303,10 +324,11 @@ def test_off_and_on_again_after_it_was_only_told(late, clock):  # noqa: F811  # 
     assert told["still_off"] and at(0, "10:00") in " ".join(problems(late))
 
 
-def test_a_new_chat_hears_of_it(late):  # Round 2, 9
-    from personal_assistant.trips import _unsettled
+def test_a_new_chat_hears_of_it(late, root):  # noqa: F811  # Round 2, 9, and round 3, 5
     move(late, at(0, "07:00"))
-    assert f"NO ALARM SET for the departure at {at(0)[:10]} 10:00" in _unsettled(Ledger(late), "porto")
+    assert "NO ALARM SET" not in _unsettled(Ledger(late), "porto")  # The one at 09:00 still rings before 10:00.
+    record(root, "inbox", leg(0, "08:55")), move(root, at(0, "05:55"))
+    assert f"NO ALARM SET for the departure at {at(0)[:10]} 08:55:" in _unsettled(Ledger(late), "porto")
 
 
 def test_a_repeat_that_rings_ends_the_warning_too(root, clock):  # noqa: F811  # Round 2, 10
@@ -334,3 +356,57 @@ def test_a_damaged_note_neither_breaks_nor_silences(root, clock, note, odd):  # 
     record(root, "user", leg(0, "16:00"))
     if note != "readback":
         assert at(0, "16:00") in " ".join(problems(root))
+
+
+# Round 3: attacks on the net itself.
+
+@pytest.mark.parametrize("when", ["08:58", "09:01"])
+def test_a_time_that_has_passed_is_no_ring(root, clock, when):  # noqa: F811  # Round 3, 1
+    clock(at(0, "08:20")), record(root, "inbox", leg(0, "09:00")), move(root, at(0, "06:00"))
+    clock(at(0, "08:25")), record(root, "user", leg(0, "09:00")), finish(root)
+    clock(at(0, when)), record(root, "user", leg(0, "12:45"))
+    for now in (when, "09:01", "09:30"):
+        clock(at(0, now))
+        assert at(0, "12:45") in " ".join(problems(root)) and at(0, "09:45") in " ".join(problems(root))
+
+
+def test_the_usual_time_to_spare_counts_after_late_news(late, clock):  # Round 3, 2
+    move(late, at(0, "07:00")), clock(at(0, "08:25")), record(late, "user", leg(0, "10:00")), move(late, NOON)
+    clock(NOON), finish(late), clock(at(0, "09:10")), record(late, "user", leg(0, "16:00"))
+    assert at(0, "13:00") in problems(late)[0] and at(0, "15:00") not in problems(late)[0]
+
+
+def test_the_owners_time_to_spare_counts_after_late_news(root, clock):  # noqa: F811  # Round 3, 2
+    clock(at(0, "06:00")), move(root, at(0, "08:00"))
+    clock(at(0, "07:30")), record(root, "inbox", leg(0, "09:00")), move(root, at(0, "05:00"))
+    clock(at(0, "07:40")), record(root, "user", leg(0, "09:00")), clock(at(0, "08:00")), finish(root)
+    clock(at(0, "08:10")), record(root, "user", leg(0, "14:00"))
+    assert at(0, "10:00") in problems(root)[0]
+
+
+def test_a_readback_with_a_time_that_has_passed(root, clock):  # noqa: F811  # Round 3, 3
+    clock(at(0, "08:00"))
+    ledger = Ledger(root)
+    item = ledger.get("action", "fly")["fields"]["booked_item"]
+    told = bft.complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at(0, "07:30")}], "porto")
+    assert reminder(root)["due_at"] == NOON and "has already passed, so its alarm at" in str(told) and "Tell the owner now" in str(told)
+    item = {**item, "start": at(0, "10:00"), "end": at(0, "11:00")}
+    told = bft.complete(ledger, "fly", item, [{"label": "Leave for the airport", "due_at": at(0, "07:00")}], "porto")
+    assert reminder(root)["due_at"] == NOON and bft.meant_for(reminder(root)) == bft._instant(at(0, "10:00")) and told["wakes"][0]["trigger"]["at"] == NOON
+
+
+def test_one_that_is_long_past_and_not_done_proves_nothing(root, clock):  # noqa: F811  # Round 3, 3
+    clock(at(0, "09:10"))
+    assert problems(root) == []
+    clock(at(0, "10:45"))
+    assert at(0, "12:00") in problems(root)[0] and "tell the owner now" in problems(root)[0]
+
+
+def test_a_wake_that_was_held_back_isnt_forgotten(root, clock):  # noqa: F811  # Round 3, 4
+    clock(at(0, "06:10")), record(root, "user", leg(0, "09:00"))
+    assert not move(root, at(0, "09:05")).get("wakes")
+    clock(at(0, "06:20")), record(root, "user", leg(0, "09:15"))
+    assert "No alarm was set" in problems(root)[0] and at(0, "09:05") in problems(root)[0]
+    again = move(root, at(0, "09:05"))
+    assert again["wakes"] and "No alarm was set" not in " ".join(problems(root))
+

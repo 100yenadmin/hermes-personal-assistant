@@ -102,7 +102,7 @@ def test_e_told_now_for_one_departure_and_an_alarm_for_the_next(root, clock, aga
     assert move(root, at(0, "09:00"))["wakes"] and only_to_tell(root) and at(0, "09:30") in problems(root)[0]
     if right:
         record(root, "user", leg(0, right))
-        assert problems(root) == [] if right == "12:00" else problems(root) and only_to_tell(root)
+        assert problems(root) == []  # The owner has said so, and the alarm at 09:00 still rings before it.
     clock(at(0, "09:00"))  # Also for 09:30: PA only asked for the owner to be told of that one, so the alarm rings once more.
     assert only_to_tell(root) and "next_step" not in finish(root) and problems(root) == []
 

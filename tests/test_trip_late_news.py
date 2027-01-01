@@ -40,7 +40,7 @@ def test_the_owner_decides_after_that(late, clock, right):  # noqa: F811
     move(late, at(0, "07:00")), clock(at(0, "08:30"))
     record(late, "user", leg(0, right))
     # Also for 10:00: whether the warning reached the owner isn't known, so the alarm rings once more.
-    assert (problems(late) == [] if right == "12:00" else problems(late) and only_to_tell(late)) and reminder(late)["due_at"] == at(0, "09:00")
+    assert problems(late) == [] and reminder(late)["due_at"] == at(0, "09:00")
     clock(at(0, "09:00"))
     assert "next_step" not in finish(late) and problems(late) == []
 

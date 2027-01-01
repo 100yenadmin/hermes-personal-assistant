@@ -409,7 +409,8 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
         # A link must name a stored trip; booking follow-through later refuses any other (#276).
         if data.get("trip_id") is not None and (not isinstance(data["trip_id"], str) or not ledger.get("trip", data["trip_id"])):
             raise ValueError("trip_id must name an existing trip")
-        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, NO_USE, TOO_LATE, _instant, _rings, as_it_rang, closed_early, for_departure, keeps_alarm, knows_departure, meant_for, moves_reminder, net, nothing_set, once_more, outdated, reminder_wake, repeats, rung, same_instant, snoozed, still_to_tell, times_before, told_now, unserved, with_wake
+        from . import booking_follow_through as bft
+        from .booking_follow_through import ALREADY_RUNG, BOOKING_OFF, NO_USE, TOO_LATE, _close, _instant, _rang, _rings, _to_spare, as_it_rang, closed_early, for_departure, keeps_alarm, knows_departure, meant_for, moves_reminder, net, nothing_set, once_more, outdated, reminder_wake, repeats, rung, same_instant, snoozed, still_to_tell, times_before, told_now, unserved, with_wake
         booked = ((existing or {}).get("fields") or {}).get("reminder_kind") == "booking"
         doubted, put_off_done, unrung = "", False, ""
 
@@ -417,7 +418,7 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
             """Writes what was decided here. For a booking reminder only while it is still the one that it was decided from."""
             return _call_with_supported_data(ledger.put, "action", identity, fields, *([existing] if booked else []), data=data)
         if booked or fields.get("reminder_kind") == "booking":
-            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for", "rang_due", "snoozed", "left_out", "told_for", "was_due", "rings", "lead", "waived")}  # PA's own notes.
+            fields = {key: value for key, value in fields.items() if key not in ("for_departure", "readback", "after_departure", "rang_for", "rang_due", "snoozed", "left_out", "told_for", "was_due", "rings", "lead", "waived", "no_wake")}  # PA's own notes.
         if booked and seen:  # Another step was faster. What this one decided from isn't there any more.
             if data.get("status") == "pending" and existing["status"] != "pending" and (existing["status"] == "cancelled" or seen["status"] == "pending"):
                 raise ValueError(f"nothing was changed. Another step has just set this reminder to {existing['status']}. If the owner wants no alarm, leave it like that. "
@@ -467,13 +468,16 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
                 if changed:
                     data["remove"] = [*(data.get("remove") or []), "waived"]
                     due, meant = _instant(fields["due_at"]), meant_for(fields)
-                    if again is None and meant and meant == meant_for(existing["fields"]) and isinstance(due, dt.datetime) and due < meant:
-                        fields["lead"] = round((meant - due).total_seconds() / 60)  # Another time for the same departure: the owner's own time to spare.
+                    usual = _to_spare(existing["fields"])
+                    if again is None and meant and not _close(meant, _rang(existing["fields"])) and isinstance(due, dt.datetime) and due < meant and (not usual or meant - usual > bft._now() and abs(meant - due - usual) > dt.timedelta(minutes=10)):
+                        fields["lead"] = round((meant - due).total_seconds() / 60)  # The owner's own time to spare, unless only the late news made it shorter.
             closes = data.get("status") == "dismissed" and existing["status"] == "pending"
             asked = closes and outdated(ledger, existing).startswith((ALREADY_RUNG, NO_USE))  # Closed because PA asked for it, also at its own time: no new ring, and not given up.
             told = existing["fields"]["told_for"] if closes and not asked and not closed_early(existing) and isinstance(existing["fields"].get("told_for"), list) else []
+            if closes:
+                fields["rings"] = [at.isoformat() for at in _rings(existing)][-10:]
             if closes and not asked and not closed_early(existing):
-                fields["rings"] = [*(at.isoformat() for at in _rings(existing["fields"]) if at != _instant(existing["fields"].get("due_at"))), existing["fields"].get("due_at")][-10:]
+                fields["rings"].append(existing["fields"].get("due_at"))
                 if told:  # With an alarm that rings the owner hears every time that is open, so nobody has to be told any more.
                     fields["told_for"] = []
             if asked:
@@ -490,8 +494,8 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
             elif closes and closed_early(existing) and not outdated(ledger, existing):
                 # Said once. The departures that are open now count as settled by that, another one doesn't.
                 fields["waived"] = [at.astimezone(dt.timezone.utc).isoformat() for at, _ in unserved(ledger, {**existing, "status": "dismissed"})[0]]
-                unrung = (f"This reminder was still set for {existing['fields']['due_at']} and hasn't rung: now nothing rings for it. If it was only moved to that time while it was ringing, save it again with that due_at and status pending, "
-                          "and pass the wakes it returns to pulse. If the owner wants none, set it to cancelled.")
+                unrung = (f"This reminder was still set for {existing['fields']['due_at']} and hasn't rung: now nothing rings for it. If the owner wants none, that's all. If it was only moved to that time while it was ringing, save it again with that due_at and status pending, "
+                          "and pass the wakes it returns to pulse.")
             before = existing["fields"].get("auto_off")
             if data.get("status") == "cancelled" and fields.get("auto_off") is not False and (before or existing["status"] == "pending") and outdated(ledger, existing) == BOOKING_OFF:
                 fields = {**fields, "auto_off": True}  # It goes off with its booking, unless the caller says that the owner wants it off for good.
@@ -503,6 +507,11 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
         def armable(row, wake, back=False, before=False):
             """A saved reminder with its wake, or with what has to be settled before it is armed."""
             problem = outdated(ledger, row) if row["status"] == "pending" else ""
+            if (held := row["fields"].get("due_at") if problem else None) != row["fields"].get("no_wake"):
+                try:  # So that the alarm isn't forgotten once the doubt is gone.
+                    row = ledger.put("action", identity, {"no_wake": held} if held else {}, row, remove=() if held else ["no_wake"])
+                except ChangedMeanwhile:
+                    pass
             armed = {**row, "next_step": problem} if problem else with_wake(row, wake, back, before)
             return {**armed, "next_step": f"{armed['next_step']} {more}"} if "next_step" in armed and (more := " ".join(filter(None, ["" if problem else net(ledger, row), still_to_tell(ledger, row)]))) else armed
 
