@@ -87,7 +87,7 @@ def _unquoted(text: str) -> str:
             quoted = not quoted
         elif not quoted:
             kept.append(sign)
-    return "" if quoted else "".join(kept)
+    return text if quoted else "".join(kept)  # A single quotation mark opens nothing: Ana (12" vinyl) <ana@example.invalid>.
 
 
 def _addresses(value: Any) -> list[str]:
