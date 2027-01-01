@@ -1,0 +1,20 @@
+{
+  "package": "travel-agent-skills",
+  "native_id": "personal-assistant",
+  "display_name": "Personal Assistant Plugin",
+  "version": "0.43.0-rc.1",
+  "channel": "pilot",
+  "status": "release-selection",
+  "published": false,
+  "source_commit": "resolved at build from the exact release PR main merge commit",
+  "reviewed_implementation_commit": "f4e9a7b893a9cc5a3398a8c63642b93d78df84f4",
+  "source_identity_location": "external manifest source_sha and packaged .travel-agent-skills-release.json source_commit",
+  "artifact": {
+    "name": "travel-agent-skills-0.43.0-rc.1.tgz",
+    "sha256": null
+  },
+  "rollout": {
+    "scope": "private prerelease; isolated Hermes qualification only",
+    "fleet_approved": false
+  }
+}

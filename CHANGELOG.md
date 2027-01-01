@@ -2,6 +2,64 @@
 
 ## Unreleased
 
+## 0.43.0-rc.1 — 2027-01-03
+
+PA now has a safety net for flight alarms. It works out anew each time which departures are still possible and whether a reminder is saved for them or has rung. If neither is the case, PA says so, except in the cases under "Known limits". This closes the gaps of #501 that 0.42 named, and five more that it didn't name. The guard that waits for your yes is more exact, too: please update for that and restart the gateway (#506). There is nothing else to do, unless an action that PA has prepared is still open (see "Your yes counts for exactly one call"). If you come from a version before 0.42, read the notes of the versions in between, too: you get them all.
+
+**What an owner may notice (#503)**
+
+- **PA speaks up when an alarm is missing.** It does so in its answer, in the trip status and at the start of a new chat, and goes on until an alarm is set or has rung, you take a flight that needs none, or you switch the reminder off. If a reminder is closed before it rings, PA says so only once.
+- **Three departure times are open.** If the alarm for the first one would have been due already, the alarm for the last one now stays. Before, it was overwritten, and PA didn't say that it was gone.
+- **Being told is no alarm.** If PA only had you told that you're late, that no longer counts as an alarm: one that can still ring before that departure does.
+- **"No more alarms" holds,** also if it comes at the very moment in which something else is changing or closing that reminder.
+- **Flights moved to another day,** then delayed by hours, or cancelled and on again, get their alarm, or PA says that none is set.
+- **An alarm put off for hours,** "again tonight" or "again the day before", no longer counts as the alarm for a later departure, unless it falls in the hours before that alarm (see "Known limits").
+- **If an alarm was due but wasn't closed,** PA can't know whether it rang, and has the assistant ask or tell you.
+- **Your own time to spare counts.** When PA names a new time itself, it counts with the time to spare that you chose, also after late news has made it shorter once.
+
+**Your yes counts for exactly one call (#506)**
+
+- PA holds back an action that it has prepared, such as a mail to one person, until you say yes. In every version before this one, a call could slip past that if the assistant wrote the same target in another way, for example one address where the tool expects a list. Now PA also recognises the usual other spellings. We found this while checking the code. We don't know of a case in which it happened, but we haven't searched for one.
+- If only the target is the same and something else has changed, the call is refused and has to be prepared anew.
+- A second mail to the same person in one chat now goes out after its own yes. Before, it was refused.
+- An open yes from before the update stays valid until it expires, also if you go back. For such an action PA doesn't recognise other spellings yet: if one is open, have it cancelled and prepared anew after the update.
+
+**Under the hood**
+
+- If PA's answer is lost and the assistant saves the same time again as pending, it gets the alarm call again. Before, the alarm was missing in that case.
+- A reminder is only written if it is still the way it was read, also when a booking is read back.
+- Reminders that were last saved before 0.41 get their departure when they next ring.
+
+**How it was tested**
+
+- **Stories.** 1,600 random stories about moved flights, put-off alarms and late mails, 1,000 of them never used before, with a scripted assistant that does what PA's texts say. They are tougher than those for 0.42: mails come in on the morning of the flight itself, and in more than four of ten stories an answer of PA gets lost. In none was a departure left without an alarm and without a word about it. In 22 an alarm rang twice for the same departure, in 9 one rang for a time that was already ruled out.
+- **Compared with older versions,** on 200 of these stories: a departure was left that way in 110 on 0.41, in 57 on 0.42 and in none on this version. All 57 on 0.42 are stories in which an answer got lost; without lost answers it was none on 0.42, too. The stories don't show how often any of this happens in everyday use.
+- **Chats with a real assistant** (Claude Opus 5.6, a stand-in for HeartBeat). Ten made-up chats, before the guard was changed and one small step before the final alarm code, among them three open departures and an owner who reports the earlier time. Every alarm that was still wanted rang or was set; once, with a flight on two days, the assistant asked first whether to set the second one. It sets each repeat as an alarm of its own, so only the stories show the fixes for put-off alarms.
+- **Two outside readers,** Codex and Claude, went over the guard and the alarms in several rounds each. In the alarms, the last serious objection was solved by taking a line back. Two rare wrong warnings that 0.42 doesn't give are left (#497).
+- **The guard.** Through Hermes v1.1.0's own tool loop with made-up tools, and 500 random days of preparing, saying yes, cancelling, expiring and calling, with the spellings that PA now recognises: of 2,956 calls to people for whom an action was prepared, none ran without a valid yes; on 0.42 it was 2,031 of 2,989. The spellings were mixed on purpose, so this doesn't show how often it happens in everyday use. An approved call that is written too differently is refused, and then goes through the way it was prepared. Not tried with a real mail or calendar tool.
+- **In a running gateway.** With HeartBeat v0.7.0 and a scripted model, on Hermes v1.1.0 and v1.0.8: the guided setup up to the first trip offer, all five flight and weather alert tests, a booking reminder whose alarm had been forgotten, and the desk hooks in watching mode all worked with made-up data. None of them moves a flight or puts an alarm off; that ran in the stories and chats. After the guard was changed, only the guided setup up to the first trip offer ran again, on both versions.
+
+**Known limits**
+
+- **The guard only holds back a call to the target that PA has prepared,** in the same chat. It recognises other spellings of numbers, lists and mail addresses, but not all, for example a phone number without its spaces. A mail to Ana and Rui isn't held back because one to Ana was prepared, nor is anything that PA didn't prepare. It also misses a value that the tool fills in by itself, a call that differs in several ways at once, and a helper agent in a chat of its own.
+- **PA can't see whether HeartBeat has really set an alarm.** It only knows what is saved and what the assistant reports.
+- **Some cases are left (#497).** Set your own alarm in these:
+  - two departure times are open, on one day or two, and the alarm for the first one wasn't closed: once the first has passed, PA no longer says that the second has no alarm;
+  - you have a second reminder for the same flight, such as "go to the gate": it can keep PA from saying that the one to leave is missing;
+  - you have put an alarm off for hours, and a later departure is open: set your own for the later one. If the new time falls in the last two hours before the later alarm, PA takes it for that alarm and doesn't set that one any more; in the last six if the later flight is on the next day or you have already decided on it. Example: 12:00 or 18:00, the alarm for 18:00 is due at 15:00, and you say "again at 13:30";
+  - a reminder was last saved before 0.41, and had already rung or was off before this update.
+- A new mail can replace an alarm that you have put off, and you may not be told that it's gone. Ask, or set your own.
+- PA can have one alarm too many set, or say that one is missing although one has rung or still rings.
+- **HeartBeat can still skip an alarm** that the assistant sets while another one rings, after two messages without an answer (#490). If it matters, answer PA or set your own alarm.
+- **HeartBeat's quiet hours, 22:00 to 08:00 unless changed, can hold an early alarm back.** For an early flight, set your own alarm too.
+- **Going back to 0.42 or 0.41** brings the gaps back: set your own alarm, and check a prepared mail or booking yourself. A second mail to the same person in one chat is refused again.
+- **Going back to 0.40 or older:** the same. Also move the folder `travel.sqlite.scopes` beside PA's database away, and restart the gateway right after going back. Otherwise an action prepared on the older version can go out without the owner's yes, if the database is broken or only locked when you update again. After that update most tools stay blocked until PA's database has opened once; that is intended.
+- The other limits of 0.42 still hold, except those of #501. Not tried: a weaker model on the new texts, the real HeartBeat with an alarm that is set while another one rings, a real airline mail, and a real Telegram chat on this version.
+
+Python files change, so the gateway needs a restart.
+
+**No lab result in this release.** The scorecard in `releases/0.43.0-rc.1/` comes from automatic tests only, so every lab cell reads unproven.
+
 ## 0.42.0-rc.1 — 2027-01-01
 
 PA keeps the alarm for a flight in many cases in which it was lost before: when the owner puts another one off, or when a mail comes in late. A few rarer cases are left. They are under "Known limits" and come next, before a version is called stable. If you come from a version before 0.41, read the notes of the versions in between, too: you get them all.
