@@ -50,6 +50,8 @@ SAME = [
     ({"event": {"id": "e1", "all": True}}, [("event",)], [{"event": '{"all": true, "id": "e1"}'}, {"event": {"id": "e1", "all": "true"}}]),
     ({"to": ["ana@example.invalid", "rui@example.invalid"]}, [("to",)], [{"to": '["ana@example.invalid","rui@example.invalid"]'}, {"to": "rui@example.invalid, Ana <ana@example.invalid>"}, {"to": ["rui@example.invalid", "ana@example.invalid"]}]),
     ({"to": "ana@example.invalid"}, [("to",)], [{"to": "Ana Costa <Ana@example.invalid>"}, {"to": ["<ana@example.invalid>"]}, {"to": '"Costa, Ana" <ana@example.invalid>'}, {"to": '"rui@example.invalid" <ana@example.invalid>'}]),
+    ({"to": "ana@example.invalid"}, [("to",)], [{"to": "ana@example.invalid,"}, {"to": "mailto:ana@example.invalid"}, {"to": {"email": "ana@example.invalid"}}]),
+    ({"guests": [{"email": "ana@example.invalid"}, {"email": "rui@example.invalid"}]}, [("guests",)], [{"guests": [{"email": "rui@example.invalid"}, {"email": "Ana@example.invalid", "optional": False}]}, {"guests": "ana@example.invalid, rui@example.invalid"}]),
     ({"to": "o'neil@example.invalid"}, [("to",)], [{"to": "O'Neil <o'neil@example.invalid>"}]),
     ({"to": "jos\u00e9@example.invalid"}, [("to",)], [{"to": "jose\u0301@example.invalid"}]),
     ({"name": "Jos\u00e9"}, [("name",)], [{"name": "Jose\u0301"}]),
@@ -81,6 +83,22 @@ def test_a_yes_is_for_the_prepared_form_and_once(gateway, args, paths, others):
 def test_another_target_is_another_call(gateway, other):
     prepare(gateway, {"to": "ana@example.invalid"}, ("to",))
     assert call(gateway, other) is None
+
+
+def test_other_guests_are_another_call(gateway):
+    guests = lambda *names: {"guests": [{"email": f"{name}@example.invalid"} for name in names]}
+    prepare(gateway, guests("ana", "rui"), ("guests",))
+    assert call(gateway, guests("ana")) is None and call(gateway, guests("ana", "rui", "leo")) is None
+    assert call(gateway, {"guests": [{"name": "ana"}, {"name": "rui"}]}) is None
+
+
+def test_a_very_long_text_takes_no_time(gateway):
+    import time
+    prepare(gateway, {"to": "ana@example.invalid"}, ("to",))
+    start = time.perf_counter()
+    for text in (" " * 200_000 + "x", "a" * 200_000, '"' * 200_001, "," * 200_000, "a." * 100_000 + "@", "<" * 200_000):
+        assert call(gateway, {"to": text}) is None
+    assert time.perf_counter() - start < 5
 
 
 def test_another_tool_and_an_odd_text_pass(gateway):

@@ -76,13 +76,15 @@ _ADDRESS = r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+"
 
 
 def _addresses(value: Any) -> list[str]:
-    """The mail addresses, if a value is nothing but those: one, several in a text or in a list, with or without names. Their order doesn't matter."""
+    """The mail addresses, if a value is nothing but people: one, several in a text or in a list, with or without names, or guests with an email each. Their order doesn't matter."""
     found: list[str] = []
     for item in value if isinstance(value, list) else [value]:
+        if isinstance(item, dict):
+            item = item.get("email")
         # A name in quotes may have a comma or an address of its own in it: "Costa, Ana" <ana@example.invalid>.
         plain = re.sub(r'"(?:[^"\\]|\\.)*"', "", unicodedata.normalize("NFC", item)) if isinstance(item, str) else ""
-        for part in re.split(r"[,;]", plain):
-            match = re.fullmatch(rf"\s*(?:({_ADDRESS})|[^<>@]*<\s*({_ADDRESS})\s*>)\s*", part)
+        for part in filter(None, map(str.strip, re.split(r"[,;]", plain))) if plain.strip() else [""]:
+            match = re.fullmatch(rf"(?:mailto:)?({_ADDRESS})|[^<>@]*<({_ADDRESS})>", part)
             if not match:
                 return []
             found.append((match[1] or match[2]).casefold())
