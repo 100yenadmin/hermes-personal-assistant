@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 from typing import Any, Iterator
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 # The PA package's existing venv supplies its declared calendar dependency.
@@ -34,7 +34,7 @@ BASELINE_COMMIT = "103d6ef"
 EXPECTED_RUNTIME_HEAD = "98198a12bea152c055fbc4587d1016bcc5e5b618"
 EXPECTED_MODEL = "gpt-5.6-sol"
 SAFE_AGENT_TOOLS = frozenset({"pa", "skill_view", "pa_fixture_provider"})
-EVAL_PATH = ROOT / "evals" / "pa-local-eva-v1.json"
+EVAL_PATH = ROOT / "tests/evals" / "pa-local-eva-v1.json"
 R2_GUIDANCE_PATH = ROOT / "skills" / "personal-assistant" / "r2-travel-transaction" / "SKILL.md"
 ICS = b"""BEGIN:VCALENDAR\r
 VERSION:2.0\r
@@ -232,7 +232,7 @@ def run_deterministic_evaluation(spec: dict[str, Any] | None = None) -> dict[str
     return {"status": "PASS" if all(row["status"] == "PASS" for row in rows) else "FAIL", "scenario_count": len(rows), "pass_count": sum(row["status"] == "PASS" for row in rows), "scenarios": rows, "fixture_callbacks": {"provider_readback": fixture.provider_calls, "automation_suggest": fixture.automation_calls}}
 def _git_show(commit: str, path: str) -> str:
     # The public repository starts from a snapshot, so historical baselines are vendored.
-    vendored = ROOT / "evals/baselines" / commit / path.replace("skills/", "").replace("/SKILL.md", "-SKILL.md")
+    vendored = ROOT / "tests/evals/baselines" / commit / path.replace("skills/", "").replace("/SKILL.md", "-SKILL.md")
     if vendored.is_file():
         return vendored.read_text(encoding="utf-8")
     result = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=ROOT, text=True, capture_output=True, check=True)

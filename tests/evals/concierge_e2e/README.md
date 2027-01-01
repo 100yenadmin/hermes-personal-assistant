@@ -7,8 +7,8 @@ Use the prepared `PA_E2E_PYTHON` and read-only `PA_E2E_HERMES`/`PA_E2E_HEARTBEAT
 checkouts; install nothing. Set `PA_E2E_RESULTS` to the evidence directory.
 ```sh
 export HERMES_DISABLE_LAZY_INSTALLS=1 PYTHONDONTWRITEBYTECODE=1 TMPDIR=/tmp
-"$PA_E2E_PYTHON" -m pytest evals/concierge_e2e/test_scripted.py -q -p no:cacheprovider
-"$PA_E2E_PYTHON" evals/concierge_e2e/live.py --model MODEL --url BASE_URL --key-env MODEL_KEY
+"$PA_E2E_PYTHON" -m pytest tests/evals/concierge_e2e/test_scripted.py -q -p no:cacheprovider
+"$PA_E2E_PYTHON" tests/evals/concierge_e2e/live.py --model MODEL --url BASE_URL --key-env MODEL_KEY
 ```
 P2 forwards from the parent; the child stays loopback-only. The key is removed
 from the environment before gateway startup. `--answers` replaces the synthetic
@@ -16,7 +16,7 @@ nine-entry fixture. `--toolsets` defaults to `memory file` for approved writes.
 P2 arms a wake about eight minutes out and waits up to twelve minutes for an offer, capped at 40 bot turns; inspect its transcript
 and ledger (no semantic judge). Runs retain requests, messages, logs and ledger;
 P2 adds header-free model responses and a transcript. No results are deleted.
-`--persona evals/concierge_e2e/personas/<name>.json` seeds synthetic profile files
+`--persona tests/evals/concierge_e2e/personas/<name>.json` seeds synthetic profile files
 and runs only the interview, up to its review. It answers whichever question PA's
 setup record says is next, then writes `persona-result.json` with the discovered
 and asked question IDs. That checks that questions answered by discovery are not asked.
@@ -50,9 +50,9 @@ Run the watcher file twice consecutively on those prepared pins:
 export HERMES_DISABLE_LAZY_INSTALLS=1 PYTHONDONTWRITEBYTECODE=1
 export PA_E2E_HEARTBEAT2="$HB2_CHECKOUT"
 PA_E2E_HERMES="$HERMES_V0231_CHECKOUT" PA_E2E_RESULTS="$PA_E2E_RESULTS_ROOT/v0231-r1" \
-  "$HERMES_V0231_PYTHON" -m pytest evals/concierge_e2e/test_watch.py -q -p no:cacheprovider
+  "$HERMES_V0231_PYTHON" -m pytest tests/evals/concierge_e2e/test_watch.py -q -p no:cacheprovider
 PA_E2E_HERMES="$HERMES_V0231_CHECKOUT" PA_E2E_RESULTS="$PA_E2E_RESULTS_ROOT/v0231-r2" \
-  "$HERMES_V0231_PYTHON" -m pytest evals/concierge_e2e/test_watch.py -q -p no:cacheprovider
+  "$HERMES_V0231_PYTHON" -m pytest tests/evals/concierge_e2e/test_watch.py -q -p no:cacheprovider
 ```
 Use the prepared paths from the issue's run contract for these variables. Set
 `PA_E2E_RESULTS_ROOT` to the durable P3 evidence root supplied by the owner,
@@ -133,12 +133,12 @@ watcher rule on Hermes v0.23.1 and HB2 0.4.16. From the worktree root, with the
 release manager's token already supplied in the environment, run:
 ```sh
 PA_EVAL_CODEX_TOKEN="$PA_EVAL_CODEX_TOKEN" \
-PA_E2E_PYTHON=/Users/m1/repos/hermes-pins-r6/venv-v0.23.1/bin/python \
+PA_E2E_PYTHON="$HERMES_V0231_PYTHON" \
 PA_E2E_HERMES=/Users/m1/repos/hermes-pins-r6/v0.23.1-3b42157 \
 PA_E2E_HEARTBEAT2=/Users/m1/Codex/scratch/20261117-pa-030/hb2-0416 \
 TMPDIR=/Users/m1/Codex/scratch/20261117-pa-030/p6 \
 HERMES_DISABLE_LAZY_INSTALLS=1 PYTHONDONTWRITEBYTECODE=1 \
-  /Users/m1/repos/hermes-pins-r6/venv-v0.23.1/bin/python evals/concierge_e2e/test_held_live.py \
+  "$HERMES_V0231_PYTHON" tests/evals/concierge_e2e/test_held_live.py \
   --results /Users/m1/Codex/session-notes/2026-11-17/pa-030/artifacts/codex/p6-live-r1
 ```
 Use a fresh results directory; prior runs are never overwritten. P6 reuses P4's

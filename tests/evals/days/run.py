@@ -1,6 +1,6 @@
 """Live one made-up owner's days through real Hermes with the real plugin. One process per owner.
 
-Usage: python -m evals.days.run --owner 1 --days 3 --out DIR --hermes HERMES --home HOME [--model M --effort E --provider P]
+Usage: PYTHONPATH=tests python -m evals.days.run --owner 1 --days 3 --out DIR --hermes HERMES --home HOME [--model M --effort E --provider P]
 HOME is a throwaway home whose .hermes/plugins already holds the plugins (see make_home.sh).
 """
 import argparse

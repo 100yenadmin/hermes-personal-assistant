@@ -13,6 +13,9 @@ import types
 
 import pytest
 
+# They need a real Hermes: run them by name, never along with the others.
+collect_ignore = ["evals", "hermes_checks"]
+
 if importlib.util.find_spec("hermes_constants") is None:
     _stub = types.ModuleType("hermes_constants")
 

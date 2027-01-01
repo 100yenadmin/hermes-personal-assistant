@@ -18,9 +18,9 @@ import sys
 import tempfile
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 HARNESS_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-sys.path.insert(0, str(ROOT / "evals"))
+sys.path.insert(0, str(ROOT / "tests/evals"))
 from pa_out_of_box_cases import seed, prompt, followup, artifact_checks
 
 

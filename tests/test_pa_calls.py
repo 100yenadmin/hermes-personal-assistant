@@ -10,7 +10,7 @@ from evals.call_sim.server import make_server
 from personal_assistant import calls
 from personal_assistant.state import Ledger
 
-PERSONAS = Path(__file__).resolve().parents[1] / 'evals/call_sim/personas'
+PERSONAS = Path(__file__).resolve().parents[1] / 'tests/evals/call_sim/personas'
 
 
 @pytest.fixture

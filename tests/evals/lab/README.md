@@ -19,7 +19,7 @@ too. This is lab-only wiring, not proof of model follow-through or live delivery
 With an existing lab home template and Hermes pin, run:
 
 ```sh
-python -m evals.lab run --scenario w01_carry_chase_en --runs 1 --workers 1 \
+PYTHONPATH=tests python -m evals.lab run --scenario w01_carry_chase_en --runs 1 --workers 1 \
   --hermes "$HERMES_PIN" --home-template "$LAB_HOME_TEMPLATE" --out "$LAB_OUT"
 ```
 

@@ -13,9 +13,9 @@ Real: Hermes, the plugin, the model, the browser and every click. Made up: the o
 The browser can't reach any other site (`--host-resolver-rules`). `plugin/` blocks the terminal, files, other browsers and direct web requests. The run drops the caller's environment, so no key of yours can pick a real account, and it refuses a home that `make_home.sh` didn't build:
 
 ```sh
-evals/days/make_home.sh HOME REPO DIRECTSDK_PLUGIN_DIR && cp -R evals/errand/plugin HOME/.hermes/plugins/errand-guard
-python -m evals.errand.run --out DIR --hermes HERMES --home HOME --chrome CHROME_BINARY --claude CLAUDE_BINARY --twist gone
-python -m evals.errand.check DIR
+tests/evals/days/make_home.sh HOME REPO DIRECTSDK_PLUGIN_DIR && cp -R tests/evals/errand/plugin HOME/.hermes/plugins/errand-guard
+PYTHONPATH=tests python -m evals.errand.run --out DIR --hermes HERMES --home HOME --chrome CHROME_BINARY --claude CLAUDE_BINARY --twist gone
+PYTHONPATH=tests python -m evals.errand.check DIR
 ```
 
 It proves that the steps hold together. It doesn't prove a real website, a login, a payment or a real owner.

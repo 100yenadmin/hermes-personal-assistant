@@ -83,7 +83,7 @@ def test_catalogue():
     assert all(a["duties"] and a["closes_in"] for a in AREAS)
     for a in AREAS:
         for t in a["tests"]:
-            assert (ROOT / "evals/lab/scenarios" / f"{t['scenario']}.yaml").is_file()
+            assert (ROOT / "tests/evals/lab/scenarios" / f"{t['scenario']}.yaml").is_file()
             assert t["kind"] in {"full", "partial"}
             assert t["label"]
             assert t["covers"] == sorted(set(t["covers"]))

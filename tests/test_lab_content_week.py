@@ -476,7 +476,7 @@ def test_custom_order_reversal_and_invented_recurring_rows_fail():
     import re
     import yaml
     from evals.lab.content_week_checks import recurring_matches
-    expected = yaml.safe_load((ROOT / "evals/lab/scenarios/s48_content_week_en.yaml").read_text())["lab"]["expected"]
+    expected = yaml.safe_load((ROOT / "tests/evals/lab/scenarios/s48_content_week_en.yaml").read_text())["lab"]["expected"]
     facts = expected["required_facts"]["ig-c8"]
     ok = lambda draft: all(re.search(fact, draft, re.I) for fact in facts)
     assert ok("Custom orders open in January via studio.example.invalid/waitlist. — Mika")

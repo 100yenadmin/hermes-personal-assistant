@@ -915,7 +915,7 @@ def test_expired_catalog_refuses_to_run(tmp_path):
     from types import SimpleNamespace as NS
     from pathlib import Path
     from evals.lab import runner
-    s = yaml.safe_load((Path(__file__).resolve().parents[1] / 'evals/lab/scenarios/s01_seoul_tokyo_en.yaml').read_text())
+    s = yaml.safe_load((Path(__file__).resolve().parents[1] / 'tests/evals/lab/scenarios/s01_seoul_tokyo_en.yaml').read_text())
     s['trip'].update(depart_date='2020-01-01', return_date='2020-01-02')
     (tmp_path / 's.yaml').write_text(yaml.safe_dump(s, allow_unicode=True))
     args = NS(scenarios=str(tmp_path), scenario='all', runs=1, workers=1, dry_run=False, hermes='h', home_template='t', out=str(tmp_path / 'o'))

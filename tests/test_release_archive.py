@@ -43,10 +43,10 @@ def test_built_archive_registers_and_exports(tmp_path, monkeypatch):
         assert {"pa", "pa_call"} <= tools.keys()
         assert {"personal-assistant", "phone-calls", "answering-calls", "research"} <= skills.keys()
         assert (package / "personal_assistant/calls.py").is_file()
-        assert (package / "evals/call_sim/server.py").is_file()
-        assert (package / "evals/call_sim/voice_check.py").is_file()
+        assert (package / "tests/evals/call_sim/server.py").is_file()
+        assert (package / "tests/evals/call_sim/voice_check.py").is_file()
         assert (package / "skills/phone-calls/references/phrases.md").is_file()
-        assert len(list((package / "evals/call_sim/personas").glob("*.yaml"))) == 5
+        assert len(list((package / "tests/evals/call_sim/personas").glob("*.yaml"))) == 5
         prepared = json.loads(tools["pa_call"]["handler"]({
             "action": "prepare", "purpose": "Ask about arrival", "language": "ja",
             "to": {"name": "Synthetic inn"}, "may_share": [], "limits": {}}))

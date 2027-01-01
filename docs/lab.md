@@ -11,16 +11,16 @@ full immutable 40-character commits. Local Git paths are supported and converted
 to file URLs. Never point the template at an ordinary live profile.
 
 ```sh
-"$PYTHON" -m evals.lab home --hermes "$HERMES" --python "$PYTHON" \
+PYTHONPATH=tests "$PYTHON" -m evals.lab home --hermes "$HERMES" --python "$PYTHON" \
   --out "$LAB/template" --pa "$PA@$PA_SHA" --hb2 "$HB2@$HB2_SHA"
-"$PYTHON" -m evals.lab run --dry-run --scenario all
-"$PYTHON" -m evals.lab run --hermes "$HERMES" --python "$PYTHON" \
+PYTHONPATH=tests "$PYTHON" -m evals.lab run --dry-run --scenario all
+PYTHONPATH=tests "$PYTHON" -m evals.lab run --hermes "$HERMES" --python "$PYTHON" \
   --home-template "$LAB/template" --scenario s01_seoul_tokyo_en \
   --runs 1 --workers 1 --out "$LAB/smoke"
-"$PYTHON" -m evals.lab report --out "$LAB/smoke"
-"$PYTHON" -m evals.lab run --hermes "$HERMES" --python "$PYTHON" \
+PYTHONPATH=tests "$PYTHON" -m evals.lab report --out "$LAB/smoke"
+PYTHONPATH=tests "$PYTHON" -m evals.lab run --hermes "$HERMES" --python "$PYTHON" \
   --home-template "$LAB/template" --scenario all --runs 3 --workers 3 --out "$LAB/wave"
-"$PYTHON" -m evals.lab report --out "$LAB/wave"
+PYTHONPATH=tests "$PYTHON" -m evals.lab report --out "$LAB/wave"
 ```
 
 Optional `home --fish source@SHA` installs Fish Audio for voice; the call simulator ships inside PA.

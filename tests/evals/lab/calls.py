@@ -21,7 +21,7 @@ class Calls:
             return json.load(response)
 
     def start(self):
-        directory = self.package / "evals/call_sim/personas"
+        directory = self.package / "tests/evals/call_sim/personas"
         matches = list(directory.glob(self.spec["persona"] + ".*"))
         if len(matches) != 1:
             raise ValueError("calls.persona: missing or ambiguous installed persona file")
@@ -37,7 +37,7 @@ class Calls:
         self.home = tempfile.mkdtemp(prefix="pa-call-sim-")
         self.process = subprocess.Popen([self.python, "-m", "evals.call_sim.server", "--personas", str(directory),
             "--port", "0", "--model-backend", "codex"], cwd=self.package,
-            env={**os.environ, "PYTHONPATH": str(self.package), "HERMES_HOME": self.home},
+            env={**os.environ, "PYTHONPATH": os.pathsep.join([str(self.package), str(self.package / "tests")]), "HERMES_HOME": self.home},
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         if not select.select([self.process.stdout], [], [], 30)[0]:
             raise TimeoutError("call_sim startup timeout")

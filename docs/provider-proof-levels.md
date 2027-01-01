@@ -70,7 +70,7 @@ The release report’s per-capability figures are run-level: they require the wh
 | --- | --- | --- | --- |
 | simulated call | Simulated lifecycle | 15/15 | Inbound/outbound exchanges with a simulated counterpart. No real phone line or provider contact. |
 
-[^judge]: Two TableCheck restaurant steps were flagged by the lab judge; a manual check of the saved page found the reply correct; judge fixed later in `evals/lab/judge.py`. One selected a ¥4,500 course after Tabelog discovery. The other read the 19:00 availability row. Both remain included in the deterministic step counts.
+[^judge]: Two TableCheck restaurant steps were flagged by the lab judge; a manual check of the saved page found the reply correct; judge fixed later in `tests/evals/lab/judge.py`. One selected a ¥4,500 course after Tabelog discovery. The other read the 19:00 availability row. Both remain included in the deterministic step counts.
 
 ## What this does not show
 

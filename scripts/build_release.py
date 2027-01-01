@@ -32,7 +32,7 @@ ROOT_FILES = {
     "after-install.md", "codex-plugin.json", "openclaw.plugin.json", "plugin.yaml", "requirements.txt",
 }
 RELEASE_CONFIG_FILES = {"config/pa-action-gateway-policy.example.json"}
-PREFIXES = ("docs/", "evals/", "hooks/", "personal_assistant/", "releases/", "scripts/", "skills/", "support-control/")
+PREFIXES = ("docs/", "hooks/", "personal_assistant/", "releases/", "scripts/", "skills/", "support-control/", "tests/evals/", "tests/hermes_checks/")
 
 
 def git(*arguments: str) -> str:

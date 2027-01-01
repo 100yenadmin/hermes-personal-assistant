@@ -229,7 +229,7 @@ def test_large_legal_cell_and_header_only(tmp_path):
 
 
 def test_fixture_through_entry_exact_key(tmp_path):
-    fixture = ROOT / "evals/lab/fixtures"
+    fixture = ROOT / "tests/evals/lab/fixtures"
     p = source(tmp_path, (fixture / "contacts-300.csv").read_text())
     before = p.read_bytes()
     result = call(tmp_path, default_country_code="1")

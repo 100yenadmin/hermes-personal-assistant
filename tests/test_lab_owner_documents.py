@@ -344,7 +344,7 @@ def test_lab_plugin_loads_under_a_hermes_package_name(monkeypatch):
     import sys
     import types
     from pathlib import Path
-    root = Path(__file__).resolve().parents[1] / "evals" / "lab" / "lab_plugin"
+    root = Path(__file__).resolve().parent / "evals" / "lab" / "lab_plugin"
     package = types.ModuleType("hermes_plugins")
     package.__path__ = []
     monkeypatch.setitem(sys.modules, "hermes_plugins", package)

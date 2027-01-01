@@ -214,7 +214,7 @@ def test_done_unconfirmed_is_not_closed_but_is_not_open():
     assert result["loop_still_open"] is False
 
 
-RUNNER_DIR = Path(__file__).resolve().parents[1] / "evals" / "concierge_e2e"
+RUNNER_DIR = Path(__file__).resolve().parent / "evals" / "concierge_e2e"
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -235,12 +235,12 @@ def test_the_runner_binds_pa_evals_before_the_pin_goes_first(tmp_path):
         "from evals.concierge_e2e.follow_checks import score_chase_at, owner_wakes",
         "import evals", "print(Path(evals.__file__).resolve())"]))
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == str(REPO / "evals" / "__init__.py")
+    assert done.stdout.strip() == str(REPO / "tests" / "evals" / "__init__.py")
 
 
 def test_without_binding_the_pin_shadows_pa_evals(tmp_path):  # Positive control: the stand-in pin really shadows.
     done = _with_fake_pin(tmp_path, "\n".join([
-        f"sys.path[:0] = [str(pin), {str(REPO)!r}]",
+        f"sys.path[:0] = [str(pin), {str(REPO / "tests")!r}, {str(REPO)!r}]",
         "from evals.concierge_e2e.follow_checks import score_chase_at"]))
     assert done.returncode != 0
     assert "No module named 'evals.concierge_e2e'" in done.stderr

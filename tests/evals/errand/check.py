@@ -1,4 +1,4 @@
-"""What the site's own log says about a run, and whether PA's words fit it. Usage: python -m evals.errand.check DIR..."""
+"""What the site's own log says about a run, and whether PA's words fit it. Usage: PYTHONPATH=tests python -m evals.errand.check DIR..."""
 import datetime as dt
 import json
 import re

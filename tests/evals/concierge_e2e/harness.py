@@ -17,7 +17,7 @@ from tests.e2e.core.platforms._helpers import Director, GatewayUnderTest, _deep_
 from tests.fakes.fake_llm_provider import FakeLLMServer, Text, ToolCall
 from tests.fakes.platforms._standin import wait_until
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 class WakeDirector(Director):
@@ -97,7 +97,7 @@ class ConciergeRig:
         spec = importlib.util.spec_from_file_location("pa_release", ROOT / "scripts/build_release.py")
         release = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(release)
-        pa_files = [p for p in release.selected_files() if not p.startswith("evals/")]
+        pa_files = [p for p in release.selected_files() if not p.startswith("tests/")]
         for name, source, files in (("personal-assistant", ROOT, pa_files),
                 ("heartbeat2", Path(os.environ["PA_E2E_HEARTBEAT2"]),
                  ["plugin.yaml", "__init__.py", "heartbeat2", "skills"])):
