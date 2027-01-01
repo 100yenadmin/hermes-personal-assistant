@@ -48,7 +48,9 @@ SAME = [
     ({"to": "ana@example.invalid"}, [("to",)], [{"to": ["ana@example.invalid"]}, {"to": "ANA@example.invalid"}]),
     ({"event": {"id": "e1", "all": True}}, [("event", "id")], [{"event": '{"id": "e1", "all": true}'}, {"event": [{"id": "e1"}]}]),
     ({"event": {"id": "e1", "all": True}}, [("event",)], [{"event": '{"all": true, "id": "e1"}'}, {"event": {"id": "e1", "all": "true"}}]),
-    ({"to": ["ana@example.invalid", "rui@example.invalid"]}, [("to",)], [{"to": '["ana@example.invalid","rui@example.invalid"]'}]),
+    ({"to": ["ana@example.invalid", "rui@example.invalid"]}, [("to",)], [{"to": '["ana@example.invalid","rui@example.invalid"]'}, {"to": "rui@example.invalid, Ana <ana@example.invalid>"}, {"to": ["rui@example.invalid", "ana@example.invalid"]}]),
+    ({"to": "ana@example.invalid"}, [("to",)], [{"to": "Ana Costa <Ana@example.invalid>"}, {"to": ["<ana@example.invalid>"]}]),
+    ({"name": "Jos\u00e9"}, [("name",)], [{"name": "Jose\u0301"}]),
 ]
 
 
@@ -73,7 +75,7 @@ def test_a_yes_is_for_the_prepared_form_and_once(gateway, args, paths, others):
         assert call(gateway, again) is not None  # Used up, however it is written.
 
 
-@pytest.mark.parametrize("other", [{"to": "rui@example.invalid"}, {"to": ["ana@example.invalid", "rui@example.invalid"]}, {"to": ""}, {"to": None}, {}, {"to": {"x": "ana@example.invalid"}}])
+@pytest.mark.parametrize("other", [{"to": "rui@example.invalid"}, {"to": ["ana@example.invalid", "rui@example.invalid"]}, {"to": "Ana <rui@example.invalid>"}, {"to": "write to ana@example.invalid"}, {"to": ""}, {"to": None}, {}, {"to": {"x": "ana@example.invalid"}}])
 def test_another_target_is_another_call(gateway, other):
     prepare(gateway, {"to": "ana@example.invalid"}, ("to",))
     assert call(gateway, other) is None
@@ -85,10 +87,25 @@ def test_another_tool_and_an_odd_text_pass(gateway):
     assert call(gateway, {"to": ["[Draft] x"]}) == "DENY_ACTION_CHANGED"
 
 
-@pytest.mark.parametrize("prepared,other", [("print('A')", "print('a')"), ("print( 'A')", "print('A')"), ("2", "2.0"), ("e\u0301", "\u00e9"), ("Event-Ab1", "Event-aB1")])
+@pytest.mark.parametrize("prepared,other", [("print('A')", "print('a')"), ("print( 'A')", "print('A')"), ("2", "2.0"), ("Event-Ab1", "Event-aB1"), ("print('Ana@example.invalid')", "print('ana@example.invalid')")])
 def test_any_other_text_counts_as_it_is(gateway, prepared, other):
     prepare(gateway, {"code": prepared}, ("code",))
     assert call(gateway, {"code": other}) is None and call(gateway, {"code": prepared}) == "DENY_APPROVAL_REQUIRED"
+
+
+def test_an_expired_yes_doesnt_block_a_new_one(gateway):
+    mail = {"to": "ana@example.invalid", "body": "first"}
+    prepare(gateway, mail, ("to",), action="old"), say_yes(gateway, "old")
+    with gateway.store.ledger.connect() as conn:
+        conn.execute("update pa_action_authorizations set fresh_until='2026-12-31T00:00:00+00:00'")
+    assert call(gateway, mail) == "DENY_STALE"
+    other = {"to": ["ana@example.invalid"], "body": "first"}
+    for again in (mail, other):
+        name = "new" + str(again is mail)
+        prepare(gateway, again, ("to",), action=name)
+        assert call(gateway, again) == "DENY_APPROVAL_REQUIRED"
+        say_yes(gateway, name)
+        assert call(gateway, again) is None and call(gateway, again) is not None
 
 
 def say_yes(gateway, action="mail", revision="1"):
@@ -182,20 +199,6 @@ def test_what_the_host_repairs_is_one_action(repaired, prepared):
     assert call(repaired, forms[0]) is None and [call(repaired, form) for form in forms] == ["DENY_ALREADY_CLAIMED"] * 2
 
 
-def test_a_repair_that_fails_changes_nothing(repaired, monkeypatch):
-    def broken(name, args):
-        raise RuntimeError("no schema")
-    prepare(repaired, {"to": ["ana@example.invalid"], "n": 2}, ("n",))
-    monkeypatch.setitem(sys.modules, "tools.arg_coercion", types.SimpleNamespace(coerce_tool_args=broken))
-    assert call(repaired, {"to": ["ana@example.invalid"], "n": "2"}) == "DENY_ACTION_CHANGED"
-
-
-@pytest.mark.skipif(importlib.util.find_spec("tools") is None or importlib.util.find_spec("tools.arg_coercion") is None, reason="needs Hermes")
-def test_hermes_still_has_the_repair():
-    from tools.arg_coercion import coerce_tool_args
-    assert coerce_tool_args("a_tool_nobody_registered", {"n": "2"}) == {"n": "2"}
-
-
 @pytest.fixture
 def renaming(tmp_path, monkeypatch):
     """A host that shows the model other names than the tool has, and wraps an object in a list."""
@@ -210,6 +213,45 @@ def renaming(tmp_path, monkeypatch):
     made = NativeGateway(NativeActionAuthorizationStore(Ledger(tmp_path), PROFILE_ID), policy())
     made.now = lambda: NOW
     return made
+
+
+def test_a_repair_that_takes_two_rounds(renaming, monkeypatch):
+    def coerce(name, args):
+        value = args.get("event")
+        return {"event": json.loads(value)} if isinstance(value, str) else {"event": {{"_id": "$id"}.get(key, key): item for key, item in value.items()}}
+    monkeypatch.setitem(sys.modules, "tools.arg_coercion", types.SimpleNamespace(coerce_tool_args=coerce))
+    prepare(renaming, {"event": {"_id": "e1"}}, ("event", "_id"))
+    for form in ({"event": '{"_id": "e1"}'}, {"event": {"$id": "e1"}}):
+        assert call(renaming, form) == "DENY_APPROVAL_REQUIRED"
+    say_yes(renaming)
+    assert call(renaming, {"event": '{"_id": "e1"}'}) is None and call(renaming, {"event": {"_id": "e1"}}) == "DENY_ALREADY_CLAIMED"
+
+
+def test_a_repair_that_fails_changes_nothing(repaired, monkeypatch):
+    def broken(name, args):
+        raise RuntimeError("no schema")
+    prepare(repaired, {"to": ["ana@example.invalid"], "n": 2}, ("n",))
+    monkeypatch.setitem(sys.modules, "tools.arg_coercion", types.SimpleNamespace(coerce_tool_args=broken))
+    assert call(repaired, {"to": ["ana@example.invalid"], "n": "2"}) == "DENY_ACTION_CHANGED"
+
+
+@pytest.mark.skipif(importlib.util.find_spec("tools") is None or importlib.util.find_spec("tools.arg_coercion") is None, reason="needs Hermes")
+def test_hermes_still_has_the_repair():
+    from tools.arg_coercion import coerce_tool_args
+    assert coerce_tool_args("a_tool_nobody_registered", {"n": "2"}) == {"n": "2"}
+
+
+def test_a_renamed_key_is_one_call_in_every_spelling(renaming, monkeypatch):
+    """Hermes makes the same call of both, so both are the one action."""
+    def coerce(name, args):
+        return {{"user_id": "user id"}.get(key, key): int(float(value)) if key in ("user_id", "user id") else value for key, value in args.items()}
+    monkeypatch.setitem(sys.modules, "tools.arg_coercion", types.SimpleNamespace(coerce_tool_args=coerce))
+    forms = [{"user_id": "2.0", "body": "first"}, {"user_id": 2, "body": "first"}, {"user id": 2, "body": "first"}]
+    prepare(renaming, forms[0], ("user_id",))
+    assert [call(renaming, form) for form in forms] == ["DENY_APPROVAL_REQUIRED"] * 3
+    assert call(renaming, {"user_id": 2, "body": "second"}) == "DENY_ACTION_CHANGED" and call(renaming, {"user_id": 3, "body": "first"}) is None
+    say_yes(renaming)
+    assert call(renaming, forms[1]) is None and [call(renaming, form) for form in forms] == ["DENY_ALREADY_CLAIMED"] * 3
 
 
 @pytest.mark.parametrize("args,path,other", [({"user_id": "A"}, ("user_id",), {"user_id": ["A"]}), ({"guests": {"id": 2}}, ("guests", "id"), {"guests": [{"id": "2"}]})])

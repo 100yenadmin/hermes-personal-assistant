@@ -48,7 +48,11 @@ class NativeActionAuthorizationStore(ActionAuthorizationStore):
         """Hermes repairs a model's arguments to the tool's schema only after this hook has seen them, so PA does the same first."""
         try:
             from tools.arg_coercion import coerce_tool_args
-            repaired = coerce_tool_args(tool_name, copy.deepcopy(tool_args))
+            repaired = tool_args
+            for _ in range(3):  # Hermes does it more than once on the way, and one repair can make the next one possible.
+                before, repaired = repaired, coerce_tool_args(tool_name, copy.deepcopy(repaired))
+                if repaired == before:
+                    break
         except Exception:  # Another Hermes, or a schema it can't read: the loose comparison still holds.
             return tool_args
         return repaired if isinstance(repaired, dict) else tool_args

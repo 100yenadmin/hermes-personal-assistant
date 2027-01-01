@@ -7,6 +7,7 @@ import hmac
 import json
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -71,9 +72,26 @@ def _unpacked(value: Any) -> Any:
         return value
 
 
+_ADDRESS = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+
+
+def _addresses(value: Any) -> list[str]:
+    """The mail addresses, if a value is nothing but those: one, several in a text or in a list, with or without names. Their order doesn't matter."""
+    found: list[str] = []
+    for item in value if isinstance(value, list) else [value]:
+        for part in re.split(r"[,;]", item) if isinstance(item, str) else [""]:
+            match = re.fullmatch(rf"\s*(?:({_ADDRESS})|[^<>@]*<\s*({_ADDRESS})\s*>)\s*", part)
+            if not match:
+                return []
+            found.append((match[1] or match[2]).casefold())
+    return sorted(set(found))
+
+
 def _loose(value: Any, depth: int = 0) -> Any:
-    """The same for the ways in which a model may write one value: 2 and "2", an object and its JSON, a list of one and the one, an address in capitals. Any other text counts as it is."""
+    """The same for the ways in which a model may write one value: 2 and "2", an object and its JSON, a list of one and the one, mail addresses. Any other text counts as it is."""
     value = _unpacked(value)
+    if addresses := _addresses(value):
+        return addresses
     if depth > 50:
         return "…"  # Deeper than any real call: what is above has to do.
     if isinstance(value, dict):
@@ -84,14 +102,18 @@ def _loose(value: Any, depth: int = 0) -> Any:
         return json.dumps(value)
     if isinstance(value, float) and value.is_integer():
         value = int(value)
-    text = str(value)
-    return text.strip().casefold() if re.fullmatch(r"\s*[^\s@]+@[^\s@]+\s*", text) else text
+    return unicodedata.normalize("NFC", str(value))
 
 
 def _at(args: dict[str, Any], path: list[str], unpack: bool = False) -> Any:
     value: Any = args
     for key in path:
-        value = (_unpacked(value) if unpack else value)[key]
+        if unpack:
+            value = _unpacked(value)
+            if isinstance(value, dict) and key not in value:  # Hermes shows the model "user_id" for a tool's "user id".
+                plain = lambda name: re.sub(r"\W", "_", str(name))
+                key = next((name for name in value if plain(name) == plain(key)), key)
+        value = value[key]
     return value
 
 
@@ -634,6 +656,9 @@ class ActionAuthorizationStore:
         for row in rows:
             if not row["pa_action_id"]:
                 continue
+            if same_call(row):
+                exact.append(row)
+                continue
             paths = json.loads(row["target_path_json"])
             try:
                 if hmac.compare_digest(row["target_digest"], _digest([_at(tool_args, path) for path in paths])):
@@ -646,10 +671,11 @@ class ActionAuthorizationStore:
         return exact + loose, same_call
 
     @staticmethod
-    def _one(rows, same_call):
-        """Of several actions with this target, the one that this very call was prepared for. An open one goes before one that is done."""
+    def _one(rows, same_call, stamp):
+        """Of several actions with this target, the one that this very call was prepared for. An open one goes before one that is done, and a fresh one before one that has expired."""
         alike = [row for row in rows if same_call(row)]
-        return [row for row in alike if row["status"] in {"prepared", "authorized"}] or alike[-1:] or rows
+        open_ones = [row for row in alike if row["status"] in {"prepared", "authorized"}]
+        return [row for row in open_ones if row["fresh_until"] > stamp] or open_ones[-1:] or alike[-1:] or rows
 
     def requires_claim(
         self,
@@ -673,7 +699,7 @@ class ActionAuthorizationStore:
             ).fetchall()
         digest = args_digest(tool_args)
         matching, same_call = self._matching_governed(rows, tool_name, tool_args)
-        governed = self._one([row for row in matching if row["status"] != "superseded"], same_call)
+        governed = self._one([row for row in matching if row["status"] != "superseded"], same_call, stamp)
         superseded = [row for row in matching if row["status"] == "superseded"]
         if len(governed) > 1:
             raise GatewayDenied("DENY_ACTION_AMBIGUOUS")
@@ -728,7 +754,7 @@ class ActionAuthorizationStore:
                 (self.profile_id, session_id, task_id, tool_name),
             ).fetchall()
             matching, same_call = self._matching_governed(candidates, tool_name, tool_args)
-            governed = self._one(matching, same_call)
+            governed = self._one(matching, same_call, stamp)
             if len(governed) > 1:
                 raise GatewayDenied("DENY_ACTION_AMBIGUOUS")
             if governed:
