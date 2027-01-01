@@ -1,6 +1,6 @@
 # PA 0.43.0-rc.1 VA scorecard
 
-Commit: 1df605ced7a4f869bc07f985886512cb59f131e5 · As of: 2027-01-03
+Commit: f4e9a7b893a9cc5a3398a8c63642b93d78df84f4 · As of: 2027-01-03
 
 Lab: 0 pass · 0 areas with partial checks passing · 0 areas with partial checks failing · 0 fail · 14 unproven · 0 not exercised
 
