@@ -46,7 +46,7 @@ def test_the_owner_settles_on_one_of_three(three, right):
         [text] = problems(three)
         assert "already rung" not in text and "rings too late" in text and at(0, right) in text and "tell the owner now" in text
         finish(three)
-        assert only_to_tell(three) and at(0, right) in problems(three)[0]
+        assert problems(three) == []  # Said, and the owner has decided on it themselves.
 
 
 def test_an_alarm_that_rings_after_all_of_them_isnt_kept(three):
@@ -260,8 +260,8 @@ def test_a_row_that_keeps_changing_is_refused_in_the_end(root, monkeypatch):  # 
 def test_closing_a_useless_alarm_isnt_a_ring(three, clock):  # Round 2, 3
     move(three, at(0, "05:00")), move(three, at(0, "05:45")), clock(at(0, "07:31"))
     record(three, "user", leg(0, "08:00")), finish(three)
-    clock(at(0, "07:35")), record(three, "user", leg(0, "08:30"))
-    assert at(0, "08:30") in problems(three)[0] and "tell the owner now" in problems(three)[0]
+    clock(at(0, "07:35")), record(three, "user", leg(0, "09:30"))
+    assert at(0, "09:30") in problems(three)[0] and "tell the owner now" in problems(three)[0]
 
 
 def test_the_lead_of_a_repeat_stays(root, clock):  # noqa: F811  # Round 2, 4
@@ -320,7 +320,7 @@ def test_off_and_on_again_after_it_was_only_told(late, clock):  # noqa: F811  # 
     assert problems(late) == []
     clock(at(0, "09:10"))
     told = record(late, "user", leg(0, "10:00", status="scheduled"))
-    assert told["still_off"] and at(0, "10:00") in " ".join(problems(late))
+    assert told["still_off"][0]["fits_now"] == at(0, "07:00")  # "If that has passed, tell the owner now."
 
 
 def test_a_new_chat_hears_of_it(late, root):  # noqa: F811  # Round 2, 9, and round 3, 5
@@ -394,11 +394,38 @@ def test_a_readback_with_a_time_that_has_passed(root, clock):  # noqa: F811  # R
     assert reminder(root)["due_at"] == NOON and bft.meant_for(reminder(root)) == bft._instant(at(0, "10:00")) and told["wakes"][0]["trigger"]["at"] == NOON
 
 
-def test_one_that_is_long_past_and_not_done_proves_nothing(root, clock):  # noqa: F811  # Round 3, 3
+def test_one_that_is_past_and_not_closed(root, clock):  # noqa: F811  # Round 3, 3, and the Claude reviewer's 1
     clock(at(0, "09:10"))
     assert problems(root) == []
-    clock(at(0, "10:45"))
-    assert at(0, "12:00") in problems(root)[0] and "tell the owner now" in problems(root)[0]
+    for now in ("09:20", "10:45"):
+        clock(at(0, now))
+        [text] = problems(root)
+        assert "isn't closed, so PA can't know whether it rang" in text and NOON in text and "No alarm could ring" not in text and "cancelled" not in text
+        assert "NO ALARM SET" not in _unsettled(Ledger(root), "porto")
+    finish(root)
+    assert problems(root) == []
+    record(root, "user", leg(0, "16:00"))
+    assert at(0, "13:00") in problems(root)[0]  # Closed that way, the next news still counts.
+
+
+def test_the_owner_says_the_new_time_themselves(root, clock):  # noqa: F811  # Claude reviewer, 3
+    clock(at(0, "08:20")), record(root, "user", leg(0, "10:00"))
+    told = move(root, at(0, "07:00"))["next_step"]
+    assert told.count("tell the owner now") == 1
+    for now in ("08:21", "09:30"):
+        clock(at(0, now))
+        assert problems(root) == [] and _unsettled(Ledger(root), "porto") == ""
+    record(root, "user", leg(0, "16:00"))
+    assert at(0, "13:00") in " ".join(problems(root)) or "16:00" in " ".join(problems(root))
+
+
+def test_an_older_row_keeps_the_owners_time_to_spare(root, clock):  # noqa: F811  # Claude reviewer, 2
+    clock(at(0, "06:00")), move(root, at(0, "08:00"))
+    Ledger(root).put("action", "fly:reminder:1", {}, remove=["lead", "rings", "was_due"])  # As 0.42 saves it.
+    clock(at(0, "08:00")), finish(root)
+    Ledger(root).put("action", "fly:reminder:1", {}, remove=["lead", "rings"])
+    clock(at(0, "08:10")), record(root, "user", leg(0, "15:00"))
+    assert at(0, "11:00") in problems(root)[0]
 
 
 def test_a_wake_that_was_held_back_isnt_forgotten(root, clock):  # noqa: F811  # Round 3, 4

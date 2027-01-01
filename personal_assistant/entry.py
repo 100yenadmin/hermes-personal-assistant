@@ -521,6 +521,9 @@ def _dispatch(profile_root, args, *, runtime_scope=None, seen=None):
                 data.setdefault("status", "pending")
             if data.get("status", existing["status"]) == "pending" and outdated(ledger, existing) == BOOKING_OFF:
                 raise ValueError("nothing was changed. " + BOOKING_OFF)  # Saved without an alarm, it would stay silent once the booking is on again.
+            if not wake and booked and (meant := meant_for(fields)) and data.get("status") == "pending":  # Nothing can ring at a time that has passed: the owner is told now.
+                before = fields["told_for"] if isinstance(fields.get("told_for"), list) else existing["fields"]["told_for"] if isinstance(existing["fields"].get("told_for"), list) else []
+                fields["told_for"] = [*(at for at in before if at != meant.isoformat()), meant.isoformat()]
             earlier = times_before(existing["fields"])
             return armable(save({**fields, "was_due": earlier}), wake, before=any(same_instant(at, fields["due_at"]) for at in earlier))
         if doubted and doubted != BOOKING_OFF and data.get("status", "pending") == "pending":  # The same time, confirmed: it may have no alarm yet.
