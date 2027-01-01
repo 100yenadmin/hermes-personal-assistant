@@ -134,8 +134,8 @@ def bind_paths(pin):
 
     The pin ships its own top-level `evals` package, which would shadow PA's once the pin is first.
     """
-    repo = str(Path(__file__).resolve().parents[2])
-    sys.path.insert(0, repo)
+    tests = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(tests), str(tests.parent)]
     import evals.concierge_e2e.follow_checks  # noqa: F401  Binds PA's evals in sys.modules.
     sys.path.insert(0, str(pin))
 

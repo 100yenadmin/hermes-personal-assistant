@@ -190,7 +190,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--hermes", default="hermes")
     parser.add_argument("--hermes-root", required=True)
-    parser.add_argument("--source", default=str(Path(__file__).resolve().parents[1]))
+    parser.add_argument("--source", default=str(Path(__file__).resolve().parents[2]))
     parser.add_argument("--receipt", required=True)
     parser.add_argument("--include-working-tree", action="store_true")
     args = parser.parse_args()

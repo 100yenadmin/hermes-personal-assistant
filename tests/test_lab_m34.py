@@ -218,7 +218,7 @@ def test_date_tokens_owner_zone_month_end_and_step_hour():
 def test_validation_and_dryrun(number):
     s = scenario(number)
     assert validate(s) is s
-    args = SimpleNamespace(scenarios=Path(__file__).parents[1]/"evals/lab/scenarios",scenario=s["id"],runs=1,workers=1,dry_run=True)
+    args = SimpleNamespace(scenarios=Path(__file__).parents[1]/"tests/evals/lab/scenarios",scenario=s["id"],runs=1,workers=1,dry_run=True)
     assert runner.wave(args)["jobs"][0]["scenario"] == s["id"]
     assert "demo trip" not in runner.system_prompt(s)
 

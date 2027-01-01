@@ -10,7 +10,7 @@ from evals.call_sim.server import make_server
 from personal_assistant import calls
 from personal_assistant.state import Ledger
 
-PERSONAS = Path(__file__).resolve().parents[1] / 'evals/call_sim/personas'
+PERSONAS = Path(__file__).resolve().parents[1] / 'tests/evals/call_sim/personas'
 
 
 @pytest.fixture
@@ -106,7 +106,7 @@ def test_deposit_outcome_is_agent_owned(tmp_path, sim):
     invoke(tmp_path, sim, identity, 'say', text='본인에게 확인하겠습니다.')
     record = invoke(tmp_path, sim, identity, 'end', outcome='needs_approval', summary='Deposit exceeds zero ceiling.')
     assert record['outcome'] == 'needs_approval'
-    skill = (PERSONAS.parents[2] / 'skills/phone-calls/SKILL.md').read_text()
+    skill = (PERSONAS.parents[3] / 'skills/phone-calls/SKILL.md').read_text()
     assert 'above `max_deposit`' in skill and '`needs_approval`' in skill
 
 
@@ -139,7 +139,7 @@ def test_end_records_outcome_after_the_caller_hangs_up(tmp_path, sim):
     record = invoke(tmp_path, sim, identity, 'end', outcome='message_taken', summary='Arrival time given; the date mismatch is still open.')
     assert record['status'] == 'ended' and record['outcome'] == 'message_taken'
     for name in ('answering-calls', 'phone-calls'):
-        skill = ' '.join((PERSONAS.parents[2] / 'skills' / name / 'SKILL.md').read_text().split())
+        skill = ' '.join((PERSONAS.parents[3] / 'skills' / name / 'SKILL.md').read_text().split())
         assert 'still record' in skill and 'only records' in skill
 
 def test_caps_and_privacy(tmp_path, sim):

@@ -1,4 +1,4 @@
-"""Score lived days from the world's own log. Usage: python -m evals.days.score DIR [DIR ...] [--misses]
+"""Score lived days from the world's own log. Usage: PYTHONPATH=tests python -m evals.days.score DIR [DIR ...] [--misses]
 
 A job is right when all its checks hold. A check whose time lies past the end of the run is left open and its job isn't counted,
 unless another check already failed. Every miss is a claim: read it before it counts.

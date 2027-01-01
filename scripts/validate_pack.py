@@ -188,7 +188,7 @@ def main():
         ROOT / "scripts" / "package_release.sh",
         ROOT / "scripts" / "build_release.py",
         ROOT / "scripts" / "check_release.py",
-        ROOT / "scripts" / "check_pa_release_lifecycle.py",
+        ROOT / "tests" / "hermes_checks" / "check_pa_release_lifecycle.py",
         ROOT / "scripts" / "publish_release.py",
         ROOT / "scripts" / "probe_installed_version.py",
         ROOT / "scripts" / "release_contract.py",
@@ -267,7 +267,7 @@ def main():
         if phrase not in all_text:
             fail(errors, f"missing required phrase: {phrase}")
 
-    canaries = ROOT / "evals" / "v0.1-canaries.json"
+    canaries = ROOT / "tests" / "evals" / "v0.1-canaries.json"
     if not canaries.exists():
         fail(errors, "missing v0.1 canaries")
     else:

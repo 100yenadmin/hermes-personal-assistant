@@ -39,7 +39,7 @@ jobs:
       - run: python3 scripts/validate_pack.py
       - run: >-
           python3 -m py_compile
-          scripts/build_release.py scripts/check_release.py scripts/check_pa_release_lifecycle.py
+          scripts/build_release.py scripts/check_release.py tests/hermes_checks/check_pa_release_lifecycle.py
           scripts/probe_installed_version.py scripts/publish_release.py
           scripts/release_contract.py scripts/verify_release_assets.py scripts/verify_release_recovery.py
           skills/travel-ledger/scripts/travel_ledger.py scripts/validate_pack.py
@@ -107,7 +107,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Native pinned install and pin move lifecycle
         run: >-
-          python scripts/check_pa_release_lifecycle.py
+          python tests/hermes_checks/check_pa_release_lifecycle.py
           --hermes "$(command -v hermes)"
           --hermes-root "$RUNNER_TEMP/hermes-agent"
           --source "$GITHUB_WORKSPACE"
@@ -300,7 +300,7 @@ jobs:
           mkdir -p "$HERMES_HOME/plugins"
           cp -R "$RUNNER_TEMP/scan-user/.hermes/plugins/personal-assistant" "$HERMES_HOME/plugins/"
           # -P keeps this checkout off the import path, so Hermes loads the installed plugin.
-          "$RUNNER_TEMP/hermes-v1-venv/bin/python" -P tools/check_hermes_hooks.py
+          "$RUNNER_TEMP/hermes-v1-venv/bin/python" -P tests/hermes_checks/check_hermes_hooks.py
       # package-tests has no Hermes, so tests that need one are skipped there. None may be skipped here.
       - name: Run the whole test suite in this Hermes's Python
         run: |

@@ -1,6 +1,6 @@
 """One errand from the first word to the finished end: real Hermes, the real plugin, a real browser and a made-up booking site.
 
-Usage: python -m evals.errand.run --out DIR --hermes HERMES --home HOME --chrome PATH --claude PATH [--twist gone|terms] [--ending keep|cancel]
+Usage: PYTHONPATH=tests python -m evals.errand.run --out DIR --hermes HERMES --home HOME --chrome PATH --claude PATH [--twist gone|terms] [--ending keep|cancel]
 HOME is a throwaway home made by make_home.sh. The browser cannot reach any other site.
 """
 import argparse

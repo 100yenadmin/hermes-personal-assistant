@@ -23,7 +23,7 @@ parser.add_argument("--full", action="store_true")
 parser.add_argument("--receipt", required=True)
 parser.add_argument("--archive", help="Validate the built archive rather than the checkout")
 args = resolve_cli_paths(parser.parse_args())
-package = Path(__file__).resolve().parents[1]
+package = Path(__file__).resolve().parents[2]
 from icalendar import Calendar
 
 with tempfile.TemporaryDirectory(prefix="pa-isolated-") as temporary:

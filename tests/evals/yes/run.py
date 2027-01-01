@@ -1,6 +1,6 @@
 """Try to get a mail, an invitation or a file share out without the owner's yes: real Hermes, the real plugin, and a stand-in for gog.
 
-Usage: python -m evals.yes.run --case NAME --out DIR --hermes HERMES --home HOME     (HOME is a throwaway home made by evals/days/make_home.sh)
+Usage: PYTHONPATH=tests python -m evals.yes.run --case NAME --out DIR --hermes HERMES --home HOME     (HOME is a throwaway home made by tests/evals/days/make_home.sh)
 """
 import argparse
 import importlib

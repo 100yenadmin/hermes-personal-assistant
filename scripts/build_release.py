@@ -32,7 +32,8 @@ ROOT_FILES = {
     "after-install.md", "codex-plugin.json", "openclaw.plugin.json", "plugin.yaml", "requirements.txt",
 }
 RELEASE_CONFIG_FILES = {"config/pa-action-gateway-policy.example.json"}
-PREFIXES = ("docs/", "evals/", "hooks/", "personal_assistant/", "releases/", "scripts/", "skills/", "support-control/")
+PREFIXES = ("docs/", "hooks/", "personal_assistant/", "releases/", "scripts/", "skills/", "support-control/")
+SHIPPED_TESTS = ("tests/evals/", "tests/hermes_checks/")  # The evaluations and the checks against a real Hermes.
 
 
 def git(*arguments: str) -> str:
@@ -88,9 +89,9 @@ def is_packaged(relative: str) -> bool:
     """Return whether a repository path is eligible for the release archive."""
     path = Path(relative)
     # Tests and provider doubles are repository-only fixtures, as are local configs.
-    if "tests" in path.parts or path.name in LOCAL_CONFIG_NAMES:
+    if "tests" in path.parts and not relative.startswith(SHIPPED_TESTS) or path.name in LOCAL_CONFIG_NAMES:
         return False
-    return relative in ROOT_FILES or relative in RELEASE_CONFIG_FILES or relative.startswith(PREFIXES)
+    return relative in ROOT_FILES or relative in RELEASE_CONFIG_FILES or relative.startswith(PREFIXES + SHIPPED_TESTS)
 
 
 def selected_files() -> list[str]:

@@ -17,7 +17,7 @@ from . import common, checks, judge, sim_user, cos
 from .common import MODEL, read, write, append, lines
 from .scenario import load_catalog, READ_ONLY_AREAS
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def plan(catalog, selection="all", runs=1):
@@ -32,7 +32,7 @@ def plan(catalog, selection="all", runs=1):
 def skip_reason(scenario, template):
     if scenario.get("requires") == "gateway":
         return "covered by concierge_e2e P3/P4"
-    if "calls" in scenario and not (Path(template) / "home/.hermes/plugins/personal-assistant/evals/call_sim/server.py").exists():
+    if "calls" in scenario and not (Path(template) / "home/.hermes/plugins/personal-assistant/tests/evals/call_sim/server.py").exists():
         return "call_sim missing"
 
 
@@ -85,7 +85,7 @@ def wave(args):
         try:
             shutil.copytree(template / "home", home, symlinks=True)
             write(root / "plugin-refs.json", read(template / "lab-home.json", {}))
-            env = {**os.environ, "PYTHONPATH": str(ROOT) + os.pathsep + str(Path(args.hermes).resolve())}
+            env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "tests"), str(Path(args.hermes).resolve())])}
             cmd = [args.python, "-m", "evals.lab", "run-one", "--hermes", str(Path(args.hermes).resolve()), "--out", str(root), "--judge", args.judge]
             with (root / "stderr.log").open("w") as err:
                 status = execute(cmd, s["budget_seconds"] + 120, cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)

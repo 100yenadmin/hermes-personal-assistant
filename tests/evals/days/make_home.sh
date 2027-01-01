@@ -6,5 +6,5 @@ set -eu
 mkdir -p "$1/.hermes/plugins/personal-assistant" "$1/.hermes/plugins/claude-subscription-directsdk-experimental"
 git -C "${4:-$2}" archive HEAD | tar -x -C "$1/.hermes/plugins/personal-assistant"
 cp -R "$3/." "$1/.hermes/plugins/claude-subscription-directsdk-experimental/"
-cp -R "$2/evals/days/plugin" "$1/.hermes/plugins/days-world"
+cp -R "$2/tests/evals/days/plugin" "$1/.hermes/plugins/days-world"
 touch "$1/.hermes/throwaway"

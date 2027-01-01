@@ -23,7 +23,7 @@ Hermes commits, and an install of the PR's commit with the security scan on (no
 `--force`) on Hermes v0.22.2, v0.23.2, v1.0.8, and v1.1.0, as a user installing from the
 README would. The v1.0.8 and v1.1.0 jobs also check that PA declares no Python packages,
 run the whole test suite in that Hermes's Python, and run
-`tools/check_hermes_hooks.py`, which loads the installed plugin and fires its desk hooks
+`tests/hermes_checks/check_hermes_hooks.py`, which loads the installed plugin and fires its desk hooks
 with made-up turns. A skipped,
 cancelled, or failed mandatory job fails the aggregate.
 

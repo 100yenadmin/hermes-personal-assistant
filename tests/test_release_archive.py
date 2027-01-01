@@ -15,7 +15,8 @@ def test_built_archive_registers_and_exports(tmp_path, monkeypatch):
     archive = next((tmp_path / "dist").glob("*.tgz"))
     with tarfile.open(archive) as source:
         names = source.getnames()
-        assert not any("/tests/" in f"/{name}" for name in names)
+        under_tests = {name.split("/tests/", 1)[1].split("/")[0] for name in names if "/tests/" in name}
+        assert under_tests == {"evals", "hermes_checks"}  # Never the tests themselves.
         source.extractall(tmp_path / "unpacked", filter="data")
     package = next((tmp_path / "unpacked").iterdir())
     assert (package / "__init__.py").is_file()
@@ -43,10 +44,10 @@ def test_built_archive_registers_and_exports(tmp_path, monkeypatch):
         assert {"pa", "pa_call"} <= tools.keys()
         assert {"personal-assistant", "phone-calls", "answering-calls", "research"} <= skills.keys()
         assert (package / "personal_assistant/calls.py").is_file()
-        assert (package / "evals/call_sim/server.py").is_file()
-        assert (package / "evals/call_sim/voice_check.py").is_file()
+        assert (package / "tests/evals/call_sim/server.py").is_file()
+        assert (package / "tests/evals/call_sim/voice_check.py").is_file()
         assert (package / "skills/phone-calls/references/phrases.md").is_file()
-        assert len(list((package / "evals/call_sim/personas").glob("*.yaml"))) == 5
+        assert len(list((package / "tests/evals/call_sim/personas").glob("*.yaml"))) == 5
         prepared = json.loads(tools["pa_call"]["handler"]({
             "action": "prepare", "purpose": "Ask about arrival", "language": "ja",
             "to": {"name": "Synthetic inn"}, "may_share": [], "limits": {}}))

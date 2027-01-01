@@ -74,7 +74,7 @@ class PersonalAssistantRecipeTests(unittest.TestCase):
         self.assertIn("action_claim", text[legacy:])
 
     def test_synthetic_eval_covers_all_recipes_and_r2_actions(self):
-        data = json.loads((ROOT / "evals/pa-local-eva-v1.json").read_text()); self.assertEqual(data["schema"], "pa-local-eva-v1")
+        data = json.loads((ROOT / "tests/evals/pa-local-eva-v1.json").read_text()); self.assertEqual(data["schema"], "pa-local-eva-v1")
         self.assertIn("synthetic", data["claim_boundary"].lower()); by_id = {recipe["id"]: recipe for recipe in data["recipes"]}
         self.assertEqual(set(by_id), set(self.recipes.recipe_ids()))
         required = {"booking", "checkin", "ground", "reservation", "confirmed_submit_recovery"}

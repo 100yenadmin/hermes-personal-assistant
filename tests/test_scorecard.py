@@ -1,6 +1,7 @@
 """Scorecard rules use synthetic immutable artifacts, never a real profile."""
 import importlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from evals.scorecard.render import headline, markdown
 SHA = "a" * 40
 SCENARIO = "s01_seoul_tokyo_en"
 ROOT = Path(__file__).resolve().parents[1]
+STARTS = {**os.environ, "PYTHONPATH": str(ROOT / "tests")}  # For `python -m evals.…`
 
 
 def write(path, value):
@@ -83,7 +85,7 @@ def test_catalogue():
     assert all(a["duties"] and a["closes_in"] for a in AREAS)
     for a in AREAS:
         for t in a["tests"]:
-            assert (ROOT / "evals/lab/scenarios" / f"{t['scenario']}.yaml").is_file()
+            assert (ROOT / "tests/evals/lab/scenarios" / f"{t['scenario']}.yaml").is_file()
             assert t["kind"] in {"full", "partial"}
             assert t["label"]
             assert t["covers"] == sorted(set(t["covers"]))
@@ -488,7 +490,7 @@ def test_cli(tmp_path):
     run(lab, passed=False)
     args = [sys.executable, "-m", "evals.scorecard", "--version", "V", "--commit", SHA,
             "--lab", str(lab), "--as-of", "2026-10-21", "--out", str(out)]
-    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(args, cwd=ROOT, env=STARTS, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith("Lab: 0 pass")
     saved = json.loads((out / "scorecard.json").read_text())
@@ -499,7 +501,7 @@ def test_cli(tmp_path):
     live["tasks"][0]["area"] = "unknown"
     path = tmp_path / "live.json"
     write(path, live)
-    result = subprocess.run(args + ["--live", str(path)], cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(args + ["--live", str(path)], cwd=ROOT, env=STARTS, capture_output=True, text=True)
     assert result.returncode == 2
     assert "tasks[0].area" in result.stderr
 
@@ -511,7 +513,7 @@ def test_cli_bad_inputs(tmp_path, option, value, field):
     args = [sys.executable, "-m", "evals.scorecard", "--version", "V", "--commit", SHA,
             "--lab", str(tmp_path), "--as-of", "2026-10-21", "--out", str(tmp_path / "out")]
     args[args.index(option) + 1] = value
-    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(args, cwd=ROOT, env=STARTS, capture_output=True, text=True)
     assert result.returncode == 2
     assert field in result.stderr
     if field == "commit":
@@ -529,7 +531,7 @@ def test_cli_rejects_invalid_live_enums(tmp_path, field, value):
     write(path, live)
     args = [sys.executable, "-m", "evals.scorecard", "--version", "V", "--commit", SHA,
             "--lab", str(tmp_path), "--live", str(path), "--out", str(tmp_path / "out")]
-    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(args, cwd=ROOT, env=STARTS, capture_output=True, text=True)
     assert result.returncode == 2
     assert field in result.stderr
 
@@ -575,7 +577,7 @@ def test_multiple_live_cli(tmp_path):
     out = tmp_path / "out"
     result = subprocess.run([sys.executable, "-m", "evals.scorecard", "--version", "test", "--commit", SHA,
                              "--lab", str(tmp_path), "--live", str(paths[0]), "--live", str(paths[1]),
-                             "--as-of", "2026-10-21", "--out", str(out)], cwd=ROOT, capture_output=True, text=True)
+                             "--as-of", "2026-10-21", "--out", str(out)], cwd=ROOT, env=STARTS, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert area(json.loads((out / "scorecard.json").read_text()))["real_work"]["state"] == "pass"
 

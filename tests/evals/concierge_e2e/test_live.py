@@ -199,7 +199,7 @@ def main():
     parent = tempfile.mkdtemp(prefix="pa-p4-parent-")
     os.environ.update(HOME=parent, HERMES_HOME=parent + "/.hermes", PYTHONDONTWRITEBYTECODE="1")
     pin = Path(os.environ["PA_E2E_HERMES"]).resolve()
-    sys.path[:0] = [str(pin), str(Path(__file__).resolve().parents[2])]
+    sys.path[:0] = [str(pin), str(Path(__file__).resolve().parents[3])]
     results = []
     for round_number in ([args.round] if args.round else (1, 2)):
         for scenario in ([args.scenario] if args.scenario else ("delay", "weather", "never-replies")):
